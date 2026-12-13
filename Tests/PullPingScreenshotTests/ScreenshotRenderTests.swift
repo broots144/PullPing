@@ -659,6 +659,9 @@ final class ScreenshotRenderTests: XCTestCase {
     @discardableResult
     func render(_ view: some View, size: NSSize, dark: Bool, scrollToEnd: Bool = false, transparent: Bool = false,
                 appearance: NSAppearance.Name? = nil, to url: URL) throws -> NSBitmapImageRep {
+        if PopupSourceTag.iconOverride == nil {  // the test runner has no app icon: show PullPing's
+            PopupSourceTag.iconOverride = NSImage(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Assets/icons/AppIcon.icns"))
+        }
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height)
             .background(transparent ? Color.clear : Color(nsColor: .windowBackgroundColor))  // cacheDisplay skips the window background
             .environment(\.controlActiveState, .key))

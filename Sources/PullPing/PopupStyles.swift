@@ -166,6 +166,8 @@ struct PopupView: View {
         return VStack(alignment: .leading, spacing: 0) {
             // The top row stays put when the pill opens: the primary action never moves under the pointer.
             HStack(spacing: 8) {
+                PopupSourceTag()
+                PopupSourceTag.divider(22)
                 stateLabel(withDetail: false).fixedSize(horizontal: content.title == nil, vertical: false)
                     .layoutPriority(content.title == nil ? 1 : 0)
                 if let title = content.title {
@@ -223,6 +225,8 @@ struct PopupView: View {
     func richCard(open: Bool, plain: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
+                PopupSourceTag()
+                PopupSourceTag.dot(plain ? 12 : 13)
                 stateLabel(withDetail: true).layoutPriority(1)
                 Spacer(minLength: 6)
                 if let who = content.who { whoText(who) }
@@ -253,6 +257,8 @@ struct PopupView: View {
         let more = rows.count - shown
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
+                PopupSourceTag()
+                PopupSourceTag.dot(13)
                 Text(Image(systemName: content.symbol)).foregroundStyle(signal).accessibilityHidden(true)
                 Text(verbatim: content.state).font(theme.rowTitleFont).foregroundStyle(tint(theme.ink))
                 if let detail = content.stateDetail { Text(verbatim: "· " + detail).foregroundStyle(tint(theme.secondaryInk)) }
