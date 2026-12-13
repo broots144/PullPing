@@ -263,7 +263,10 @@ starts it at once. **Settings → Automations → Run Automations** (or `pullpin
 **Handle with Agent.** Turn it on in **Settings → Automations → Handle with Agent** (or `pullping handler on`) and the
 notifications you pick get a **Handle with Agent** button, and the pull request's menu the same item: one click starts
 your agent on that pull request or issue with a prompt you can edit (by default: read it with `gh`, then the task of
-its scenario, [below](#prompts): explain and propose, then wait for your OK). **Edit…** picks those notifications
+its scenario, [below](#prompts): explain and propose, then wait for your OK; a new session links itself to the pull
+request and ends once nothing waits on you). Once a run starts (a click, or a rule on its own), the pop-up stops asking:
+its buttons give way to a status line ("Starting…", then "Agent running · … in Ghostex") and it goes about 5 seconds
+later; a run that can't start shows its error there instead and stays until you close it. **Edit…** picks those notifications
 (`pullping handler set --on <kind,…|all>`; by default all but CI passed, new commits, merged, closed, draft, title and
 label changes), the agent, an optional wrapper command and the working directory (`{repo_dir}`). When the pull request
 has a linked session (below), the button becomes **Resume Session** and **New Session**. The buttons open with the

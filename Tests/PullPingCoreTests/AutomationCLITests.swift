@@ -1117,6 +1117,9 @@ final class AutomationCLITests: XCTestCase {
             XCTAssertTrue(prompt.contains("`pullping session resume --pr {pr_url}` and stop"))
         }
         XCTAssertTrue(Automation.defaultHandlerPrompt.contains("Work in {worktree_dir} (branch {branch})."))
+        // A new session links itself; done with nothing waiting it ends, something waiting on the user it asks.
+        XCTAssertTrue(Automation.defaultHandlerPrompt.contains("A new session that `pullping session show --pr {pr_url}` doesn't list: link it so PullPing resumes it next time, `pullping session set --pr {pr_url} --session <this session's id; Claude Code: \"$CLAUDE_CODE_SESSION_ID\"> --agent <claude or codex> --quiet`."))
+        XCTAssertTrue(Automation.defaultHandlerPrompt.contains("When the work is done, remove the branch checkouts and worktrees you made for it; then, with nothing waiting on me, end the session. When something needs me (a question, a decision, a failed step), ask and wait instead."))
         XCTAssertTrue(AutomationCLI.help.contains("pullping session set --pr <url> --session"))  // the literal the link helper greps
     }
 

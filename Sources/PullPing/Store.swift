@@ -1140,7 +1140,7 @@ final class Store {
         let file = automationStore.load()
         guard file.enabled, edited != nil || file.handler.enabled else {
             AgentLauncher.log.info("handler skipped: Handle with Agent or Run Automations is off")
-            runFailed("Handle with Agent didn't run", "Turn on Run Automations and Handle with Agent in Settings → Automations.", id: Automation.handlerID)
+            runFailed("Handle with Agent didn't run", "Turn on Run Automations and Handle with Agent in Settings → Automations.", id: Automation.handlerID, prID: prID)
             return
         }
         var handler = edited ?? file.handler
@@ -1150,9 +1150,12 @@ final class Store {
                target: target, prompt: prompt || !resume, scenario: scenario)
     }
 
-    /// A run that didn't start: a beep alone went unnoticed, so a note panel says why (Recent Runs and the log keep it too).
-    private func runFailed(_ title: String, _ message: String, id: UUID) {
+    /// A run that didn't start: a beep alone went unnoticed, so the pull request's pop-up (`prID`) says why in place of its
+    /// buttons, or a note panel when it has none on screen (Recent Runs and the log keep it too).
+    /// `reason`: the line's words on the pull request's own pop-up (no "owner/repo #n:" there), first so a cut keeps it.
+    private func runFailed(_ title: String, _ message: String, id: UUID, prID: String? = nil, reason: String? = nil) {
         NSSound.beep()
+        if let prID, NotificationPanels.shared.setRun(prID: prID, RunLine(phase: .failed, text: "\(reason ?? message) · \(title)")) { return }
         NotificationPanels.shared.show(note: message, title: title, id: id, actions: [])
     }
 
@@ -1169,7 +1172,7 @@ final class Store {
         if event != nil {
             guard let current = AutomationMatcher.current(automation.id, in: file.automations, now: t) else {
                 AgentLauncher.log.info("run skipped: the automation was turned off, removed or expired")
-                runFailed("\(automation.name) didn't run", "It was turned off, removed or expired.", id: automation.id)
+                runFailed("\(automation.name) didn't run", "It was turned off, removed or expired.", id: automation.id, prID: prID)
                 return
             }
             automation = current
@@ -1179,7 +1182,7 @@ final class Store {
         if launching.contains(key) { return }
         if let reason = AutomationMatcher.blocked(automation, prID: prID, eventID: eventID, runs: file.runs, now: t, manual: true) {
             AgentLauncher.log.info("run skipped: \(reason, privacy: .public)")
-            runFailed("\(automation.name) didn't run", reason, id: automation.id)
+            runFailed("\(automation.name) didn't run", reason, id: automation.id, prID: prID)
             return
         }
         // A background rule ends in a draft: no terminal, no target, session or prompt of its own.
@@ -1194,7 +1197,8 @@ final class Store {
         if launching.contains(key) { return }
         if automation.usesLinkedSession && file.link(for: pr.repo, number: pr.number) == nil {
             AgentLauncher.log.info("run skipped: \(LaunchError.noLinkedSession.localizedDescription, privacy: .public)")
-            runFailed("\(automation.name) didn't run", "\(pr.repo) #\(pr.number): \(LaunchError.noLinkedSession.localizedDescription)", id: automation.id)
+            runFailed("\(automation.name) didn't run", "\(pr.repo) #\(pr.number): \(LaunchError.noLinkedSession.localizedDescription)", id: automation.id, prID: pr.id,
+                      reason: LaunchError.noLinkedSession.localizedDescription)
             return
         }
         launching.insert(key)
@@ -1208,7 +1212,9 @@ final class Store {
                 if error == nil, let link { $0.setLink(link) }
             }
             self.record([ActivityEntry(run: a, pr: pr, account: login, event: event?.kind, error: error, at: t, scenario: scenario, prompt: prompt)])
-            if let error { self.runFailed("Couldn't start \(name)", "\(pr.repo) #\(pr.number): \(error)", id: a.id) }
+            if let error { self.runFailed("Couldn't start \(name)", "\(pr.repo) #\(pr.number): \(error)", id: a.id, prID: pr.id, reason: error) } else {
+                NotificationPanels.shared.setRun(prID: pr.id, RunLine(phase: .running, text: "Agent running · \(name) in \(a.launcher.title)"))
+            }
             self.launching.remove(key)
             self.reload()
         }
@@ -1227,6 +1233,7 @@ final class Store {
                                               prompt: prompt, scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote)
             if auto { plan.focusRunning = nil }  // the user may be typing in it: `handle` turned a live one into an ask already
             let link = newID.map { SessionLink(pr: PRRef(repo: pr.repo, number: pr.number), agent: .claude, sessionID: $0, cwd: plan.cwd, setAt: t, source: "app", by: "") }
+            NotificationPanels.shared.setRun(prID: pr.id, RunLine(phase: .starting, text: "Starting \(AutomationCLI.runName(a, scenario: scenario, prompt: prompt))…"))
             Task {
                 let launched = await AgentLauncher.launch(plan)
                 record(a, launched.error, link, note + launched.note)
@@ -1284,10 +1291,12 @@ final class Store {
         if let refusal {
             BackgroundRunner.log.info("background run not started: \(refusal, privacy: .public)")
             record([ActivityEntry(background: title, stage: .refused, pr: pr, account: account.login, runID: nil, error: refusal, at: t)])
-            if !auto { runFailed("\(title) didn't start", "\(pr.repo) #\(pr.number): \(refusal)", id: Automation.backgroundID) }
+            if !auto { runFailed("\(title) didn't start", "\(pr.repo) #\(pr.number): \(refusal)", id: Automation.backgroundID, prID: prID, reason: refusal) }
             return
         }
         pumpBackground()
+        NotificationPanels.shared.setRun(prID: prID, RunLine(phase: .running, text: backgroundJobs[runID] == nil
+            ? "Queued in the background · \(title)" : "Agent running in the background · \(title)"))
     }
 
     /// Starts queued runs into free slots, and stops a running one the command line cancelled. After every queue change and

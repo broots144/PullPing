@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-13
+
+### Changed
+
+- When an automation or Handle with Agent starts an agent on a pull request, its pop-up (or its row in a group) stops asking: the buttons give way to a status line ("Starting…", then "Agent running · … in Ghostex"), and the pop-up goes about 5 seconds later. If the run can't start, the line shows the error and the pop-up stays until you close it.
+- Handle with Agent's default prompt asks a new session to link itself to the pull request, to clean up the branches and worktrees it made, and to end once nothing waits on you (or ask and wait when something does). A prompt you edited stays as written.
+
 ## [0.12.1] - 2026-12-13
 
 ### Added
