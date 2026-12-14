@@ -40,7 +40,7 @@ cp Assets/icons/menubar.png Assets/icons/menubar@2x.png "$RESOURCES_DIR/"
 
 # macOS 26+ Liquid Glass icon (Dark/Clear/Tinted looks); needs Xcode 26+ actool. Info.plist already names it (CFBundleIconName).
 if [[ -d AppIcon.icon ]]; then
-    if xcrun actool AppIcon.icon --compile "$RESOURCES_DIR" --platform macosx \
+    if xcrun actool "$PWD/AppIcon.icon" --compile "$RESOURCES_DIR" --platform macosx \
         --minimum-deployment-target 14.0 --app-icon AppIcon --output-partial-info-plist "$APP_DIR/icon-partial.plist" >/dev/null; then
         rm -f "$APP_DIR/icon-partial.plist"
     else
