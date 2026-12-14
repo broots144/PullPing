@@ -31,7 +31,7 @@ import Sparkle
                 SupportPrompt.shared.makeWay()  // the update alert comes first, also when activation is refused
                 NSApp.setActivationPolicy(.regular)
                 // Check for Updates… is a click: come to the front; a scheduled check only asks (never steals focus).
-                if state.userInitiated { NSApp.activate(ignoringOtherApps: true) } else { NSApp.activate() }
+                if state.userInitiated { StatusItem.shared.closePopover(); NSApp.activate(ignoringOtherApps: true) } else { NSApp.activate() }
             }
         }
 
