@@ -25,7 +25,7 @@ enum GuideApp {
     }
 
     /// A release with Added/Changed entries that deliberately gets no What's New page: set to that version.
-    static let reviewedFor = "0.13.0"
+    static let reviewedFor = "0.13.1"
 
     static let tour: [GuidePage] = [
         GuidePage(tour: "menu-bar", introduced: "0.8.0",

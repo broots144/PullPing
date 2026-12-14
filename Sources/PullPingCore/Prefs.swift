@@ -39,7 +39,7 @@ extension AppSettings {
     static let cliChoices: [String: [Int]] = ["pollIntervalMinutes": pollIntervalOptions, "retentionDays": retentionOptions,
                                               "reminderMinutes": reminderOptions, "autoHideSeconds": autoHideOptions,
                                               "activityDays": activityOptions, "markReadSeconds": markReadOptions,
-                                              "sessionCleanupDays": sessionCleanupOptions]
+                                              "sessionCleanupDays": sessionCleanupOptions, "autoRunsPerPoll": autoRunsPerPollOptions]
     /// Dates the CLI shows and takes as ISO 8601 (stored as seconds since 2001, JSONEncoder's default).
     static let dateKeys: Set<String> = ["pausedUntil"]
 

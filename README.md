@@ -519,7 +519,8 @@ An automation lets an event on GitHub start a process on your Mac, so PullPing k
   another git identity, or cherry-picked, looks like someone else's push, so once an automation has started an agent on
   a pull request, new commits there only offer it again. An automation never runs twice for the same event, never
   automatically again on the same pull request within 10 minutes or after 3 failed starts there, at most its number of
-  successful runs per pull request, and at most 3 automatic starts per check; the rest wait for a Run click.
+  successful runs per pull request, and at most 3 automatic starts per check (setting `autoRunsPerPoll`); the rest
+  queue and start on the next checks.
 - **Agents' automations show.** Automations written by agents are marked CLI in Settings, and the first time one is
   set to run automatically PullPing tells you.
 - **The usual switches apply.** Pause, mute (a muted repository too), snooze, hide and turning an account off stop automations too. An automatic

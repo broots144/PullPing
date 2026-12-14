@@ -4,7 +4,7 @@ import Foundation
 public enum AutomationMatcher {
     /// No second auto run for the same automation and pull request within this.
     public static let cooldown: TimeInterval = 10 * 60
-    /// Auto launches per poll report; further auto matches become offers.
+    /// Default auto launches per poll report (setting `autoRunsPerPoll`); further auto matches queue for a later poll.
     public static let autoBudget = 3
     /// Failed launches per automation and pull request after which it no longer starts there on its own (Run still works).
     public static let failureCap = 3
@@ -70,19 +70,26 @@ public enum AutomationMatcher {
         automations.first { $0.id == id && $0.enabled && ($0.expiresAt ?? .distantFuture) > now }
     }
 
-    /// One match per automation and pull request (its newest matching event). Auto matches past the budget become offers;
-    /// offers skip the cooldown (the user decides) but not the other caps. Background rules match only with `background`
+    /// One match per automation and pull request (its newest matching event). Auto matches past `budget` queue (`queued`,
+    /// kept in `AutomationFile.queuedRuns`) and come back first on the next poll, re-checked like new ones; a queued run that no
+    /// longer fits (rule off, already ran, pull request muted…) leaves the queue. Paused or automations off: the queue stays.
+    /// Offers skip the cooldown (the user decides) but not the other caps. Background rules match only with `background`
     /// (Background Runs on), on pull requests and issues their action allows, a review rule once per head commit, a triage rule
     /// once per issue.
     public static func plan(events: [PREvent], prs: [String: TrackedPR], automations: [Automation], runs: [RunRecord],
                             settingsEnabled: Bool, paused: Bool, accounts: [Account], now: Date, sessions: [SessionLink] = [],
-                            background: Bool = false) -> (auto: [Match], offers: [Match]) {
-        guard settingsEnabled, !paused else { return ([], []) }
-        var auto: [Match] = [], offers: [Match] = [], claimed = Set<String>()
-        for event in events.sorted(by: { $0.at > $1.at }) {
+                            background: Bool = false, queue: [QueuedRun] = [], budget: Int = autoBudget)
+                            -> (auto: [Match], offers: [Match], queued: [QueuedRun]) {
+        guard settingsEnabled, !paused else { return ([], [], queue) }
+        let budget = max(1, budget)
+        var auto: [Match] = [], offers: [Match] = [], queued: [QueuedRun] = [], claimed = Set<String>()
+        // Queued runs first (in queue order), each for its own automation only, so an ask rule is never offered twice.
+        let earlier = queue.map { q in (q.event, automations.filter { $0.id == q.automationID }) }
+        let fresh = events.sorted(by: { $0.at > $1.at }).map { ($0, automations) }
+        for (event, candidates) in earlier + fresh {
             guard let pr = prs[event.prID], let account = accounts.first(where: { $0.id == pr.accountID }), account.enabled,
                   !pr.muted, !pr.hidden, (pr.snoozedUntil ?? .distantPast) <= now else { continue }
-            for a in automations where matches(a, pr: pr, event: event, me: account.login, sessions: sessions) && (a.expiresAt ?? .distantFuture) > now {
+            for a in candidates where matches(a, pr: pr, event: event, me: account.login, sessions: sessions) && (a.expiresAt ?? .distantFuture) > now {
                 if let action = a.backgroundAction {
                     guard background, BackgroundQueue.eligible(action, pr: pr) == nil,
                           !(action != .summarize && BackgroundQueue.handled(action, prID: pr.id, head: pr.headOID, runs: runs)) else { continue }
@@ -96,9 +103,18 @@ public enum AutomationMatcher {
                       blocked(a, prID: pr.id, eventID: event.id, runs: runs, now: now, manual: !isAuto) == nil else { continue }
                 claimed.insert("\(a.id)|\(pr.id)")
                 let match = Match(automation: a, pr: pr, event: event)
-                if isAuto && auto.count < autoBudget { auto.append(match) } else { offers.append(match) }
+                if !isAuto { offers.append(match) } else if auto.count < budget { auto.append(match) } else {
+                    queued.append(QueuedRun(automationID: a.id, event: event))
+                }
             }
         }
-        return (auto, offers)
+        return (auto, offers, queued)
     }
+}
+
+/// An automatic run held back by the per-poll budget (`AutomationMatcher.plan`), saved in `AutomationFile.queuedRuns`.
+public struct QueuedRun: Codable, Sendable, Equatable {
+    public var automationID: UUID
+    public var event: PREvent
+    public init(automationID: UUID, event: PREvent) { (self.automationID, self.event) = (automationID, event) }
 }

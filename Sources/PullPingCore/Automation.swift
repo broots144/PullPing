@@ -440,6 +440,8 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     public var scenarioPrompts: [String: String] = [:]
     /// Settings → Automations → Background Runs (`pullping background`): off by default.
     public var background = BackgroundSettings()
+    /// Automatic runs past the per-poll budget, started on later polls (`AutomationMatcher.plan`).
+    public var queuedRuns: [QueuedRun] = []
 
     public init() {}
 
@@ -457,6 +459,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         findSessions = value(.findSessions, findSessions)
         scenarioPrompts = value(.scenarioPrompts, scenarioPrompts)
         background = value(.background, background)
+        queuedRuns = value(.queuedRuns, queuedRuns)
         // Valid, unique ids, at most 5; none (a 0.6.x file, or nothing usable) = derived from the apps in use, same on every load.
         var ids = Set<String>()
         let decoded = value(.targets, [LaunchTarget]()).filter { LaunchTarget.isValidID($0.id) && ids.insert($0.id).inserted }

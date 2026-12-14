@@ -448,7 +448,10 @@ final class Store {
         reload()
         let plan = AutomationMatcher.plan(events: report.events, prs: tracked.prs, automations: automationFile.automations, runs: automationFile.runs,
                                           settingsEnabled: automationFile.enabled, paused: isPaused, accounts: accounts, now: now,
-                                          sessions: automationFile.sessions, background: automationFile.background.enabled)
+                                          sessions: automationFile.sessions, background: automationFile.background.enabled,
+                                          queue: automationFile.queuedRuns, budget: settings.autoRunsPerPoll)
+        let wasQueued = Set(automationFile.queuedRuns.map { "\($0.event.prID)|\($0.event.id)" })
+        saveQueue(plan.queued, started: plan.auto)
         // An automatic run never types into or focuses a session the user may be typing in: one open in Ghostex becomes an
         // offer with Go to Session.
         var live: [AutomationMatcher.Match] = []
@@ -468,7 +471,34 @@ final class Store {
         NotificationPanels.shared.dropStaleReviews(tracked.prs)
         // A new pull request's seeded history stays out of panels and the activity log. Own events go on: `show` logs them
         // and shows one only when an automation offers to run on it ("when I merge it, …").
-        show(report.events.filter { $0.seeded != true }, offers: plan.offers + live, live: live)
+        // A queued run that comes back as an offer (or live in Ghostex) has no event in this report: show its panel again
+        // with the button, without a second phone push or Activity line.
+        let inReport = Set(report.events.map { "\($0.prID)|\($0.id)" })
+        var seen = inReport
+        let replay = (plan.offers + live).map(\.event).filter { wasQueued.contains("\($0.prID)|\($0.id)") && seen.insert("\($0.prID)|\($0.id)").inserted }
+        show(report.events.filter { $0.seeded != true } + replay, offers: plan.offers + live, live: live,
+             replayed: Set(replay.map { "\($0.prID)|\($0.id)" }))
+    }
+
+    /// Saves the run queue before any launch (a queued run that starts now leaves it, so it can't start twice) and logs
+    /// each run that joins the queue, and each that leaves it without starting.
+    private func saveQueue(_ queue: [QueuedRun], started: [AutomationMatcher.Match]) {
+        let old = automationFile.queuedRuns
+        guard queue != old else { return }
+        automationStore.mutate { $0.queuedRuns = queue }
+        automationFile.queuedRuns = queue
+        func key(_ q: QueuedRun) -> String { "\(q.automationID)|\(q.event.prID)|\(q.event.id)" }
+        let (was, now) = (Set(old.map(key)), Set(queue.map(key)))
+        let ran = Set(started.map { key(QueuedRun(automationID: $0.automation.id, event: $0.event)) })
+        let joined = queue.filter { !was.contains(key($0)) }.map { ($0, "queued: over \(max(1, settings.autoRunsPerPoll)) automatic runs this poll (setting autoRunsPerPoll); starts on a later poll") }
+        let left = old.filter { !now.contains(key($0)) && !ran.contains(key($0)) }.map { ($0, "queued run dropped: no longer matches or may not run (rule off, already ran, pull request muted or gone)") }
+        record((joined + left).compactMap { q, text in
+            guard let pr = tracked.prs[q.event.prID], let a = automationFile.automations.first(where: { $0.id == q.automationID }) else { return nil }
+            var entry = ActivityEntry(run: a, pr: pr, account: account(pr.accountID)?.login ?? "", event: q.event.kind, error: nil, at: Date())
+            entry.ok = nil
+            entry.error = text
+            return entry
+        })
     }
 
     /// The agent session an automatic run would resume in Ghostex (its pull request's link, or a hook's own session), else nil.
@@ -546,9 +576,12 @@ final class Store {
     /// making the panel an alert.
     /// `snoozedAt`: a pop-up snoozed from the pop-up coming back with what it showed: no phone push, Activity line or support
     /// count again (the first showing had them).
-    func show(_ events: [PREvent], offers: [AutomationMatcher.Match] = [], live: [AutomationMatcher.Match] = [], snoozedAt: Date? = nil) {
+    /// `replayed` ("prID|eventID"): events already pushed and logged on an earlier poll (a queued run back as an offer): panel only.
+    func show(_ events: [PREvent], offers: [AutomationMatcher.Match] = [], live: [AutomationMatcher.Match] = [], snoozedAt: Date? = nil,
+              replayed: Set<String> = []) {
         let t = Date()
-        if snoozedAt == nil { push(events, now: t) }
+        func isNew(_ e: PREvent) -> Bool { !replayed.contains("\(e.prID)|\(e.id)") }
+        if snoozedAt == nil { push(events.filter(isNew), now: t) }
         var shown = false
         var logged: [ActivityEntry] = []
         defer { record(logged) }
@@ -559,10 +592,10 @@ final class Store {
             let offered = Set(prOffers.map(\.event.id))
             let quiet = group.map { ActivityEntry.Quiet.reason($0, pr: pr, settings: settings, offered: offered.contains($0.id), now: t) }
             let styled = zip(group, quiet).filter { $0.1 == nil }.map { event, _ in (event, Notify.reason(event, pr: pr).map(settings.needStyle) ?? .alert) }
-            if persist, snoozedAt == nil { SupportPrompt.shared.observed(group, pr: pr, pinged: styled.map(\.0)) }
+            if persist, snoozedAt == nil { SupportPrompt.shared.observed(group.filter(isNew), pr: pr, pinged: styled.map(\.0).filter(isNew)) }
             let alert = !prOffers.isEmpty || styled.contains { $0.1 == .alert }
             let user = account(pr.accountID)?.login ?? ""
-            if snoozedAt == nil { logged += zip(group, quiet).map { event, quiet in
+            if snoozedAt == nil { logged += zip(group, quiet).filter { isNew($0.0) }.map { event, quiet in
                 ActivityEntry(event: event, pr: pr, account: user, panel: quiet != nil ? .notShown : alert ? .alert : .banner, quiet: quiet,
                               phone: settings.pushesToPhone(event, pr: pr, now: t), at: t)
             } }
@@ -1160,7 +1193,7 @@ final class Store {
     }
 
     /// Plans, launches and records one run. `event` nil = manual (Run menu, Try). Every run checks the duplicate and
-    /// max-runs caps; the cooldown and per-poll budget were applied by `AutomationMatcher.plan` for automatic ones.
+    /// max-runs caps; the cooldown and per-poll budget (queue) were applied by `AutomationMatcher.plan` for automatic ones.
     /// Event runs (Run buttons, automatic) launch the automation as saved now, and not at all once it is off, removed or expired.
     /// `auto`: started on its own (never focuses or types into a running session).
     func run(_ automation: Automation, prID: String, event: PREvent?, auto: Bool = false) {

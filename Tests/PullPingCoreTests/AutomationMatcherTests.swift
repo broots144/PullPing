@@ -33,9 +33,11 @@ final class AutomationMatcherTests: XCTestCase {
     }
 
     func plan(_ events: [PREvent], _ prs: [TrackedPR], _ automations: [Automation], runs: [RunRecord] = [],
-              enabled: Bool = true, paused: Bool = false, accounts: [Account]? = nil, now: Date = t0.addingTimeInterval(120)) -> (auto: [AutomationMatcher.Match], offers: [AutomationMatcher.Match]) {
+              enabled: Bool = true, paused: Bool = false, accounts: [Account]? = nil, now: Date = t0.addingTimeInterval(120),
+              queue: [QueuedRun] = [], budget: Int = AutomationMatcher.autoBudget)
+              -> (auto: [AutomationMatcher.Match], offers: [AutomationMatcher.Match], queued: [QueuedRun]) {
         AutomationMatcher.plan(events: events, prs: Dictionary(uniqueKeysWithValues: prs.map { ($0.id, $0) }), automations: automations, runs: runs,
-                               settingsEnabled: enabled, paused: paused, accounts: accounts ?? [account], now: now)
+                               settingsEnabled: enabled, paused: paused, accounts: accounts ?? [account], now: now, queue: queue, budget: budget)
     }
 
     func testKinds() {
@@ -225,12 +227,69 @@ final class AutomationMatcherTests: XCTestCase {
         XCTAssertNotNil(AutomationMatcher.current(expired.id, in: [expired], now: t0))
     }
 
-    func testBudgetDegradesFourthAutoMatchToOffer() {
-        let prs = (1...4).map { pr("PR_\($0)", number: $0) }
-        let events = (1...4).map { event("IC_\($0)", prID: "PR_\($0)") }
-        let result = plan(events, prs, [rule(mode: .auto)])
-        XCTAssertEqual(result.auto.count, 3)
-        XCTAssertEqual(result.offers.count, 1)
+    /// Four matches in one poll, budget 3: three start, the fourth queues and starts on the next poll (no new events).
+    func testBudgetQueuesFourthAutoMatchAndRunsItNextPoll() {
+        let a = rule([.reviewRequested], mode: .auto)
+        let prs = (1...4).map { pr("PR_\($0)", number: $0, mine: false) }
+        let events = (1...4).map { event("RR_\($0)", prID: "PR_\($0)", .reviewRequested, at: t0.addingTimeInterval(Double(60 + $0))) }
+        let first = plan(events, prs, [a])
+        XCTAssertEqual(first.auto.count, 3)
+        XCTAssertTrue(first.offers.isEmpty, "an auto match over the budget is queued, not demoted to an offer")
+        XCTAssertEqual(first.queued.map(\.event.prID), ["PR_1"])
+        let runs = first.auto.map { RunRecord(automationID: a.id, prID: $0.pr.id, eventID: $0.event.id, at: t0.addingTimeInterval(120), ok: true, detail: "") }
+        let second = plan([], prs, [a], runs: runs, now: t0.addingTimeInterval(180), queue: first.queued)
+        XCTAssertEqual(second.auto.map(\.pr.id), ["PR_1"])
+        XCTAssertTrue(second.queued.isEmpty)
+        XCTAssertEqual(Set((first.auto + second.auto).map(\.pr.id)), Set(prs.map(\.id)), "all four ran")
+    }
+
+    func testQueuedRunsGoFirstAndShareTheBudget() {
+        let a = rule(mode: .auto)
+        let prs = (1...3).map { pr("PR_\($0)", number: $0) }
+        let queue = [QueuedRun(automationID: a.id, event: event("IC_1", prID: "PR_1"))]
+        let result = plan([event("IC_2", prID: "PR_2"), event("IC_3", prID: "PR_3")], prs, [a], queue: queue, budget: 2)
+        XCTAssertEqual(result.auto.map(\.pr.id), ["PR_1", "PR_2"])
+        XCTAssertEqual(result.queued.map(\.event.prID), ["PR_3"])
+        XCTAssertEqual(plan([], prs, [a], queue: queue, budget: 0).auto.count, 1, "a budget below 1 counts as 1")
+    }
+
+    func testQueueSurvivesPauseAndDropsWhatNoLongerFits() {
+        var a = rule(mode: .auto)
+        let queue = [QueuedRun(automationID: a.id, event: event())]
+        XCTAssertEqual(plan([], [pr()], [a], paused: true, queue: queue).queued, queue)
+        XCTAssertEqual(plan([], [pr()], [a], enabled: false, queue: queue).queued, queue)
+        let ask = rule()  // another rule on the same event is not offered again from the queue
+        XCTAssertTrue(plan([], [pr()], [a, ask], queue: queue).offers.isEmpty)
+        let ran = RunRecord(automationID: a.id, prID: "PR_1", eventID: "IC_1", at: t0, ok: true, detail: "")
+        let done = plan([], [pr()], [a], runs: [ran], queue: queue)
+        XCTAssertTrue(done.auto.isEmpty && done.queued.isEmpty)
+        var asked = a  // switched to Ask since it queued: comes back as an offer (the app shows its panel again)
+        asked.mode = .ask
+        let offer = plan([], [pr()], [asked], queue: queue)
+        XCTAssertEqual(offer.offers.map(\.event.id), ["IC_1"])
+        XCTAssertTrue(offer.auto.isEmpty && offer.queued.isEmpty)
+        a.enabled = false
+        let off = plan([], [pr()], [a], queue: queue)
+        XCTAssertTrue(off.auto.isEmpty && off.queued.isEmpty)
+        XCTAssertTrue(plan([], [], [rule(mode: .auto)], queue: queue).queued.isEmpty, "gone pull request")
+    }
+
+    func testAutoRunsPerPollSetting() {
+        let prefs = Prefs.memory()
+        func run(_ line: [String]) -> Int32 { AutomationCLI.run(line, store: AutomationStore(url: nil), env: [:], now: t0, prefs: prefs).status }
+        XCTAssertEqual(AppSettings().autoRunsPerPoll, AutomationMatcher.autoBudget)
+        XCTAssertEqual(run(["settings", "set", "autoRunsPerPoll", "0"]), 1, "0 would stall every automatic run")
+        XCTAssertEqual(run(["settings", "set", "autoRunsPerPoll", "4"]), 1, "only the listed choices")
+        XCTAssertEqual(run(["settings", "set", "autoRunsPerPoll", "5"]), 0)
+        let saved = prefs.data(DefaultsKey.settings).flatMap { try? JSONDecoder().decode(AppSettings.self, from: $0) }
+        XCTAssertEqual(saved?.autoRunsPerPoll, 5)
+    }
+
+    func testQueuedRunsSurviveSaveAndLoad() throws {
+        var file = AutomationFile()
+        file.queuedRuns = [QueuedRun(automationID: UUID(), event: event())]
+        let decoded = try JSONDecoder().decode(AutomationFile.self, from: JSONEncoder().encode(file))
+        XCTAssertEqual(decoded.queuedRuns, file.queuedRuns)
     }
 
     func testOneMatchPerAutomationAndPullRequest() {

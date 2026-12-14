@@ -53,6 +53,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public static let markReadOptions = [0, 1, 2, 5, -1]
     /// Days after merge or close a linked session is dropped (`sessionCleanupDays`).
     public static let sessionCleanupOptions = [3, 7, 14, 30, 60]
+    public static let autoRunsPerPollOptions = [1, 2, 3, 5, 10]
 
     public static let defaultStyles: [EventKind: NotificationStyle] = Dictionary(uniqueKeysWithValues: EventKind.allCases.map {
         ($0, [.reviewChangesRequested, .ciFailed, .merged].contains($0) ? .alert : .banner)
@@ -123,6 +124,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// `sessionCleanupDays` ago, looking up on GitHub the ones PullPing no longer tracks (`SessionCleanup`).
     public var sessionCleanup = true
     public var sessionCleanupDays = 14
+    /// Automatic runs started per poll at most (`pullping settings set autoRunsPerPoll`); the rest queue for later polls.
+    public var autoRunsPerPoll = AutomationMatcher.autoBudget
 
     public init() {}
 
@@ -161,6 +164,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         ignoreBots = try value(.ignoreBots, ignoreBots)
         sessionCleanup = try value(.sessionCleanup, sessionCleanup)
         sessionCleanupDays = try value(.sessionCleanupDays, sessionCleanupDays)
+        autoRunsPerPoll = try value(.autoRunsPerPoll, autoRunsPerPoll)
         // Never throws: an unknown case or style is dropped (that case keeps its default).
         // shortcut: one non-string value drops the whole map (all defaults); per-entry decode if it ever matters.
         let raw = (try? c.decodeIfPresent([String: String].self, forKey: .alertStyles)) ?? nil
