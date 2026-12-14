@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- When several updates are stacked in one pop-up, the header has a **Dismiss All** button that clears every update (also those under "+N more") and closes the pop-up, and each row has its own ✕ (VoiceOver: "Dismiss <title>") that works without opening the row. Dismissing the last row closes the pop-up.
+
+### Fixed
+- The update window (Check for Updates…) now closes the status panel right away, like every other window opened from it.
+
 ## [0.12.2] - 2026-12-13
 
 ### Changed

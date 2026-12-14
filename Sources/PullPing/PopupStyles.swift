@@ -78,6 +78,8 @@ struct PopupContent {
     var id = ""
     /// A Digest row that starts open (it needs reading or an answer); a click can still close it.
     var urgent = false
+    /// A Digest row's ✕: drawn in its top line, open or closed (VoiceOver: "Dismiss <title>"); "Dismiss All" runs every row's.
+    var close: PopupAction?
     /// Spoken by VoiceOver for the collapsed row.
     var accessibilityLabel: String {
         [state, stateDetail, who, title, meta, branch ?? subMeta].compactMap { $0 }.joined(separator: ", ")
@@ -265,7 +267,7 @@ struct PopupView: View {
                 Text(verbatim: content.state).font(theme.rowTitleFont).foregroundStyle(tint(theme.ink))
                 if let detail = content.stateDetail { Text(verbatim: "· " + detail).foregroundStyle(tint(theme.secondaryInk)) }
                 Spacer(minLength: 4)
-                iconButton("xmark", label: "Dismiss", help: "Close all", action: onDismiss)
+                button(PopupAction(title: "Dismiss All", help: "Dismiss every notice", run: { Self.dismissAll(rows); onDismiss() }), plain: false)
             }
             .font(theme.metaFont).lineLimit(1)
             .frame(height: PopupBlockLayout.header)
@@ -296,6 +298,11 @@ struct PopupView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: state.closed)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(content.state)
+    }
+
+    /// "Dismiss All": every row's ✕ (the hidden "+N more" rows too); a row without one is left alone. The last row's closes the pop-up.
+    static func dismissAll(_ rows: [PopupContent]) {
+        for row in rows { row.close?.run?() }
     }
 
     var hairline: some View {
@@ -339,6 +346,9 @@ struct PopupView: View {
                 } else {
                     Color.clear.frame(width: 22, height: 22).accessibilityHidden(true)
                 }
+                if let close = row.close, let run = close.run {
+                    iconButton(close.symbol ?? "xmark", label: "Dismiss \(row.title ?? row.state)", help: close.help ?? "Dismiss", action: run)
+                }
             }
             .padding(.vertical, 7)
             .frame(height: PopupBlockLayout.top(row, open: open) - PopupBlockLayout.divider, alignment: .top)
@@ -353,7 +363,6 @@ struct PopupView: View {
                             HStack(spacing: 6) {
                                 runLine(run, lines: run.phase == .failed ? 2 : 1)
                                 Spacer(minLength: 4)
-                                if let close = row.actions.last, close.title == "Dismiss" { button(close, plain: false) }  // the row's ✕
                             }
                         } else {
                             HStack(spacing: 6) {
@@ -588,7 +597,7 @@ enum PopupBlockLayout {
 
     /// An open row's title takes up to two lines.
     static func titleLines(_ row: PopupContent) -> Int {
-        lines(row.title, font: .systemFont(ofSize: 13, weight: .semibold), width: width - 25 - 26 - 4 - 22, max: 2)
+        lines(row.title, font: .systemFont(ofSize: 13, weight: .semibold), width: width - 25 - 26 - 4 - 22 - 30, max: 2)  // 30: the row's ✕ and its gap
     }
     static func quoteLines(_ row: PopupContent) -> Int { lines(row.detail, font: .systemFont(ofSize: 12), width: width - 25 - 26 - 8, max: maxQuoteLines) }
 

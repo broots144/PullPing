@@ -39,3 +39,22 @@ extension ScreenshotRenderTests {
         try shot(d, NSSize(width: AlertStyle.digest.panelSize.width + 32, height: AlertStyle.digest.panelSize.height + 32), true, "run-group")
     }
 }
+
+/// The group block with "Dismiss All" in the header and a ✕ on every row, closed and one row open, light and dark. Offscreen.
+///   RENDER_STYLES=<dir> swift test --filter test_renderDismissControls
+extension ScreenshotRenderTests {
+    func test_renderDismissControls() throws {
+        guard let flag = ProcessInfo.processInfo.environment["RENDER_STYLES"] else { throw XCTSkip("set RENDER_STYLES=<dir> to render") }
+        let dir = URL(fileURLWithPath: flag == "1" ? FileManager.default.currentDirectoryPath + "/build/popup-styles" : flag)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (mode, dark) in [("light", false), ("dark", true)] {
+            let m = PanelModel.sampleDigest(3)
+            m.style = .digest
+            m.block.expanded = m.rows[0].pr.id
+            let c = NotificationContent(model: m, onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }, forceExpanded: true)
+            let s = AlertStyle.digest.panelSize
+            try render(c.padding(16).background(Self.backdrop(dark)), size: NSSize(width: s.width + 32, height: s.height + 32), dark: dark,
+                       to: dir.appendingPathComponent("dismiss-controls-\(mode).png"))
+        }
+    }
+}

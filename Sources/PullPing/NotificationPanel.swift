@@ -676,8 +676,7 @@ struct NotificationContent: View {
                     let id = row.pr.id
                     var line = NotificationContent(model: row, onOpen: { openPR(id) }, onSnooze: { snoozePR(id, $0) }, onMute: { mutePR(id) },
                                                    onDismiss: { dismissPR(id) }, onHover: { _ in }).content
-                    line.actions.append(PopupAction(title: "Dismiss", symbol: "xmark", display: .icon, padding: 7,
-                                                    help: "Remove it from the group", run: { dismissPR(id) }))
+                    line.close = PopupAction(title: "Dismiss", symbol: "xmark", help: "Remove it from the group", run: { dismissPR(id) })
                     (line.id, line.urgent) = (id, NotificationPanels.isUrgent(row))
                     return line
                 })

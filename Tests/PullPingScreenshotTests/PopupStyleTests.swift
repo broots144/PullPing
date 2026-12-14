@@ -108,6 +108,19 @@ final class PopupStyleTests: XCTestCase {
         XCTAssertEqual(rows.map(state.isOpen), [true, true, true, true])
     }
 
+    /// "Dismiss All" runs every row's ✕ (the rows under "+N more" too) and leaves a row without one alone.
+    func test_dismissAllRunsEveryRowClose() {
+        var dismissed: [String] = []
+        let model = PanelModel.sampleDigest(6)
+        var rows = NotificationContent(model: model, onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {},
+                                       dismissPR: { dismissed.append($0) }, onHover: { _ in }).content.rows
+        XCTAssertEqual(rows.count, 6)
+        XCTAssertTrue(rows.allSatisfy { $0.close?.run != nil }, "every row has its ✕")
+        rows[2].close = nil
+        PopupView.dismissAll(rows)
+        XCTAssertEqual(dismissed, model.rows.map(\.pr.id).enumerated().filter { $0.offset != 2 }.map(\.element))
+    }
+
     /// The detail card sits left of the pop-up, level with what is hovered, inside the screen; a tooltip or menu under its
     /// button, above it when there is no room below.
     func test_floatPlacement() {
@@ -153,7 +166,8 @@ final class PopupStyleTests: XCTestCase {
         XCTAssertEqual(content(block).rows.map(\.urgent), [true, false, true, false, false, true, false])
         XCTAssertEqual(content(block).rows.map(PopupBlockState().isOpen), [true, false, true, false, false, true, false])
         let row = content(block).rows[1]
-        XCTAssertEqual(row.actions.last?.title, "Dismiss", "every row can be dropped")
+        XCTAssertEqual(row.close?.title, "Dismiss", "every row can be dropped")
+        XCTAssertFalse(row.actions.contains { $0.title == "Dismiss" }, "its ✕ is `close`, drawn in the row's top line")
         XCTAssertTrue(row.actions.contains { $0.title == "Snooze" && $0.menu != nil } && row.actions.contains { $0.title == "Mute PR" }, "the item's own actions")
     }
 
