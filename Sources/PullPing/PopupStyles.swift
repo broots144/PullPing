@@ -267,7 +267,7 @@ struct PopupView: View {
                 Text(verbatim: content.state).font(theme.rowTitleFont).foregroundStyle(tint(theme.ink))
                 if let detail = content.stateDetail { Text(verbatim: "· " + detail).foregroundStyle(tint(theme.secondaryInk)) }
                 Spacer(minLength: 4)
-                button(PopupAction(title: "Dismiss All", help: "Dismiss every notice", run: { Self.dismissAll(rows); onDismiss() }), plain: false)
+                button(PopupAction(title: "Dismiss All", help: "Dismiss every update", run: { Self.dismissAll(rows); onDismiss() }), plain: false)
             }
             .font(theme.metaFont).lineLimit(1)
             .frame(height: PopupBlockLayout.header)

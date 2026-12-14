@@ -4,7 +4,7 @@ import Sparkle
 /// Sparkle updater: feed URL + public key come from Info.plist.
 @MainActor enum Updates {
     static let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: presenter, userDriverDelegate: presenter)
-    static func check() { controller.checkForUpdates(nil) }
+    static func check() { StatusItem.shared.closePopover(); controller.checkForUpdates(nil) }
     /// Version of an update Sparkle found that is not installed yet; nil when none is known.
     private(set) static var availableVersion: String?
     /// Title for the status-item menu: offers a found update, else a manual check.
