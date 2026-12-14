@@ -13,7 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The update window (Check for Updates…) now closes the status panel right away, like every other window opened from it.
-- The update window (Check for Updates…) now closes the status panel right away, like every other window opened from it.
 
 ## [0.12.2] - 2026-12-13
 
