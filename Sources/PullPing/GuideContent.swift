@@ -89,6 +89,10 @@ enum GuideApp {
                   text: "Snooze ⌄ on a pop-up hides it and shows the same pop-up again in 15 minutes, an hour, three hours or tomorrow at 9:00. When it changes waits for the next update; Mute this PR… silences it.",
                   picture: "A notification panel: a review request, with Open, Snooze and Mute PR.", art: .notifications,
                   guide: "remind-me"),
+        GuidePage(news: "fixes", introduced: "NEXT",
+                  title: "Fixes in this update",
+                  text: "When more automatic runs match in one check than may start, the rest now wait in a queue and start on the next checks, instead of turning into a Run button. The Activity log shows them as queued.",
+                  picture: "The Handle with Agent switch, and a notification with a Handle with Agent button.", art: .agents)
     ]
 }
 

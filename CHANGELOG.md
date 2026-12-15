@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- What's New now ends with a "Fixes in this update" page that lists the bug fixes of each release, starting with the fixes from 0.13.1.
+
 ## [0.13.1] - 2026-12-14
 
 ### Added
