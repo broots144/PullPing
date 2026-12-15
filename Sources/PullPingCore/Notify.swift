@@ -6,6 +6,8 @@ public enum Notify {
     /// labels, comments on others' pull requests without a mention…). Muting, snoozing and styles come after (`Quiet`).
     public static func reason(_ event: PREvent, pr: TrackedPR) -> NeedReason? {
         guard !event.isOwn else { return nil }
+        // Merged or closed: nothing left to review, fix or merge; what people say on it still counts.
+        if pr.state != .open && ![.mentioned, .assigned, .reminder, .comment, .reviewCommented].contains(event.kind) { return nil }
         let bucket = Attention.bucket(pr)
         let mine = Attention.mine(pr)
         switch event.kind {

@@ -56,6 +56,8 @@ struct PopupContent {
     /// The quote: what was said, or the sentence for the notification's type; a message's text.
     var detail: String?
     var detailLines = 3
+    /// Under the quote: the next step ("Review it", "Nothing to do"), drawn after "Next:".
+    var next: String?
     /// Drawn in the needs-you hue inside `detail` (the user's "@login").
     var highlight: String?
     /// The panel's other updates, newest first ("CI passed", "riley pushed 4e1d0aa"): "+2 more: …", the hover card's "Also: …".
@@ -82,7 +84,7 @@ struct PopupContent {
     var close: PopupAction?
     /// Spoken by VoiceOver for the collapsed row.
     var accessibilityLabel: String {
-        [state, stateDetail, who, title, meta, branch ?? subMeta].compactMap { $0 }.joined(separator: ", ")
+        [state, stateDetail, who, title, meta, branch ?? subMeta, next.map { "Next: " + $0 }].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
@@ -92,9 +94,9 @@ struct PopupContent {
 extension PopupShape {
     var expandedHeight: CGFloat {
         switch self {
-        case .hairline: 250
-        case .capsule: 230
-        case .island: 250
+        case .hairline: 270
+        case .capsule: 250
+        case .island: 270
         case .digest: PopupBlockLayout.maxHeight
         }
     }
@@ -592,7 +594,7 @@ enum PopupBlockLayout {
     static var width: CGFloat = 420
     /// Five open rows with every part at its most: the block's panel never needs more.
     static var maxHeight: CGFloat {
-        height(Array(repeating: row + titleLine + 18 + CGFloat(maxQuoteLines) * line + 19 + 44, count: maxRows), shown: maxRows)
+        height(Array(repeating: row + titleLine + 18 + CGFloat(maxQuoteLines) * line + 18 + 19 + 44, count: maxRows), shown: maxRows)
     }
 
     /// An open row's title takes up to two lines.
@@ -609,7 +611,8 @@ enum PopupBlockLayout {
 
     /// Open: the top, who said it where, the quote, "+N more" and the buttons.
     static func openHeight(_ r: PopupContent) -> CGFloat {
-        top(r, open: true) + (r.context == nil ? 0 : 18) + CGFloat(quoteLines(r)) * line + (r.others.isEmpty ? 0 : 19) + 8 + buttons(r) + 10
+        top(r, open: true) + (r.context == nil ? 0 : 18) + CGFloat(quoteLines(r)) * line + (r.next == nil ? 0 : 18) + (r.others.isEmpty ? 0 : 19)
+            + 8 + buttons(r) + 10
     }
 
     /// The buttons' row, or the run line in its place (a failure's reason takes two lines).

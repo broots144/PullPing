@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - What's New now ends with a "Fixes in this update" page that lists the bug fixes of each release, starting with the fixes from 0.13.1.
+- Pop-ups now end with a "Next:" line that says what the pull request or issue needs from you ("Review it", "Fix the failing checks, then push", "Update the branch and resolve the conflicts", "Merge it"…), or "Nothing to do" after a merge or close. On a pull request that is already merged or closed, the line says so.
+- Merges and closes read as what happened: "sam merged it", "sam closed it without merging" (title "Closed without merging"), and an issue's "closed it as not planned".
+
+### Fixed
+
+- Closing (or merging) a pull request could pop up "Conflicts with base — update the branch" right after: GitHub keeps reporting a closed pull request as conflicting once its base branch moves on. A merged or closed pull request no longer raises conflict, CI, review or ready-to-merge pop-ups, and a conflict or CI pop-up still on screen goes away when its pull request is merged or closed. Comments and mentions on it still notify you. Reopening a pull request that still conflicts notifies you again.
 
 ## [0.13.1] - 2026-12-14
 

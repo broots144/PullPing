@@ -31,6 +31,21 @@ final class NotifyTests: XCTestCase {
 
     func reason(_ e: PREvent, _ pr: TrackedPR) -> NeedReason? { Notify.reason(e, pr: pr) }
 
+    /// A merged or closed pull request asks for no review, fix or merge; what people say on it still counts.
+    func testClosedOrMergedAsksNothingButTalk() {
+        for state in [PRState.closed, .merged] {
+            let pr = mine { $0.state = state; $0.mergeState = "DIRTY"; $0.ci = .failure }
+            for kind in [EventKind.conflicts, .ciFailed, .reviewChangesRequested, .readyToMerge, .reviewRequested, .reviewReminder, .newCommits] {
+                XCTAssertNil(reason(event(kind), pr), "\(kind) on \(state)")
+            }
+            XCTAssertEqual(reason(event(.comment), pr), .newComments)
+            XCTAssertEqual(reason(event(.mentioned), pr), .mentioned)
+            XCTAssertNil(reason(event(.closed), pr), "a merge or close is Activity only")
+            XCTAssertNil(reason(event(.merged), pr))
+        }
+        XCTAssertEqual(reason(event(.conflicts), mine { $0.mergeState = "DIRTY" }), .conflicts, "open: still a fix")
+    }
+
     /// The lead (most asking) event picks the case, not the latest one.
     func testPopupCaseUsesTheLead() {
         let ci = PREvent(id: "E2", prID: "P", kind: .ciFailed, actor: "CI", at: t0, summary: "", url: nil, isOwn: false)

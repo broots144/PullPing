@@ -392,7 +392,8 @@ final class NotificationPanels {
     }
 
     /// After a poll: a panel that asked for my review keeps only what the refreshed item still asks (`Notify.stillAsking`), and
-    /// goes when nothing is left (approved, request removed, merged, untracked). Waits while a preview has the screen.
+    /// goes when nothing is left (approved, request removed, merged, untracked); so does a panel whose item was merged or
+    /// closed (a conflict or CI failure asks nothing then). Waits while a preview has the screen.
     func dropStaleReviews(_ prs: [String: TrackedPR]) {
         guard let current, !isPreviewShowing else { return }
         if held({ [weak self] in self?.dropStaleReviews(prs) }) { return }
@@ -402,7 +403,8 @@ final class NotificationPanels {
             // one with an automation offer (its Run button would go before it can be used).
             let prID = model.pr.id
             guard Self.isItemPanel(prID, note: model.note != nil), prs[prID]?.isDraft != true, !Self.hasOffer(model),
-                  model.events.contains(where: { reviewKinds.contains($0.kind) }) else { continue }
+                  model.events.contains(where: { reviewKinds.contains($0.kind) }) || prs[prID].map({ $0.state != .open }) == true
+            else { continue }
             let left = prs[prID].map { Notify.stillAsking(model.events, pr: $0) } ?? []
             guard left.count < model.events.count else { continue }
             if left.isEmpty { dismiss(prID: prID); continue }
@@ -560,7 +562,7 @@ final class NotificationPanels {
     private func announce(_ model: PanelModel) {
         let item = model.rows.first ?? model
         var text = item.note.map { "\($0.title). \($0.text)" }
-            ?? "\(Notify.lead(item.events, pr: item.pr).map { $0.reason?.panelTitle ?? $0.event.kind.label } ?? "Update"): \(item.pr.repo) number \(item.pr.number), \(item.pr.title)"
+            ?? "\(Notify.lead(item.events, pr: item.pr).map { $0.reason?.panelTitle ?? PopupText.kindTitle($0.event, pr: item.pr) } ?? "Update"): \(item.pr.repo) number \(item.pr.number), \(item.pr.title)"
         if !model.rows.isEmpty { text = "\(model.rows.count) updates. Newest: \(text)" }
         let at = max(Date(), nextAnnouncement)
         nextAnnouncement = at.addingTimeInterval(0.5)
@@ -743,7 +745,7 @@ struct NotificationContent: View {
         return PopupContent(
             level: lead.map { $0.reason?.look.level ?? $0.event.kind.level } ?? .neutral,
             symbol: lead.map { $0.reason?.look.symbol ?? $0.event.kind.symbol } ?? "bell",
-            state: lead.map { $0.reason?.panelTitle ?? $0.event.kind.label } ?? "Update",
+            state: lead.map { $0.reason?.panelTitle ?? PopupText.kindTitle($0.event, pr: pr) } ?? "Update",
             stateDetail: [model.events.count > 1 ? "\(model.events.count) updates" : nil,
                           model.snoozedAt.map { "⏰ Snoozed \(Self.ago($0, now: now)) ago" }].compactMap { $0 }.joined(separator: " · ").nilIfEmpty,
             title: pr.title,
@@ -753,6 +755,7 @@ struct NotificationContent: View {
             who: event.map { [$0.actor == "CI" ? nil : $0.actor, Self.ago($0.at, now: now)].compactMap { $0 }.joined(separator: " · ") },
             context: sentence == nil && said != nil ? event.flatMap { PopupText.context($0, isIssue: pr.isIssue) } : nil,
             detail: sentence ?? said ?? event?.line,
+            next: event.flatMap { PopupText.next($0, reason: lead?.reason, pr: pr) },
             highlight: model.me.map { "@" + $0 },
             others: others,
             author: pr.roles.contains(.author) ? "you" : pr.authorLogin.nilIfEmpty,

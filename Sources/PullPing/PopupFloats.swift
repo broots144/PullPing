@@ -143,6 +143,10 @@ struct PopupQuote: View {
                     .padding(.leading, 8)
                     .overlay(alignment: .leading) { Rectangle().fill(tint(theme.hue(content.level))).frame(width: 2).accessibilityHidden(true) }
             }
+            if let next = content.next {
+                (Text("Next: ").fontWeight(.semibold) + Text(verbatim: next)).font(theme.metaFont).foregroundStyle(tint(theme.ink))
+                    .lineLimit(also ? 2 : 1).padding(.top, 1)
+            }
             if !content.others.isEmpty {
                 Text(verbatim: (also ? "Also: " : "+\(content.others.count) more: ") + content.others.joined(separator: " · "))
                     .font(theme.smallFont).foregroundStyle(tint(theme.secondaryInk)).lineLimit(also ? 2 : 1).padding(.top, 2)

@@ -77,7 +77,7 @@ final class PopupTextTests: XCTestCase {
         XCTAssertEqual(say(event(.ciFailed, actor: "CI"), .ciFailed), "5 checks failed: build · lint · e2e · +2")
         XCTAssertEqual(say(event(.reviewRequested, actor: "riley"), .toReview), "riley asked you to review")
         XCTAssertEqual(say(event(.reviewRequested, actor: "riley", summary: "via team core"), .teamToReview), "riley asked team core to review")
-        XCTAssertEqual(say(event(.conflicts, actor: "CI"), .conflicts), "Conflicts with the base branch — update the branch")
+        XCTAssertEqual(say(event(.conflicts, actor: "CI"), .conflicts), "Conflicts with the base branch")
         XCTAssertNil(say(event(.mentioned), .mentioned), "someone's words: the excerpt")
         pr.myReview = MyReview(state: "APPROVED", commitOID: "a", submittedAt: t0)
         XCTAssertEqual(say(event(.newCommits, actor: "riley", summary: "pushed 9f2c1ab"), .reReview),
@@ -87,5 +87,30 @@ final class PopupTextTests: XCTestCase {
         XCTAssertEqual(say(event(.readyToMerge, actor: "CI"), .readyToMerge), "Approved by jordan · 2 of 2 checks passed")
         XCTAssertNil(say(event(.reviewApproved), nil), "an approval that doesn't make it ready keeps its words")
         XCTAssertEqual(PopupText.age(t0, now: t0.addingTimeInterval(7200)), "2 h")
+        XCTAssertEqual(say(event(.merged, actor: "riley"), nil), "riley merged it")
+        XCTAssertEqual(say(event(.closed, actor: "riley"), nil), "riley closed it without merging")
+        pr.isIssue = true
+        XCTAssertEqual(say(event(.closed, actor: "riley", summary: "as not planned"), nil), "riley closed it as not planned")
+    }
+
+    /// Every reason has a next step; a merge or close shown without one says "Nothing to do"; a closed item says it is closed.
+    func testNextStep() {
+        var pr = TrackedPR(id: "P", accountID: UUID(), firstTrackedAt: t0)
+        for reason in NeedReason.allCases {
+            XCTAssertFalse(PopupText.next(event(.comment), reason: reason, pr: pr)?.isEmpty ?? true, "\(reason) has a next step")
+        }
+        XCTAssertEqual(PopupText.next(event(.conflicts, actor: "CI"), reason: .conflicts, pr: pr), "Update the branch and resolve the conflicts")
+        XCTAssertEqual(PopupText.next(event(.reviewRequested), reason: .toReview, pr: pr), "Review it")
+        XCTAssertNil(PopupText.next(event(.newCommits), reason: nil, pr: pr), "a reasonless update: its Run button is the step")
+        pr.state = .merged
+        XCTAssertEqual(PopupText.next(event(.merged), reason: nil, pr: pr), "Nothing to do")
+        XCTAssertEqual(PopupText.next(event(.comment), reason: .newComments, pr: pr), "Read and reply (already merged)")
+        pr.state = .closed
+        XCTAssertEqual(PopupText.next(event(.closed), reason: nil, pr: pr), "Nothing to do; reopen it if the change is still needed")
+        XCTAssertEqual(PopupText.kindTitle(event(.closed), pr: pr), "Closed without merging")
+        XCTAssertEqual(PopupText.kindTitle(event(.merged), pr: pr), "Merged")
+        pr.isIssue = true
+        XCTAssertEqual(PopupText.next(event(.closed), reason: nil, pr: pr), "Nothing to do")
+        XCTAssertEqual(PopupText.kindTitle(event(.closed), pr: pr), "Closed")
     }
 }

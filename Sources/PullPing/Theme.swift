@@ -36,7 +36,7 @@ enum Theme {
 
     static let panelWidth: CGFloat = 420
     /// The open Island's most, the default pop-up (`AlertStyle.expanded`); renders size their pictures with it.
-    static let panelHeight: CGFloat = 250
+    static let panelHeight: CGFloat = 270
 }
 
 extension EventKind {

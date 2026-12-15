@@ -90,15 +90,17 @@ public enum EventEngine {
                 let actor = s.headAuthorLogin ?? "someone"
                 add("head:\(s.headOID)", .newCommits, actor, now, "pushed \(s.headOID.prefix(7))", s.url, silent: mine(actor))
             }
-            // A new head starts over: report only once its CI settles.
-            if (s.ci == .success || s.ci == .failure) && (headChanged || s.ci != old.ci) {
+            // A new head starts over: report only once its CI settles. Open only: GitHub keeps computing a closed or merged
+            // pull request's mergeability (often DIRTY once the base moves on), and nothing is left to fix there.
+            let open = s.state == .open
+            if open && (s.ci == .success || s.ci == .failure) && (headChanged || s.ci != old.ci) {
                 let failed = s.checks.filter { $0.state == .failure }
                 add("ci:\(s.headOID):\(s.ci.rawValue)", s.ci == .success ? .ciPassed : .ciFailed, "CI", now,
                     failed.map(\.name).joined(separator: ", "), failed.first?.url ?? s.url, silent: false, bot: true)
             }
             // Once per head (the id dedupes); not for a pull request already conflicted when it was last refreshed. Actor "CI" =
-            // no person, as for CI events.
-            if s.mergeState == "DIRTY" && (old.mergeState != "DIRTY" || headChanged) {
+            // no person, as for CI events. A reopened one counts as newly conflicted.
+            if open && s.mergeState == "DIRTY" && (old.mergeState != "DIRTY" || headChanged || old.state != .open) {
                 add("conflict:\(s.headOID)", .conflicts, "CI", now, "conflicts with the base branch", s.url, silent: false)
             }
         }

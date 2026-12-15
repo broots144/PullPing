@@ -301,6 +301,25 @@ final class EventEngineTests: XCTestCase {
         XCTAssertEqual(diff(tracked(conflicted("ccc3333")), conflicted("ccc3333")).events.filter { $0.kind == .conflicts }, [])
     }
 
+    /// GitHub reports a closed or merged pull request as DIRTY once the base moves on: no conflict (or CI) event then, and one
+    /// again when it is reopened still conflicted.
+    func testNoConflictOrCIEventOnceClosedOrMerged() {
+        func mine(_ state: PRState, _ mergeState: String, ci: CIState = .pending) -> PRSnapshot {
+            var s = snap(author: me, ci: ci, state: state)
+            s.mergeState = mergeState
+            return s
+        }
+        for state in [PRState.closed, .merged] {
+            let (_, events) = diff(tracked(mine(.open, "CLEAN")), mine(state, "DIRTY", ci: .failure))
+            XCTAssertEqual(events.filter { [.conflicts, .ciFailed, .ciPassed].contains($0.kind) }, [], "\(state)")
+        }
+        let open = diff(tracked(mine(.open, "CLEAN")), mine(.open, "DIRTY")).events
+        XCTAssertEqual(loud(open).map(\.kind), [.conflicts], "open and conflicted still fires")
+        let closed = diff(tracked(mine(.open, "CLEAN")), mine(.closed, "DIRTY")).pr
+        let reopened = diff(closed, mine(.open, "DIRTY"), now: t0.addingTimeInterval(60)).events
+        XCTAssertEqual(reopened.filter { $0.kind == .conflicts }.map(\.id), ["conflict:aaa1111"], "reopened still conflicted")
+    }
+
     /// CI passed (or the approval came) while mergeStateStatus was still UNKNOWN: Ready to merge fires once it resolves.
     func testReadyToMergeWhenMergeStateResolves() {
         func mine(_ ci: CIState, _ mergeState: String, head: String = "aaa1111") -> PRSnapshot {

@@ -91,7 +91,7 @@ public enum PopupText {
                 return "\(failed.count) checks failed: " + (failed.prefix(3) + (failed.count > 3 ? ["+\(failed.count - 3)"] : [])).joined(separator: " · ")
             }
         case .conflicts:
-            return "Conflicts with the base branch — update the branch"
+            return "Conflicts with the base branch"
         case .readyToMerge, .reviewApproved, .ciPassed:
             guard reason == .readyToMerge else { return nil }
             let approvers = pr.reviewers.filter { $0.state == "APPROVED" }.map(\.login)
@@ -107,9 +107,47 @@ public enum PopupText {
             let waited = age(Reminders.requested(pr, r), now: now)
             return "Still waiting on \(r == .teamToReview ? "your team's" : "your") review — requested \(waited) ago by \(pr.authorLogin)"
         case .merged: return "\(event.actor) merged it"
-        case .closed: return "Closed" + (event.summary.isEmpty ? "" : " \(event.summary)")
+        case .closed where pr.isIssue: return "\(event.actor) closed it" + (event.summary.isEmpty ? "" : " \(event.summary)")
+        case .closed: return "\(event.actor) closed it without merging"
         default: return nil
         }
+    }
+
+    /// The pop-up's "Next:" line: what the item needs from me now. "Nothing to do" for a merge or close shown without a
+    /// reason (an automation offer); nil for other reasonless updates (their Run button is the next step). On a merged or
+    /// closed item the words say so ("Read and reply (already closed)").
+    public static func next(_ event: PREvent, reason: NeedReason?, pr: TrackedPR) -> String? {
+        let step: String
+        switch reason {
+        case .toReview: step = "Review it"
+        case .reReview: step = "Review what changed since your review"
+        case .teamToReview: step = "Review it, or leave it to your team"
+        case .changesRequested: step = "Address the review, then push"
+        case .ciFailed: step = "Fix the failing checks, then push"
+        case .conflicts: step = "Update the branch and resolve the conflicts"
+        case .toTriage: step = "Triage it: label, reply or close"
+        case .mentioned: step = "Reply if it needs you"
+        case .assigned: step = "Take it on, or hand it to someone else"
+        case .newComments: step = "Read and reply"
+        case .readyToMerge: step = "Merge it"
+        case .reminder: step = "Pick it up again"
+        case nil:
+            switch event.kind {
+            case .merged: return "Nothing to do"
+            case .closed: return pr.isIssue ? "Nothing to do" : "Nothing to do; reopen it if the change is still needed"
+            default: return nil
+            }
+        }
+        switch pr.state {
+        case .open: return step
+        case .merged: return step + " (already merged)"
+        case .closed: return step + " (already closed)"
+        }
+    }
+
+    /// A pull request closed without merging says so; otherwise the kind's label ("Merged", "Closed" for an issue).
+    public static func kindTitle(_ event: PREvent, pr: TrackedPR) -> String {
+        event.kind == .closed && !pr.isIssue ? "Closed without merging" : event.kind.label
     }
 
     /// "now", "4 min", "2 h", "3 d".
