@@ -99,7 +99,7 @@ public enum EventEngine {
                     failed.map(\.name).joined(separator: ", "), failed.first?.url ?? s.url, silent: false, bot: true)
             }
             // Once per head (the id dedupes); not for a pull request already conflicted when it was last refreshed. Actor "CI" =
-            // no person, as for CI events. A reopened one counts as newly conflicted.
+            // no person, as for CI events. A reopened one counts as newly conflicted (still once per head).
             if open && s.mergeState == "DIRTY" && (old.mergeState != "DIRTY" || headChanged || old.state != .open) {
                 add("conflict:\(s.headOID)", .conflicts, "CI", now, "conflicts with the base branch", s.url, silent: false)
             }

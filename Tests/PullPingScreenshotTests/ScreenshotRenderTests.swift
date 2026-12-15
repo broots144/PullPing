@@ -28,7 +28,8 @@ final class ScreenshotRenderTests: XCTestCase {
             if !dark { try save("main-window", MainView(store: store), NSSize(width: 1100, height: 680)) }
             try save("notification-banner", panel(PanelModel(pr: pr("PR_1"), events: Array(pr("PR_1").events.suffix(1)), alert: false, account: "@dana"), height: 200),
                      NSSize(width: Theme.panelWidth + 48 + 40, height: 200 + 40))
-            try save("notification-alert", panel(PanelModel(pr: pr("PR_2"), events: pr("PR_2").events, alert: true, account: "@dana"), height: 200),
+            try save("notification-alert", panel(PanelModel(pr: pr("PR_2"), events: pr("PR_2").events.filter { $0.kind == .reviewChangesRequested }, alert: true,
+                                                        account: "@dana"), height: 200),
                      NSSize(width: Theme.panelWidth + 48 + 40, height: 200 + 40))
             try save("notification-issue", panel(PanelModel(pr: pr("I_1"), events: pr("I_1").events, alert: false, account: "@dana"), height: 200),
                      NSSize(width: Theme.panelWidth + 48 + 40, height: 200 + 40))

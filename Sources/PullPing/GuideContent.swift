@@ -40,9 +40,9 @@ enum GuideApp {
                   title: "Needs Me shows whose turn it is",
                   text: "Needs Me lists what waits on you: reviews asked of you, your pull requests to fix or merge, mentions and assignments. Each row's chip says why it is there, and a dot marks what you haven't opened yet.",
                   picture: "Needs Me: a review request, a pull request with changes requested and one ready to merge.", art: .needsMe),
-        GuidePage(tour: "notifications", introduced: "0.8.0", updated: "0.9.0", changed: "Panels use the new pop-up styles.",
+        GuidePage(tour: "notifications", introduced: "0.8.0", updated: "0.13.2", changed: "Each pop-up ends with a Next line: what the pull request needs from you.",
                   title: "A notification means it needs you",
-                  text: "A panel appears at the top right when something needs you, and it never takes the keyboard. Settings › Notifications sets Off, Banner or Alert for each reason. Merges, passing CI and the rest go to Activity.",
+                  text: "A panel appears at the top right when something needs you, and its Next line says what to do. Settings › Notifications sets Off, Banner or Alert for each reason. Merges, passing CI and the rest go to Activity.",
                   picture: "A notification panel: a review request.", art: .notifications),
         GuidePage(tour: "pop-up-style", introduced: "0.9.0", updated: "0.11.0", changed: "Every case is an Island now, with the repository, branch and what was said.",
                   title: "Choose how notifications look",
@@ -89,10 +89,10 @@ enum GuideApp {
                   text: "Snooze ⌄ on a pop-up hides it and shows the same pop-up again in 15 minutes, an hour, three hours or tomorrow at 9:00. When it changes waits for the next update; Mute this PR… silences it.",
                   picture: "A notification panel: a review request, with Open, Snooze and Mute PR.", art: .notifications,
                   guide: "remind-me"),
-        GuidePage(news: "fixes", introduced: "NEXT",
+        GuidePage(news: "fixes", introduced: "0.13.2",
                   title: "Fixes in this update",
-                  text: "When more automatic runs match in one check than may start, the rest now wait in a queue and start on the next checks, instead of turning into a Run button. The Activity log shows them as queued.",
-                  picture: "The Handle with Agent switch, and a notification with a Handle with Agent button.", art: .agents)
+                  text: "Closing or merging a pull request no longer brings up a conflicts pop-up. When more automatic runs match in one check than may start, the rest wait in a queue and start on the next checks.",
+                  picture: "A notification panel: a review request.", art: .notifications)
     ]
 }
 

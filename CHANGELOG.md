@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-15
+
 ### Changed
 
 - What's New now ends with a "Fixes in this update" page that lists the bug fixes of each release, starting with the fixes from 0.13.1.
@@ -15,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Closing (or merging) a pull request could pop up "Conflicts with base — update the branch" right after: GitHub keeps reporting a closed pull request as conflicting once its base branch moves on. A merged or closed pull request no longer raises conflict, CI, review or ready-to-merge pop-ups, and a conflict or CI pop-up still on screen goes away when its pull request is merged or closed. Comments and mentions on it still notify you. Reopening a pull request that still conflicts notifies you again.
+- Closing (or merging) a pull request could pop up "Conflicts with base — update the branch" right after: GitHub keeps reporting a closed pull request as conflicting once its base branch moves on. A merged or closed pull request no longer raises conflict, CI, review or ready-to-merge pop-ups, and a conflict or CI pop-up still on screen goes away when its pull request is merged or closed. Comments and mentions on it still notify you. A reopened pull request that conflicts notifies you, once per commit.
 
 ## [0.13.1] - 2026-12-14
 
