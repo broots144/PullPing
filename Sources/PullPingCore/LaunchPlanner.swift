@@ -35,16 +35,26 @@ public struct LaunchPlan: Sendable, Equatable {
     public var repo: RepoLocation? = nil
     /// Ghostex: the line reads `$PULLPING_GHOSTEX_PROJECT`, which the launcher sets from `ghostex projects` (`GhostexProjects.pick`).
     public var needsGhostexProject = false
-    /// Ghostex resume: `ghostex` arguments that focus the session when it already runs there (instead of a second copy), and
-    /// that then send the draft line to it (`GhostexSessions`). nil = always a new session.
+    /// Ghostex resume: `ghostex` arguments that find the session when it already runs there (instead of a second copy), and
+    /// that then send the draft line to it (`GhostexSessions`). Show: `focus … --if-running` focuses it as it answers; keep:
+    /// `sessions --json`, which only looks (`GhostexSessions.found`). nil = always a new session.
     public var focusRunning: [String]? = nil
     public var draftLine: [String]? = nil
+    /// Open & Show or Open Without Showing: the launch line (`open -g`, no `activate`) and, for Ghostex, whether the launcher
+    /// brings the new session forward (`ghostex focus`; Ghostex itself starts it off-screen).
+    public var focus = OpenFocus.show
+    /// The session a Ghostex reuse looks for (`focusRunning`).
+    public var reuseSessionID: String? = nil
 }
 
 /// Ghostex sessions PullPing starts, focuses or finds. Every value reaches `ghostex` as an argument, never as shell text.
 public enum GhostexSessions {
     /// The run detail's suffix when a click focused a running session instead of starting one.
     public static let focusedNote = " (focused running session)"
+    /// Open Without Showing: sent to the session running in Ghostex, which stays where it is.
+    public static let runningNote = " (sent to running session, not shown)"
+    /// Open Without Showing: a new Ghostex session, left off-screen.
+    public static let notShownNote = " (not shown)"
 
     /// `/bin/zsh` arguments running `ghostex <args>` in a login shell (Homebrew on PATH); `args` stay argv.
     public static func shell(_ args: [String]) -> [String] { ["-lc", "ghostex \"$@\"", "zsh"] + args }
@@ -70,6 +80,15 @@ public enum GhostexSessions {
         let rows = (((try? JSONSerialization.jsonObject(with: json)) as? [String: Any])?["sessions"] as? [[String: Any]]) ?? []
         return rows.contains { $0["agentSessionId"] as? String == sessionID }
     }
+
+    /// The reuse check's answer (`LaunchPlan.focusRunning`): show asked `focus … --if-running` (`focused`), keep only looked
+    /// (`sessions --json`, `running`).
+    public static func found(_ json: Data, plan: LaunchPlan) -> Bool {
+        plan.focus == .show ? focused(json) : plan.reuseSessionID.map { running(json, sessionID: $0) } ?? false
+    }
+
+    /// Show only: the new session's ref, brought forward after create-session. Keep: nothing (it stays off-screen).
+    public static func focusCreated(globalRef: String, plan: LaunchPlan) -> [String]? { plan.focus == .show ? focus(globalRef: globalRef) : nil }
 
     public static func focus(globalRef: String) -> [String] { ["focus", globalRef] }
     public static func focusRunning(sessionID: String, agent: AgentKind) -> [String] {
@@ -145,11 +164,13 @@ public enum LaunchPlanner {
     /// `target`: where it opens (app, custom line, Ghostex reuse); nil = the automation's own `launcher` / `customCommand`.
     /// `prompt` false (Resume Without Prompt): no prompt file and no prompt argument; Ghostex reuse focuses only.
     /// `scenario` and `task` (nil = its built-in text) fill `{task}` first, with `resumeNote` (nil = `Scenario.resumeNote`, only on a
-    /// resume) in `{resume_note}`, then the values fill everything in one pass.
+    /// resume) in `{resume_note}`, then the values fill everything in one pass. `focus`: Open & Show or Open Without Showing
+    /// (a custom command opens as its line says).
     public static func plan(_ a: Automation, pr: TrackedPR, event: PREvent?, account: String, runID: String, runsDir: URL,
                             home: String, newSessionID: String? = nil, folders: RepoFolders = RepoFolders(), index: RepoIndex? = nil,
                             hints: [String] = [], installed: (Launcher) -> Bool = { _ in true }, target: LaunchTarget? = nil,
-                            prompt: Bool = true, scenario: Scenario = .general, task: String? = nil, resumeNote: String? = nil) throws -> LaunchPlan {
+                            prompt: Bool = true, scenario: Scenario = .general, task: String? = nil, resumeNote: String? = nil,
+                            focus: OpenFocus = .show) throws -> LaunchPlan {
         let launcher = target?.launcher ?? a.launcher, customCommand = target?.customCommand ?? a.customCommand
         guard isValidRepo(pr.repo) else { throw LaunchError.badRepository(pr.repo) }
         guard installed(launcher) else { throw LaunchError.notInstalled(launcher.title) }
@@ -198,17 +219,20 @@ public enum LaunchPlanner {
 
             """
         let q = shellQuote
+        let keep = focus == .keep
+        // open -g: the app opens the window without coming to the front; an app already in front still makes it key.
+        let open = keep ? "open -g" : "open"
         let line: String
         switch launcher {
-        case .terminal: line = "open -a Terminal \(q(scriptPath))"
+        case .terminal: line = "\(open) -a Terminal \(q(scriptPath))"
         // iTerm2 runs a script file it is asked to open, in a new window (or tab: its OpenFileInNewWindows setting).
-        case .iterm2: line = "open -b com.googlecode.iterm2 \(q(scriptPath))"
+        case .iterm2: line = "\(open) -b com.googlecode.iterm2 \(q(scriptPath))"
         // Ghostty's AppleScript dictionary (in 1.4): a new window in cwd running the script. argv keeps both values out of the
         // AppleScript text; Ghostty runs the command line through /bin/sh, and zsh runs the script as its shebang would.
         case .ghostty:
             line = "osascript -e 'on run argv' -e 'tell application id \"com.mitchellh.ghostty\"' -e 'set cfg to new surface configuration' "
                 + "-e 'set initial working directory of cfg to item 1 of argv' -e 'set command of cfg to item 2 of argv' "
-                + "-e 'new window with configuration cfg' -e 'activate' -e 'end tell' -e 'end run' \(q(cwd)) \(q("/bin/zsh -il " + q(scriptPath)))"
+                + "-e 'new window with configuration cfg' \(keep ? "" : "-e 'activate' ")-e 'end tell' -e 'end run' \(q(cwd)) \(q("/bin/zsh -il " + q(scriptPath)))"
         // Ghostex 11.5: `ghostex terminal` only records a session that never starts; create-session --start runs it and types
         // --input (the quoted script path, submitted). The project id comes from the launcher at run time.
         case .ghostex: line = "ghostex create-session \(q(title)) --start --project-id \"$PULLPING_GHOSTEX_PROJECT\" --cwd \(q(cwd)) --input \(q(q(scriptPath)))"
@@ -226,8 +250,9 @@ public enum LaunchPlanner {
         let reuse = launcher == .ghostex && target?.reuseRunning != false ? session : nil
         return LaunchPlan(cwd: cwd, title: title, promptText: promptText, promptPath: promptPath,
                           scriptPath: scriptPath, script: script, launchLine: line, repo: location, needsGhostexProject: launcher == .ghostex,
-                          focusRunning: reuse.map { GhostexSessions.focusRunning(sessionID: $0, agent: a.agent) },
-                          draftLine: prompt ? reuse.map { GhostexSessions.draft(sessionID: $0, promptPath: promptPath) } : nil)
+                          focusRunning: reuse.map { keep ? GhostexSessions.sessions : GhostexSessions.focusRunning(sessionID: $0, agent: a.agent) },
+                          draftLine: prompt ? reuse.map { GhostexSessions.draft(sessionID: $0, promptPath: promptPath) } : nil,
+                          focus: launcher == .custom ? .show : focus, reuseSessionID: reuse)
     }
 
     /// `{event_url}`: the triggering comment's or review's URL when it is `https` on the pull request's own host, else the

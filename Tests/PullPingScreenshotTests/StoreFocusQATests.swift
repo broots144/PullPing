@@ -1,0 +1,226 @@
+import XCTest
+@testable import PullPing
+@testable import PullPingCore
+
+/// Shared fixture for the Store scenarios (QA harness H2-H4): a memory Store whose launcher captures the plan, whose installed
+/// check says yes, and whose failures go to a sink instead of a beep and a panel. Nothing here opens a panel or a process.
+@MainActor
+class StoreQACase: QACase {
+    final class Captured { var plans: [LaunchPlan] = [] }
+    let captured = Captured()
+    var failures: [String] = []
+    static let prID = "PR_1"
+    static let note = " (qa note)"
+
+    var work: URL { sandbox.appendingPathComponent("work") }
+
+    static func target(_ id: String, _ launcher: Launcher) -> LaunchTarget {
+        LaunchTarget(id: id, name: id.capitalized, launcher: launcher, customCommand: launcher == .custom ? "open {script}" : "")
+    }
+
+    /// A fresh store per case: a manual event id has 1 s resolution and a second run on the same one is refused.
+    func makeStore(autoFocus: OpenFocus = .keep, targets: [LaunchTarget]? = nil, handler: Bool = false,
+                   _ configure: (inout AutomationFile) -> Void = { _ in }) -> Store {
+        try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let store = Fixtures.sampleStore()
+        let log = captured
+        store.launcher = { plan in log.plans.append(plan); return (nil, Self.note) }
+        store.installed = { _ in true }
+        store.failureSink = { [weak self] title, message in self?.failures.append("\(title): \(message)") }
+        store.mutateAutomationFile { file in
+            file.enabled = true
+            file.repoFolders.roots = []
+            file.autoFocus = autoFocus
+            file.targets = targets ?? [Self.target("ghostex", .ghostex), Self.target("terminal", .terminal)]
+            file.handler.enabled = handler
+            file.handler.agent = .codex  // a Claude New Session would link a new Claude session, and the next resume reads ~/.claude
+            configure(&file)
+        }
+        return store
+    }
+
+    var pr: (Store) -> TrackedPR { { $0.tracked.prs[Self.prID]! } }
+
+    func rule(_ name: String, target: String? = "ghostex", focus: OpenFocus? = nil, linked: Bool = false) -> Automation {
+        var a = Automation(name: name, kinds: [.reviewRequested], workingDirectory: work.path)
+        a.mode = .auto
+        a.agent = .codex
+        a.target = target
+        a.focus = focus
+        if linked { a.sessionID = Automation.linkedSession }
+        return a
+    }
+
+    func link(_ store: Store, session: String = "thread-1", focus: OpenFocus? = nil) -> SessionLink {
+        let p = pr(store)
+        var l = SessionLink(pr: PRRef(repo: p.repo, number: p.number), agent: .codex, sessionID: session, cwd: work.path, setAt: Date(), source: "qa", by: "")
+        l.focus = focus
+        return l
+    }
+
+    /// Runs `action` and waits (at most 5 s) for `runs` run records, which the store writes after the launcher returned.
+    func capture(_ store: Store, runs: Int = 1, _ action: () -> Void) async -> [LaunchPlan] {
+        let before = captured.plans.count, recorded = store.automationStore.load().runs.count
+        action()
+        for _ in 0..<250 where store.automationStore.load().runs.count < recorded + runs { try? await Task.sleep(for: .milliseconds(20)) }
+        return Array(captured.plans.dropFirst(before))
+    }
+
+    func describe(_ plan: LaunchPlan) -> String {
+        "focus=\(plan.focus.rawValue) focusRunning=\(plan.focusRunning.map { $0.joined(separator: " ") } ?? "nil") reuseSessionID=\(plan.reuseSessionID ?? "nil") launch=\(plan.launchLine.split(separator: " ").first.map(String.init) ?? "")"
+    }
+
+    func assertNoFailures(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(failures, [], "HARNESS: a run failed that should have started", file: file, line: line)
+    }
+}
+
+final class StoreFocusQATests: StoreQACase {
+    func test_S01_automaticRunOpensAsRuleAndSettingSayNotAsAClickWould() async throws {
+        var lines: [String] = []
+        for (label, autoFocus, ruleFocus, expected) in [("autoFocus keep", OpenFocus.keep, OpenFocus?.none, OpenFocus.keep),
+                                                        ("autoFocus show", .show, nil, .show),
+                                                        ("autoFocus show, rule keep", .show, .keep, .keep)] {
+            let r = rule("Auto rule", focus: ruleFocus)
+            let store = makeStore(autoFocus: autoFocus)
+            let plans = await capture(store) { store.run(r, prID: Self.prID, event: nil, auto: true) }
+            let detail = store.automationStore.load().runs.last?.detail
+            lines.append("\(label): \(plans.first.map(describe) ?? "no plan") detail=\(detail ?? "nil")")
+            XCTAssertEqual(plans.count, 1, "HARNESS: \(label): no plan captured")
+            XCTAssertEqual(plans.first?.focus, expected, label)
+            XCTAssertEqual(detail, "Ghostex" + Self.note, label)
+        }
+        evidence("given-cases.txt", "rule on ghostex, auto, no session; (autoFocus, rule.focus): (keep, nil) (show, nil) (show, keep)")
+        evidence("then-plans.txt", lines.joined(separator: "\n"))
+        assertNoFailures()
+    }
+
+    func test_S02_plainClickShowsEvenWhenTheFileSaysKeepEverywhere() async throws {
+        var lines: [String] = []
+        for (label, focus, expected) in [("click", OpenFocus.show, OpenFocus.show), ("eye button", .keep, .keep)] {
+            let r = rule("Resume rule", focus: .keep, linked: true)
+            let store = makeStore(autoFocus: .keep)
+            store.mutateAutomationFile { $0.setLink(self.link(store, focus: .keep)); $0.automations = [r] }
+            let plans = await capture(store) { focus == .show ? store.run(r, prID: Self.prID, event: nil) : store.run(r, prID: Self.prID, event: nil, focus: .keep) }
+            lines.append("\(label): \(plans.first.map(describe) ?? "no plan")")
+            XCTAssertEqual(plans.count, 1, "HARNESS: \(label): no plan captured")
+            XCTAssertEqual(plans.first?.focus, expected, label)
+        }
+        evidence("given-file.txt", "autoFocus=keep, rule.focus=keep, link.focus=keep (codex session thread-1), rule resumes the linked session")
+        evidence("then-plans.txt", lines.joined(separator: "\n"))
+        assertNoFailures()
+    }
+
+    func test_S03_automaticRunNeverReusesARunningSessionAKeepClickLooksForIt() async throws {
+        var lines: [String] = []
+        var results: [String: LaunchPlan] = [:]
+        for label in ["automatic", "keep click"] {
+            let store = makeStore(autoFocus: .keep) { file in file.targets = [Self.target("ghostex", .ghostex)] }
+            let p = pr(store)
+            var hook = rule("Hook")
+            hook.pr = PRRef(repo: p.repo, number: p.number)
+            hook.sessionID = "thread-1"
+            store.mutateAutomationFile { $0.automations = [hook] }
+            let plans = await capture(store) {
+                label == "automatic" ? store.run(hook, prID: Self.prID, event: nil, auto: true) : store.run(hook, prID: Self.prID, event: nil, focus: .keep)
+            }
+            XCTAssertEqual(plans.count, 1, "HARNESS: \(label): no plan captured")
+            if let plan = plans.first { results[label] = plan; lines.append("\(label): \(describe(plan))") }
+        }
+        evidence("given-hook.txt", "hook pinned to codex session thread-1, Ghostex target reuseRunning=true, autoFocus=keep")
+        evidence("then-plans.txt", lines.joined(separator: "\n"))
+        XCTAssertNil(results["automatic"]?.focusRunning)
+        XCTAssertEqual(results["keep click"]?.focusRunning, ["sessions", "--json"])
+        XCTAssertEqual(results["keep click"]?.reuseSessionID, "thread-1")
+        assertNoFailures()
+    }
+
+    /// Four more ask-mode rules than a pop-up has room for are fine: the builder is called directly, no panel shows.
+    func test_S04_offerGetsAKeepTwinUnlessGoToSessionBackgroundOrCustom() async throws {
+        func offers(_ store: Store) -> [PanelAction] {
+            let p = pr(store)
+            let early = p.events.first!, late = p.events.last!
+            var bg = rule("Background rule", target: nil)
+            bg.background = .review
+            let rules = [rule("Ghostex rule"), rule("Terminal rule", target: "terminal"), bg, rule("Custom rule", target: "custom")]
+            store.mutateAutomationFile { file in
+                file.targets = [Self.target("ghostex", .ghostex), Self.target("terminal", .terminal), Self.target("custom", .custom)]
+                file.automations = rules
+            }
+            let matches = rules.map { AutomationMatcher.Match(automation: $0, pr: p, event: late) }
+            let liveMatch = AutomationMatcher.Match(automation: rules[0], pr: p, event: early)
+            return store.offerActions(pr: p, offers: matches + [liveMatch], live: [liveMatch])
+        }
+        let first = makeStore()
+        let actions = offers(first)
+        let summary = actions.map { "\($0.title): quiet=\($0.quiet != nil)" }
+        evidence("given-offers.txt", "ghostex rule, terminal rule, background rule, custom-command rule, ghostex rule again as a live match")
+        evidence("then-actions.txt", summary.joined(separator: "\n"))
+        XCTAssertEqual(actions.map(\.title), ["Run Ghostex rule", "Run Terminal rule", "Review in Background", "Run Custom rule", "Go to Session"])
+        XCTAssertEqual(actions.map { $0.quiet != nil }, [true, true, false, false, false])
+
+        let quietPlans = await capture(first) { actions[0].quiet?() }
+        let second = makeStore()
+        let showActions = offers(second)
+        let showPlans = await capture(second) { showActions[0].run() }
+        evidence("when-click.txt", "quiet: \(quietPlans.first.map(describe) ?? "no plan")\nrun: \(showPlans.first.map(describe) ?? "no plan")")
+        XCTAssertEqual(quietPlans.first?.focus, .keep)
+        XCTAssertEqual(showPlans.first?.focus, .show)
+        XCTAssertEqual(quietPlans.count + showPlans.count, 2, "HARNESS: plan not captured")
+        assertNoFailures()
+    }
+
+    func test_S05_handleWithAgentButtonsGetKeepTwinsOnlyWhenTheDefaultTargetCanOpenWithoutShowing() async throws {
+        let store = makeStore(handler: true) { file in
+            file.targets = [Self.target("ghostex", .ghostex), Self.target("custom", .custom)]
+        }
+        store.mutateAutomationFile { $0.setLink(self.link(store)) }
+        let p = pr(store)
+        let first = store.handlerActions(p, event: nil, scenario: nil)
+        let firstSummary = first.map { "\($0.title): quiet=\($0.quiet != nil)" }
+        XCTAssertEqual(first.map(\.title).prefix(2), ["Resume Session", "New Session"])
+        XCTAssertEqual(first.prefix(2).map { $0.quiet != nil }, [true, true])
+        let plans = await capture(store) { first.first { $0.title == "Resume Session" }?.quiet?() }
+
+        store.mutateAutomationFile { $0.targets = [Self.target("custom", .custom), Self.target("ghostex", .ghostex)] }
+        let second = store.handlerActions(p, event: nil, scenario: nil)
+        let secondSummary = second.map { "\($0.title): quiet=\($0.quiet != nil)" }
+        evidence("given-targets.txt", "build 1: [ghostex, custom]; build 2: [custom, ghostex]; linked codex session thread-1")
+        evidence("then-actions.txt", "build 1\n" + firstSummary.joined(separator: "\n") + "\nbuild 2\n" + secondSummary.joined(separator: "\n"))
+        evidence("when-resume-quiet.txt", plans.first.map(describe) ?? "no plan")
+        XCTAssertEqual(plans.count, 1, "HARNESS: plan not captured")
+        XCTAssertEqual(plans.first?.focus, .keep)
+        XCTAssertEqual(plans.first?.focusRunning, ["sessions", "--json"])
+        XCTAssertFalse(second.isEmpty)
+        XCTAssertEqual(second.filter { $0.quiet != nil }.count, 0, "no Keep twin when the default target is a custom command")
+        assertNoFailures()
+    }
+
+    func test_S06_aRunWhoseLineCouldNotReachItsRunningSessionIsRecordedAsFailedAndDoesNotUseUpTheRunCap() async throws {
+        let listed = #"{"ok":true,"sessions":[{"title":"qa","globalRef":"S1:P1:G2","status":"running","agentName":"codex","agentSessionId":"thread-1"}]}"#
+        let runner = FakeRunner()
+        runner.answers = ["sessions": (0, listed), "send-message": (1, "")]
+        let runs = sandbox.appendingPathComponent("runs")
+        var r = rule("Resume rule", linked: true)
+        r.maxRunsPerPR = 1
+        let store = makeStore(autoFocus: .keep)
+        store.mutateAutomationFile { $0.setLink(self.link(store)); $0.automations = [r] }
+        // The real launcher on the fake runner (H2 seam), its prompt file in the sandbox instead of the app's runs folder.
+        store.launcher = { plan in
+            var p = plan
+            p.promptPath = runs.appendingPathComponent("\(UUID().uuidString).prompt.md").path
+            return AgentLauncher.run(p, runsDir: runs, runner: runner.run)
+        }
+        _ = await capture(store) { store.run(r, prID: Self.prID, event: nil, focus: .keep) }
+        try await Task.sleep(for: .milliseconds(1_200))  // a manual event id has 1 s resolution
+        _ = await capture(store) { store.run(r, prID: Self.prID, event: nil, focus: .keep) }
+        let records = store.automationStore.load().runs
+        evidence("given-fake.txt", "Keep click on linked codex session thread-1 (listed by sessions --json); send-message -> exit 1; rule maxRunsPerPR 1")
+        evidence("then-records.txt", records.map { "ok=\($0.ok) \($0.detail)" }.joined(separator: "\n") + "\ncalls=\(runner.log)\nfailures=\(failures)")
+        XCTAssertEqual(records.map(\.ok), [false, false], "both runs recorded as failed; the second one was not blocked by the cap")
+        XCTAssertEqual(runner.log.filter { $0.hasPrefix("ghostex send-message") }.count, 2)
+        XCTAssertEqual(failures.filter { $0.contains("Couldn't start") }.count, 2, "the failure sink fired for each: \(failures)")
+        XCTAssertFalse(failures.contains { $0.contains("Already ran") }, "\(failures)")
+        XCTAssertEqual(runner.unexpected, [], "HARNESS: unanswered call")
+    }
+}

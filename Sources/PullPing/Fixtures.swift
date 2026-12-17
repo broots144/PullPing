@@ -312,7 +312,7 @@ extension PanelModel {
         case .update:
             pr.ci = .success
             events = event(.ciPassed, "CI")
-            actions = [PanelAction(id: UUID(), title: "Run Deploy Preview") {}]
+            actions = [PanelAction(id: UUID(), title: "Run Deploy Preview", run: {}, quiet: {})]
         case .note:
             break
         }

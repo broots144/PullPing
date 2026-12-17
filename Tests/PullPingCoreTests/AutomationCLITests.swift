@@ -664,10 +664,10 @@ final class AutomationCLITests: XCTestCase {
         let plan = try LaunchPlanner.plan(request.automation, pr: request.pr, event: nil, account: "alice", runID: "R1",
                                           runsDir: dir.appendingPathComponent("runs"), home: dir.path)
         XCTAssertEqual(AutomationCLI.dryRun(plan, json: false).split(separator: "\n").map(String.init), [
-            "cwd          \(dir.path)", "title        PullPing: octo-org/widgets #12",
+            "cwd          \(dir.path)", "title        PullPing: octo-org/widgets #12", "focus        show (Open & Show)",
             "launch line  open -a Terminal '\(dir.path)/runs/R1.command'", "prompt:", "  Fix https://github.com/octo-org/widgets/pull/12"])
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(AutomationCLI.dryRun(plan, json: true).utf8)) as? [String: String])
-        XCTAssertEqual(object.keys.sorted(), ["cwd", "launchLine", "prompt", "title"])
+        XCTAssertEqual(object.keys.sorted(), ["cwd", "focus", "launchLine", "prompt", "title"])
         var located = request.automation
         located.workingDirectory = "{repo_dir}"  // where the repository was found, and how
         let at = try LaunchPlanner.plan(located, pr: request.pr, event: nil, account: "alice", runID: "R1", runsDir: dir.appendingPathComponent("runs"),
@@ -826,7 +826,7 @@ final class AutomationCLITests: XCTestCase {
         XCTAssertEqual(try StateStore.decoder.decode([SessionLink].self, from: Data(run(["session", "list", "--json"]).output.utf8)), links.reversed())
         XCTAssertEqual(run(["session", "show", "--pr", "https://github.com/octo-org/widgets/pull/12"]).output.split(separator: "\n").map(String.init), [
             "repo            octo-org/widgets", "number          12", "agent           claude", "session         \(sid)", "cwd             \(dir.path)",
-            "set             \(t0.addingTimeInterval(-60).ISO8601Format())", "source          cli", "by              alice"])
+            "set             \(t0.addingTimeInterval(-60).ISO8601Format())", "source          cli", "by              alice", "focus           default"])
         XCTAssertEqual(try StateStore.decoder.decode(SessionLink.self, from: Data(run(["session", "show", "--pr", "octo-org/widgets#12", "--json"]).output.utf8)), links[0])
         let missing = run(["session", "show", "--pr", "octo-org/widgets#99"])
         XCTAssertEqual([missing.status], [1])
@@ -1038,10 +1038,10 @@ final class AutomationCLITests: XCTestCase {
         run(["targets", "add", "ghostex", "--launcher", "ghostex", "--first"])
         var focusedIDs: [String] = []
         let pr12 = ["--pr", "https://github.com/octo-org/widgets/pull/12"]
-        let focused = try AutomationCLI.prepareHandlerRun(pr12, store: store, state: tracked, env: env, now: t0) { focusedIDs.append($0.sessionID); return true }
+        let focused = try AutomationCLI.prepareHandlerRun(pr12, store: store, state: tracked, env: env, now: t0) { link, _ in focusedIDs.append(link.sessionID); return true }
         XCTAssertTrue(focused.focused)
         XCTAssertEqual(focusedIDs, [sid])
-        XCTAssertThrowsError(try AutomationCLI.prepareHandlerRun(pr12, store: store, state: tracked, env: env, now: t0) { _ in false })
+        XCTAssertThrowsError(try AutomationCLI.prepareHandlerRun(pr12, store: store, state: tracked, env: env, now: t0) { _, _ in false })
         var done = focused
         done.note += GhostexSessions.focusedNote
         XCTAssertEqual(AutomationCLI.finishRun(done, runID: "R1", error: nil, store: store, now: t0).output,
@@ -1363,7 +1363,7 @@ final class AutomationCLITests: XCTestCase {
         // Open in Ghostex but reuse off: refused like any other terminal, never focused.
         try transcript(sid, [#"{"cwd":"/x"}"#], age: 40)
         var asked = false
-        XCTAssertThrowsError(try AutomationCLI.prepareHandlerRun(["--pr", "octo-org/widgets#12", "--target", "ghostex"], store: store, state: tracked, env: env, now: t0) { _ in
+        XCTAssertThrowsError(try AutomationCLI.prepareHandlerRun(["--pr", "octo-org/widgets#12", "--target", "ghostex"], store: store, state: tracked, env: env, now: t0) { _, _ in
             asked = true
             return true
         })

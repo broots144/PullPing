@@ -58,7 +58,8 @@ public enum AutomationMatcher {
     /// Why this run may not start, or nil. `manual` (Run menu, Run button, Try) skips the cooldown and the failure cap, never the duplicate check.
     public static func blocked(_ a: Automation, prID: String, eventID: String, runs: [RunRecord], now: Date, manual: Bool = false) -> String? {
         let mine = runs.filter { $0.automationID == a.id && $0.prID == prID }
-        if mine.contains(where: { $0.eventID == eventID }) { return "Already ran for this event" }
+        // A failed run does not use up its event (a waiting run must still start); a manual id stays blocked: the same-second double-run guard.
+        if mine.contains(where: { $0.eventID == eventID && ($0.ok || eventID.hasPrefix("manual:")) }) { return "Already ran for this event" }
         if mine.filter(\.ok).count >= a.maxRunsPerPR { return "Already ran \(a.maxRunsPerPR) \(a.maxRunsPerPR == 1 ? "time" : "times") on this pull request" }
         if !manual, mine.filter({ !$0.ok }).count >= failureCap { return "Failed \(failureCap) times on this pull request" }
         if !manual, let last = mine.map(\.at).max(), now.timeIntervalSince(last) < cooldown { return "Ran less than \(Int(cooldown / 60)) minutes ago" }

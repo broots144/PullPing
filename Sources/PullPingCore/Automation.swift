@@ -30,6 +30,18 @@ extension Launcher {
     }
 }
 
+/// Whether a session PullPing opens comes to the front (Show) or opens without bringing its app forward (Keep: "Open Without
+/// Showing"). Not to be mixed up with background runs (`BackgroundAction`), which open no session at all.
+public enum OpenFocus: String, Codable, Sendable, CaseIterable {
+    case show, keep
+
+    /// Buttons, menus and Settings.
+    public var title: String { self == .show ? "Open & Show" : "Open Without Showing" }
+
+    /// Can `launcher` open without showing? A custom command is the user's own line: PullPing can't change how it opens.
+    public static func supported(_ launcher: Launcher) -> Bool { launcher != .custom }
+}
+
 /// One entry of Settings → Automations → Open With (`pullping targets`): where an agent session opens. The first entry of
 /// `AutomationFile.targets` is the default: notification buttons, `pullping session resume`, rules without a target.
 public struct LaunchTarget: Codable, Sendable, Equatable, Identifiable {
@@ -201,9 +213,24 @@ public struct SessionLink: Codable, Sendable, Equatable {
     public var setAt: Date
     public var source: String  // "cli" | "app" | "found" (session discovery)
     public var by: String
+    /// Open & Show or Open Without Showing when an automatic run resumes this session (`AutomationFile.focus`); nil = the rule's.
+    public var focus: OpenFocus?
 
     public init(pr: PRRef, agent: AgentKind, sessionID: String, cwd: String, setAt: Date, source: String, by: String) {
         self.pr = pr; self.agent = agent; self.sessionID = sessionID; self.cwd = cwd; self.setAt = setAt; self.source = source; self.by = by
+    }
+
+    /// Strict like the synthesized decoder, except `focus`: a value from a newer build reads as nil instead of failing every link.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pr = try c.decode(PRRef.self, forKey: .pr)
+        agent = try c.decode(AgentKind.self, forKey: .agent)
+        sessionID = try c.decode(String.self, forKey: .sessionID)
+        cwd = try c.decode(String.self, forKey: .cwd)
+        setAt = try c.decode(Date.self, forKey: .setAt)
+        source = try c.decode(String.self, forKey: .source)
+        by = try c.decode(String.self, forKey: .by)
+        focus = try? c.decodeIfPresent(OpenFocus.self, forKey: .focus)
     }
 }
 
@@ -268,6 +295,9 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
     /// Rules only (`--background`): a headless run that ends in a draft instead of a session in a terminal; target, session and
     /// prompt are not used. nil = an interactive run.
     public var background: BackgroundAction?
+    /// Rules and hooks: whether their automatic runs show the session they open (`AutomationFile.focus`); nil = Settings'
+    /// default (`AutomationFile.autoFocus`). Clicks pick it on the button.
+    public var focus: OpenFocus?
 
     public var isHook: Bool { pr != nil }
     /// A rule's background action; hooks are never background runs.
@@ -310,6 +340,7 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
         by = value(.by, by)
         autoNoticeAt = value(.autoNoticeAt, autoNoticeAt)
         background = value(.background, background)
+        focus = value(.focus, focus)
     }
 }
 
@@ -447,6 +478,9 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     public var queuedRuns: [QueuedRun] = []
     /// Automatic runs whose session ran in Ghostex, started once it stops (`AutomationMatcher.resume`).
     public var waitingRuns: [WaitingRun] = []
+    /// Settings → Automations → Automatic Runs Open (`pullping automations focus`): whether a run that starts on its own shows
+    /// its session, for rules and hooks without their own choice. Keep by default: a run nobody clicked shouldn't take the front.
+    public var autoFocus = OpenFocus.keep
 
     public init() {}
 
@@ -466,6 +500,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         background = value(.background, background)
         queuedRuns = value(.queuedRuns, queuedRuns)
         waitingRuns = value(.waitingRuns, waitingRuns)
+        autoFocus = value(.autoFocus, autoFocus)
         // Valid, unique ids, at most 5; none (a 0.6.x file, or nothing usable) = derived from the apps in use, same on every load.
         var ids = Set<String>()
         let decoded = value(.targets, [LaunchTarget]()).filter { LaunchTarget.isValidID($0.id) && ids.insert($0.id).inserted }
@@ -566,10 +601,20 @@ public struct AutomationFile: Codable, Sendable, Equatable {
 
     public func link(for repo: String, number: Int) -> SessionLink? { sessions.first { $0.pr.matches(repo, number) } }
 
-    /// Replaces the pull request's link (any case of the repository name) or adds it.
+    /// Replaces the pull request's link (any case of the repository name) or adds it. A relink of the same session without
+    /// a focus choice keeps the old one.
     public mutating func setLink(_ link: SessionLink) {
+        var link = link
+        if link.focus == nil, let old = self.link(for: link.pr.repo, number: link.pr.number), old.sessionID == link.sessionID { link.focus = old.focus }
         sessions.removeAll { $0.pr.matches(link.pr.repo, link.pr.number) }
         sessions.append(link)
+    }
+
+    /// Whether a run of `a` (as resolved: a linked session is already its session id) that nobody clicked shows its session:
+    /// the resumed session's own choice, else the rule's or hook's, else `autoFocus`. A click passes its button's choice instead.
+    public func focus(for a: Automation, repo: String, number: Int) -> OpenFocus {
+        let link = link(for: repo, number: number).flatMap { $0.sessionID == a.sessionID ? $0 : nil }
+        return link?.focus ?? a.focus ?? autoFocus
     }
 
     /// `a` as it launches on this pull request: a linked session becomes the link's agent, session id and folder (a Command

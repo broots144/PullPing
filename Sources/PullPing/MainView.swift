@@ -638,6 +638,16 @@ struct RunAutomationMenu: View {
                 Button(blocked.map { "\(automation.name) (\($0))" } ?? automation.name) { store.run(automation, prID: pr.id, event: nil) }
                     .disabled(blocked != nil)
             }
+            // The same rules again, opening their session without bringing its app forward (not background rules or custom commands).
+            let quiet = store.keepable(automations)
+            if !quiet.isEmpty {
+                Section(OpenFocus.keep.title) {
+                    ForEach(quiet) { automation in
+                        Button(automation.name) { store.run(automation, prID: pr.id, event: nil, focus: .keep) }
+                            .disabled(store.runBlocked(automation, pr) != nil)
+                    }
+                }
+            }
         } label: {
             if compact { Label("Run Automation", systemImage: "play.circle").labelStyle(.iconOnly) } else { Text("Run Automation") }
         }
@@ -656,7 +666,7 @@ struct HandlerMenu: View {
         ForEach(Array(store.handlerSections(pr).enumerated()), id: \.offset) { _, section in
             Section {
                 ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
-                    Button(item.title) { store.perform(item.choice, prID: pr.id, event: nil) }
+                    Button(item.title) { store.perform(item.choice, prID: pr.id, event: nil, focus: item.focus) }
                         .help(Self.help(item, store: store, pr: pr))
                 }
             } header: {
@@ -679,7 +689,7 @@ struct HandlerMenu: View {
             if let title = section.title { menu.addItem(.sectionHeader(title: title)) }
             for item in section.items {
                 let entry = ClosureMenuItem(title: item.title) {
-                    MainActor.assumeIsolated { store.perform(item.choice, prID: pr.id, event: event, scenario: scenario) }
+                    MainActor.assumeIsolated { store.perform(item.choice, prID: pr.id, event: event, scenario: scenario, focus: item.focus) }
                 }
                 entry.toolTip = help(item, store: store, pr: pr).isEmpty ? nil : help(item, store: store, pr: pr)
                 menu.addItem(entry)

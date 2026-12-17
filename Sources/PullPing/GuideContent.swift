@@ -93,15 +93,19 @@ enum GuideApp {
                   title: "Rules wait for a busy session",
                   text: "A rule that would resume a session open in Ghostex waits and starts once you close that session, within a day. My review › Changes requested or commented runs a rule when the author updates a pull request you commented on.",
                   picture: "The Handle with Agent switch, and a notification with a Handle with Agent button.", art: .agents),
-        GuidePage(news: "fixes", introduced: "0.13.2", updated: "0.13.3", changed: "Lists the fixes in this update",
+        GuidePage(news: "open-without-showing", introduced: "NEXT",
+                  title: "Open without showing",
+                  text: "Automatic runs open their session without bringing its app forward. The eye button on a pop-up and Open Without Showing in the menus do the same for a click. Settings › Automations › Automatic runs can show it instead.",
+                  picture: "A notification with Handle with Agent and, next to it, the eye button that opens the session without showing it.", art: .openWithoutShowing),
+        GuidePage(news: "fixes", introduced: "0.13.2", updated: "NEXT", changed: "Lists the fixes in this update",
                   title: "Fixes in this update",
-                  text: "A Ghostex coordinator can no longer link itself to a pull request and take the link from the thread doing the work, so rules that resume the linked session reach that thread.",
+                  text: "A run that starts on its own no longer brings its new Ghostex session to the front while you work in another session. When Ghostex does not answer, the run says so instead of asking you to open a folder.",
                   picture: "The Handle with Agent switch, and a notification with a Handle with Agent button.", art: .agents)
     ]
 }
 
 /// One picture per page; a What's New page adds its case here and its view in `GuidePicture`.
-enum GuideArt: CaseIterable { case menuBar, accounts, needsMe, notifications, window, remindMe, agents, popupStyles, popupLadder, popupDigest }
+enum GuideArt: CaseIterable { case menuBar, accounts, needsMe, notifications, window, remindMe, agents, popupStyles, popupLadder, popupDigest, openWithoutShowing }
 
 /// One page's picture: PullPing's own rows and notification panels with made-up pull requests, or a drawn copy of a
 /// menu, the sidebar or a form with the app's real labels. Never the user's accounts or pull requests, inert, fits 512 × 250.
@@ -117,6 +121,7 @@ struct GuidePicture: View {
         case .window: window
         case .remindMe: remindMe
         case .agents: agents
+        case .openWithoutShowing: panel(Self.fix, actions: [PanelAction(id: Automation.handlerID, title: "Handle with Agent", run: {}, quiet: {})])
         case .popupStyles: popupStyles
         case .popupLadder: popupLadder
         case .popupDigest: popup(.review, .digest, scale: 0.4, rows: 4, open: 0)
@@ -449,7 +454,7 @@ struct GuidePicture: View {
             .frame(width: Theme.panelWidth)
             .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
-            panel(Self.fix, actions: [PanelAction(id: Automation.handlerID, title: "Handle with Agent") {}])  // one target: no chevron
+            panel(Self.fix, actions: [PanelAction(id: Automation.handlerID, title: "Handle with Agent", run: {}, quiet: {})])  // one target: no chevron
         }
     }
 }

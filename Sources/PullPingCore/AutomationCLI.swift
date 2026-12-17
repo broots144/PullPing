@@ -31,6 +31,8 @@ public struct RunRequest: Sendable {
     public var task: String? = nil
     /// `{resume_note}` (`AutomationFile.resumeNote`); nil = the built-in.
     public var resumeNote: String? = nil
+    /// Open & Show or Open Without Showing (`--focus`; default `AutomationFile.focus`, the setting an automatic run would use).
+    public var focus = OpenFocus.show
 }
 
 public enum AutomationCLI {
@@ -59,7 +61,7 @@ public enum AutomationCLI {
           runs [--limit <n> | --all]                  Recent runs, newest first.
           activity [--since <time>] [--pr <ref>]      What PullPing saw and did: every event, notification and run.
           analytics [--since <time>] [--json]         What you do with pop-ups and how automations run (local only).
-          automations status|on|off|folders|repos     The Run Automations switch, and where {repo_dir} looks.
+          automations status|on|off|focus|folders|repos  The Run Automations switch, automatic-run focus, where {repo_dir} looks.
           kinds                                       The event kinds --on accepts.
           settings list|get|set|reset|path            Every app setting (Settings window), e.g. settings set ignoreBots true.
           accounts list|enable|disable                The GitHub accounts PullPing polls (never their tokens).
@@ -119,6 +121,10 @@ public enum AutomationCLI {
                                               rules only: run headless and end in a draft (pullping background), instead
                                               of a session in a terminal (Claude Code only, for now); --target,
                                               --session and --prompt are not used
+          --focus show|keep|default           whether its automatic runs bring the session they open to the front (show)
+                                              or open it without showing (keep: its app does not come forward); default: the
+                                              linked session's choice, else pullping automations focus. A click picks it
+                                              on its button. A custom command target always opens as its line says
           --json                              print the saved automation as JSON
 
         Prompt placeholders: {pr_url} {pr_number} {repo} {repo_owner} {repo_name} {repo_dir} {repo_root} {main_dir}
@@ -185,14 +191,15 @@ public enum AutomationCLI {
         """
 
     public static let runHelp = """
-        Usage: pullping run <id> [--pr <url | owner/repo#n>] [--scenario <id>] [--dry-run] [--json]
+        Usage: pullping run <id> [--pr <url | owner/repo#n>] [--scenario <id>] [--focus show|keep] [--dry-run] [--json]
 
         Runs a rule or hook now on a pull request PullPing tracks, like Run Automation in its menus: Run Automations
         must be on, the automation enabled, and its runs per pull request not used up. A rule needs --pr; a hook runs
         on its own pull request. The run shows in Recent Runs (pullping runs). --dry-run prints the working directory,
         the repository folder and how it was found (override, hint, remote, name or fallback; when a folder
         placeholder is used), terminal title, launch line and prompt, and starts and records nothing. --scenario picks
-        the task text for {task} (pullping prompts); default: what the pull request needs from you now.
+        the task text for {task} (pullping prompts); default: what the pull request needs from you now. --focus: show
+        brings the session to the front, keep opens it without showing; default what an automatic run of it would do.
         """
 
     public static let runsHelp = """
@@ -226,12 +233,20 @@ public enum AutomationCLI {
 
     public static let automationsHelp = """
         Usage: pullping automations status | on | off [--json]
+               pullping automations focus [show | keep] [--json]
                pullping automations folders list [--json] | folders add <dir> | folders rm <dir>
                pullping automations fallback [<dir>]
                pullping automations repos list [--json] | repos set <owner/repo> <dir> | repos rm <owner/repo>
 
         status, on, off: the Run Automations switch in Settings → Automations. Off: no rule or hook starts or offers
         a run, and pullping run refuses. Prints the status: on · 2 rules (1 automatic) · 1 hook · 14 runs, last … OK.
+
+        focus: Settings → Automations → Automatic runs open. keep (default): a run that starts on its own opens its
+        session without showing it (its app does not come forward); show brings it to the front. Rules,
+        hooks (--focus) and linked sessions (session set --focus) can choose their own. Buttons you click open and show,
+        unless you click Open Without Showing. Ghostex keeps the new session off-screen; Terminal, iTerm2 and Ghostty open
+        the window without bringing the app forward (if that app is already in front, its new window takes the
+        keyboard); a custom command opens as its line says. focus alone prints it.
 
         folders, fallback: Settings → Automations → Repository Folders. {repo_dir}, the default working directory, is
         the clone whose git remote is the repository (owner/repo, any host or SSH alias), whatever its folder is
@@ -251,13 +266,14 @@ public enum AutomationCLI {
         wins. PullPing also links every new Claude Code session it starts on a pull request.
 
         Commands:
-          set     --pr <url | owner/repo#n> --session <id> [--agent claude|codex] [--cwd <dir>] [--by <text>] [--quiet] [--json]
+          set     --pr <url | owner/repo#n> --session <id> [--agent claude|codex] [--cwd <dir>] [--focus show|keep|default]
+                  [--by <text>] [--quiet] [--json]
           show    --pr <ref> [--json]
           list    [--json]
           rm      --pr <ref>
           find    --pr <ref> [--link] [--days <n>] [--exclude <id>] [--json]
           resume  --pr <ref> [--prompt <text> | --prompt-file <path | -> | --no-prompt] [--target <id>]
-                  [--scenario <id>] [--force] [--by <text>] [--json]
+                  [--scenario <id>] [--focus show|keep] [--force] [--by <text>] [--json]
           prune   [--older-than <days>] [--dry-run] [--json]
 
         Options for set:
@@ -265,6 +281,9 @@ public enum AutomationCLI {
           --agent            default claude
           --cwd <dir>        where the session resumes; default the folder the Claude Code session was started in (read
                              from its transcript), else the current directory
+          --focus            show or keep: whether an automatic run that resumes this session brings it to the front;
+                             default (or leaving it out on a new link): the rule's choice. Relinking the same session
+                             without --focus keeps its choice
           --by <text>        who linked it; default $CLAUDE_CODE_SESSION_ID
           --quiet            print nothing on success
 
@@ -291,11 +310,13 @@ public enum AutomationCLI {
         needs Run Automations and Handle with Agent on, a linked session whose transcript still exists, and
         PullPing tracking the pull request. Refuses a session whose transcript changed in the last 2 minutes (open
         in another terminal; --force starts it anyway; with Ghostex, one open there is focused instead and a line
-        pointing at the prompt is sent to it), the calling session itself (even with --force) and a second
+        pointing at the prompt is sent to it; exit 1 when that line could not be sent), the calling session itself (even with --force) and a second
         hand-off on the pull request within a minute. --prompt replaces the handler's prompt for this run;
         --no-prompt resumes it with no prompt at all (Resume Without Prompt); --target opens it with another Open
         With target than the default (pullping targets); --scenario picks the task text (pullping prompts; default:
-        what the pull request needs from you now); --by (default $CLAUDE_CODE_SESSION_ID) is shown in Recent Runs.
+        what the pull request needs from you now); --focus show brings the session to the front, keep opens it without
+        showing (one open in Ghostex then only gets the line; default: the link's choice, else pullping automations
+        focus); --by (default $CLAUDE_CODE_SESSION_ID) is shown in Recent Runs.
         After a hand-off, say "handed off to session <id>" and stop: never keep editing the same worktree.
 
         Example, from inside a Claude Code session:
@@ -305,7 +326,8 @@ public enum AutomationCLI {
 
     public static let handlerHelp = """
         Usage: pullping handler show | set [options] | on | off [--json]
-               pullping handler run --pr <ref> --dry-run [--new | --resume] [--no-prompt] [--target <id>] [--scenario <id>] [--json]
+               pullping handler run --pr <ref> --dry-run [--new | --resume] [--no-prompt] [--target <id>] [--scenario <id>]
+                                    [--focus show|keep] [--json]
 
         Handle with Agent: a button on the notifications you pick (--on) and an item in the pull request's menu that
         starts your agent on it when you click. With a linked session (pullping session) it becomes Resume Session and New
@@ -446,7 +468,8 @@ public enum AutomationCLI {
     }
 
     private static let writeOptions: Set<String> = ["name", "on", "prompt", "prompt-file", "cwd", "scope", "repos", "actors", "my-review", "agent", "command",
-                                                    "launcher", "custom-command", "repeat", "pr", "session", "expires", "by", "target", "background"]
+                                                    "launcher", "custom-command", "repeat", "pr", "session", "expires", "by", "target", "background",
+                                                    "focus"]
     private static let writeFlags: Set<String> = ["ask", "auto", "enable", "disable", "json"]
 
     /// `args` without the program name: `["rule", "add", …]`, `["runs"]` or `["--help"]`. `run` is `prepareRun` (the app launches).
@@ -779,6 +802,7 @@ public enum AutomationCLI {
             guard raw == "off" || BackgroundAction(rawValue: raw) != nil else { throw Usage(message: "--background must be review, summarize, triage or off") }
             a.background = BackgroundAction(rawValue: raw)
         }
+        if let raw = values["focus"] { a.focus = try focusChoice(raw, allowDefault: true) }
         if flags.contains("enable") { a.enabled = true }
         if flags.contains("disable") { a.enabled = false }
         func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -791,6 +815,16 @@ public enum AutomationCLI {
         a.by = PromptTemplate.clean(values["by"] ?? env["CLAUDE_CODE_SESSION_ID"] ?? "", max: 64)
         if !wasAutomatic && a.mode == .auto && a.enabled { a.autoNoticeAt = nil }
     }
+
+    /// `--focus show|keep` (and `default` = nil where a setting falls back to the next one).
+    static func focusChoice(_ raw: String, allowDefault: Bool) throws -> OpenFocus? {
+        if allowDefault && raw == "default" { return nil }
+        guard let focus = OpenFocus(rawValue: raw) else { throw Usage(message: "--focus must be show or keep" + (allowDefault ? " (or default)" : "")) }
+        return focus
+    }
+
+    /// "keep (Open Without Showing)".
+    static func focusWord(_ focus: OpenFocus) -> String { "\(focus.rawValue) (\(focus.title))" }
 
     private static func kindSet(_ text: String) throws -> Set<EventKind> {
         let names = list(text)
@@ -876,14 +910,16 @@ public enum AutomationCLI {
 
     /// `key  value` lines in field order (then `extra`), then the prompt indented.
     private static func show(_ a: Automation, extra: [(String, String)] = []) -> String {
-        let rows = [
+        let focus: String = a.focus.map(focusWord) ?? "default"
+        let fields: [(String, String)] = [
             ("id", a.id.uuidString.lowercased()), ("name", a.name), ("enabled", a.enabled ? "on" : "off"), ("kinds", a.kinds.isEmpty && a.id == Automation.handlerID ? "all" : kindNames(a).joined(separator: ",")),
             ("scope", a.scope.rawValue), ("repos", a.repos.joined(separator: ",")), ("actors", a.actors.joined(separator: ",")),
             ("my review", a.myReview?.rawValue ?? "any"), ("mode", a.mode.rawValue), ("agent", a.agent.rawValue), ("command", a.agentCommand), ("target", a.target ?? "default"),
             ("launcher", a.launcher.rawValue), ("custom command", a.customCommand), ("cwd", a.workingDirectory), ("runs per PR", "\(a.maxRunsPerPR)"),
             ("pr", a.pr.map { "\($0.repo)#\($0.number)" } ?? ""), ("session", a.sessionID ?? ""), ("expires", a.expiresAt?.ISO8601Format() ?? ""),
-            ("source", a.source), ("by", a.by), ("created", a.createdAt.ISO8601Format()),
-        ] + (a.background.map { [("background", $0.rawValue)] } ?? []) + extra
+            ("focus", focus), ("source", a.source), ("by", a.by), ("created", a.createdAt.ISO8601Format()),
+        ]
+        let rows = fields + (a.background.map { [("background", $0.rawValue)] } ?? []) + extra
         return (table(rows) + ["prompt:"] + a.prompt.split(separator: "\n", omittingEmptySubsequences: false).map { "  " + $0 }).joined(separator: "\n")
     }
 
@@ -931,9 +967,10 @@ public enum AutomationCLI {
     /// A linked-session automation resumes the pull request's link (none: refused), as in the app.
     public static func prepareRun(_ args: [String], store: AutomationStore, state: TrackedState, env: [String: String], now: Date) throws -> RunRequest {
         guard !args.isEmpty else { throw HelpRequested() }
-        let (values, flags, positional) = try parse(args, options: ["pr", "scenario"], flags: ["dry-run", "json"])
+        let (values, flags, positional) = try parse(args, options: ["pr", "scenario", "focus"], flags: ["dry-run", "json"])
         guard positional.count == 1 else { throw Usage(message: "run takes one id prefix") }
         let picked = try values["scenario"].map(scenario)
+        let focus = try values["focus"].flatMap { try focusChoice($0, allowDefault: false) }
         let file = store.load()
         if let failure = store.failure { throw Failure(message: failure) }
         let a = try resolve(positional[0], in: file.automations, hook: nil)
@@ -954,7 +991,8 @@ public enum AutomationCLI {
         return RunRequest(automation: resolved.automation, pr: pr, eventID: eventID, dryRun: flags.contains("dry-run"), json: flags.contains("json"),
                           newSessionID: LaunchPlanner.newSessionID(for: resolved.automation), folders: file.repoFolders,
                           hints: file.link(for: pr.repo, number: pr.number).map { [$0.cwd] } ?? [], note: resolved.note,
-                          target: resolved.target, scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote)
+                          target: resolved.target, scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote,
+                          focus: focus ?? file.focus(for: resolved.automation, repo: pr.repo, number: pr.number))
     }
 
     /// `--scenario <id>`: a `Scenario` raw value.
@@ -971,10 +1009,12 @@ public enum AutomationCLI {
     /// `session resume` (args after it): the panel's Resume Session from the shell, as a handler run with the same gates and
     /// ledger, one line each, in this order: Run Automations, Handle with Agent, a link, a tracked pull request, the transcript,
     /// no hand-off on this pull request in the last minute, not open elsewhere (changed < 2 min; `--force`). With Ghostex as the
-    /// handler's app, an open session is focused there (`focusRunning`, true = focused) instead (`RunRequest.focused`).
+    /// handler's app, an open session is focused there (`focusRunning`, true = found; it only looks on Open Without Showing)
+    /// instead (`RunRequest.focused`). `--focus`: default the link's choice, else Settings' automatic-run default (agents hand off
+    /// with this command, mostly from runs nobody clicked).
     public static func prepareHandlerRun(_ args: [String], store: AutomationStore, state: TrackedState, env: [String: String], now: Date,
-                                         focusRunning: (SessionLink) -> Bool = { _ in false }) throws -> RunRequest {
-        let (parsed, flags, positional) = try parse(args, options: ["pr", "prompt", "prompt-file", "by", "target", "scenario"],
+                                         focusRunning: (SessionLink, OpenFocus) -> Bool = { _, _ in false }) throws -> RunRequest {
+        let (parsed, flags, positional) = try parse(args, options: ["pr", "prompt", "prompt-file", "by", "target", "scenario", "focus"],
                                                     flags: ["force", "json", "no-prompt"])
         try noArguments(positional)
         var values = parsed
@@ -1005,8 +1045,9 @@ public enum AutomationCLI {
         }
         var focused = false
         let opens = file.target(for: file.handler, picked: values["target"]).target
+        let focus = try values["focus"].flatMap { try focusChoice($0, allowDefault: false) } ?? link.focus ?? file.autoFocus
         if !flags.contains("force"), let changed, now.timeIntervalSince(changed) < SessionFinder.openWithin {
-            guard opens.launcher == .ghostex, opens.reuseRunning, focusRunning(link) else {
+            guard opens.launcher == .ghostex, opens.reuseRunning, focusRunning(link, focus) else {
                 throw Failure(message: "Session \(link.sessionID.prefix(8))… appears to be open in another terminal (changed \(max(0, Int(now.timeIntervalSince(changed)))) s ago); continue there, or add --force")
             }
             focused = true
@@ -1019,13 +1060,14 @@ public enum AutomationCLI {
         let scenario = picked ?? Scenario.derive(events: [], pr: pr)
         return RunRequest(automation: resolved.automation, pr: pr, eventID: "manual:\(now.ISO8601Format())", dryRun: false, json: flags.contains("json"),
                           newSessionID: nil, folders: file.repoFolders, hints: [link.cwd], note: resolved.note + (by.isEmpty ? "" : " · by \(by)"), handoff: true,
-                          focused: focused, target: resolved.target, prompt: !flags.contains("no-prompt"), scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote)
+                          focused: focused, target: resolved.target, prompt: !flags.contains("no-prompt"), scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote,
+                          focus: focus)
     }
 
     /// `handler run` (args after it): what a Handle with Agent click would start, as a dry run only (a real run from the shell is
     /// `session resume`). Gates: Run Automations, Handle with Agent, a tracked pull request; `--resume` needs a link.
     public static func prepareHandlerDryRun(_ args: [String], store: AutomationStore, state: TrackedState, env: [String: String], now: Date) throws -> RunRequest {
-        let (values, flags, positional) = try parse(args, options: ["pr", "target", "scenario"], flags: ["dry-run", "new", "resume", "no-prompt", "json"])
+        let (values, flags, positional) = try parse(args, options: ["pr", "target", "scenario", "focus"], flags: ["dry-run", "new", "resume", "no-prompt", "json"])
         try noArguments(positional)
         guard flags.contains("dry-run") else {
             throw Usage(message: "handler run needs --dry-run: real runs start from the app or with pullping session resume")
@@ -1050,7 +1092,8 @@ public enum AutomationCLI {
         return RunRequest(automation: resolved.automation, pr: pr, eventID: "manual:\(now.ISO8601Format())", dryRun: true, json: flags.contains("json"),
                           newSessionID: LaunchPlanner.newSessionID(for: resolved.automation), folders: file.repoFolders,
                           hints: link.map { [$0.cwd] } ?? [], note: resolved.note, target: resolved.target, prompt: !flags.contains("no-prompt"),
-                          scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote)
+                          scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote,
+                          focus: try values["focus"].flatMap { try focusChoice($0, allowDefault: false) } ?? .show)  // a click: Open & Show
     }
 
     /// Records the run as the app's Run menu does (Recent Runs, runs per pull request and the failure cap count it) and reports it.
@@ -1068,7 +1111,10 @@ public enum AutomationCLI {
         }
         var object: [String: Any] = ["ok": error == nil, "runID": runID, "automation": a.id.uuidString, "pr": "\(pr.repo)#\(pr.number)", "detail": detail]
         if request.handoff { object["session"] = a.sessionID ?? "" }
-        let started = request.note.contains(GhostexSessions.focusedNote)
+        let started = request.note.contains(GhostexSessions.runningNote)
+            ? "\(agentWord(a)) \((a.sessionID ?? "").prefix(8))… is open in \(a.launcher.title), not shown"
+                + (request.prompt ? "; sent it a line pointing at the prompt." : ".")
+            : request.note.contains(GhostexSessions.focusedNote)
             ? "Focused \(agentWord(a)) \((a.sessionID ?? "").prefix(8))… in \(a.launcher.title)"
                 + (request.prompt ? "; sent it a line pointing at the prompt." : ".")
             : request.handoff
@@ -1086,14 +1132,15 @@ public enum AutomationCLI {
         let target = request?.target.map { ["target       \($0.id) (\($0.name))"] } ?? []
         let scenario = request.map { ["scenario     \($0.scenario.rawValue) (\($0.scenario.label))"] } ?? []
         if asJSON {
-            var object: [String: Any] = ["cwd": plan.cwd, "title": plan.title, "launchLine": plan.launchLine, "prompt": plan.promptText]
+            var object: [String: Any] = ["cwd": plan.cwd, "title": plan.title, "launchLine": plan.launchLine, "prompt": plan.promptText, "focus": plan.focus.rawValue]
             object.merge(plan.repo.map { ["repo": $0.repoDir, "repoSource": $0.source] } ?? [:]) { $1 }
             if let request { object["scenario"] = request.scenario.rawValue; object["target"] = request.target?.id }
             return json(object)
         }
         let prompt = plan.promptPath.isEmpty ? ["prompt       none (resume without prompt)"]
             : ["prompt:"] + plan.promptText.split(separator: "\n", omittingEmptySubsequences: false).map { "  " + $0 }
-        return (["cwd          \(plan.cwd)"] + repo + target + scenario + ["title        \(plan.title)", "launch line  \(plan.launchLine)"] + prompt)
+        return (["cwd          \(plan.cwd)"] + repo + target + scenario + ["title        \(plan.title)", "focus        \(focusWord(plan.focus))",
+                                                                   "launch line  \(plan.launchLine)"] + prompt)
             .joined(separator: "\n")
     }
 
@@ -1169,6 +1216,12 @@ public enum AutomationCLI {
     private static func master(_ command: String, _ args: [String], store: AutomationStore, env: [String: String]) throws -> String {
         if ["folders", "fallback", "repos"].contains(command) { return try folders(command, args, store: store, env: env) }
         let (_, flags, positional) = try parse(args, options: [], flags: ["json"])
+        if command == "focus" {
+            guard positional.count <= 1 else { throw Usage(message: "focus takes show or keep") }
+            let focus = try positional.first.flatMap { try focusChoice($0, allowDefault: false) }
+            let file = focus.map { f in store.mutate { $0.autoFocus = f; return $0 } } ?? store.load()
+            return flags.contains("json") ? json(["autoFocus": file.autoFocus.rawValue]) : "Automatic runs: \(focusWord(file.autoFocus))"
+        }
         try noArguments(positional)
         let file: AutomationFile
         switch command {
@@ -1180,14 +1233,15 @@ public enum AutomationCLI {
         let rules = file.automations.filter { !$0.isHook }
         if flags.contains("json") {
             return json(["enabled": file.enabled, "rules": rules.count, "hooks": file.automations.count - rules.count, "runs": file.runs.count,
-                         "handler": file.handler.enabled, "sessions": file.sessions.count, "findSessions": file.findSessions])
+                         "handler": file.handler.enabled, "sessions": file.sessions.count, "findSessions": file.findSessions,
+                         "autoFocus": file.autoFocus.rawValue])
         }
         func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
         let automatic = rules.filter { $0.enabled && $0.mode == .auto }.count
         return "\(file.enabled ? "on" : "off") · \(count(rules.count, "rule"))" + (automatic > 0 ? " (\(automatic) automatic)" : "")
             + " · \(count(file.automations.count - rules.count, "hook")) · \(count(file.runs.count, "run"))"
             + (file.runs.last.map { ", last \(stamp($0.at)) \($0.ok ? "OK" : "FAIL")" } ?? "") + " · handler \(file.handler.enabled ? "on" : "off")"
-            + (file.findSessions ? " · find sessions on" : "")
+            + (file.findSessions ? " · find sessions on" : "") + (file.autoFocus == .show ? " · automatic runs show" : "")
     }
 
     /// `folders list|add <dir>|rm <dir>`, `fallback [<dir>]`, `repos list|set|rm`: where `{repo_dir}` looks (`RepoFolders`).
@@ -1279,7 +1333,7 @@ public enum AutomationCLI {
     private static func session(_ command: String, _ args: [String], store: AutomationStore, env: [String: String], now: Date,
                                 state: () -> TrackedState) throws -> (output: String, error: String, status: Int32) {
         let options: Set<String> = switch command {
-        case "set": ["pr", "session", "agent", "cwd", "by"]
+        case "set": ["pr", "session", "agent", "cwd", "by", "focus"]
         case "find": ["pr", "days", "exclude", "by"]
         default: ["pr"]
         }
@@ -1304,9 +1358,15 @@ public enum AutomationCLI {
             let agent: AgentKind = try values["agent"].map { try choice($0, "--agent") } ?? .claude
             let found = values["cwd"] == nil && agent == .claude ? ClaudeSessions.launchDirectory(sessionID: id, env: env) : nil
             let cwd = try directory(values["cwd"] ?? found ?? env["PWD"] ?? FileManager.default.currentDirectoryPath, hook: true, env: env)
-            let link = SessionLink(pr: pr, agent: agent, sessionID: id, cwd: cwd, setAt: now, source: "cli",
+            var link = SessionLink(pr: pr, agent: agent, sessionID: id, cwd: cwd, setAt: now, source: "cli",
                                    by: PromptTemplate.clean(values["by"] ?? env["CLAUDE_CODE_SESSION_ID"] ?? "", max: 64))
-            store.mutate { $0.setLink(link) }
+            link.focus = try values["focus"].flatMap { try focusChoice($0, allowDefault: true) }
+            // --focus default clears it; no --focus keeps the session's choice (`setLink`).
+            link = store.mutate { file in
+                file.setLink(link)
+                if values["focus"] == "default" { file.sessions[file.sessions.count - 1].focus = nil }
+                return file.sessions[file.sessions.count - 1]
+            }
             if flags.contains("quiet") { return ("", "", 0) }
             return (flags.contains("json") ? try encode(link) : "Linked \(pr.repo) #\(pr.number) → \(agent.rawValue) \(id.prefix(8))… in \(cwd).", "", 0)
         case "show":
@@ -1314,15 +1374,16 @@ public enum AutomationCLI {
             guard let link = store.load().link(for: pr.repo, number: pr.number) else { throw Failure(message: "No session linked to \(pr.repo) #\(pr.number)") }
             if flags.contains("json") { return (try encode(link), "", 0) }
             return (table([("repo", link.pr.repo), ("number", "\(link.pr.number)"), ("agent", link.agent.rawValue), ("session", link.sessionID),
-                           ("cwd", link.cwd), ("set", link.setAt.ISO8601Format()), ("source", link.source), ("by", link.by)]).joined(separator: "\n"), "", 0)
+                           ("cwd", link.cwd), ("set", link.setAt.ISO8601Format()), ("source", link.source), ("by", link.by),
+                           ("focus", link.focus.map(focusWord) ?? "default")]).joined(separator: "\n"), "", 0)
         case "list":
             let links = store.load().sessions.sorted { $0.setAt > $1.setAt }
             if flags.contains("json") { return (try encode(links), "", 0) }
             guard !links.isEmpty else { return ("No linked sessions.", "", 0) }
             let home = env["HOME"] ?? NSHomeDirectory()
             return (links.map { link in
-                ["\(link.pr.repo) #\(link.pr.number)", link.agent.rawValue, "\(link.sessionID.prefix(8))…", tilde(link.cwd, home: home), stamp(link.setAt), link.source]
-                    .joined(separator: "  ")
+                (["\(link.pr.repo) #\(link.pr.number)", link.agent.rawValue, "\(link.sessionID.prefix(8))…", tilde(link.cwd, home: home), stamp(link.setAt), link.source]
+                    + (link.focus.map { ["focus \($0.rawValue)"] } ?? [])).joined(separator: "  ")
             }.joined(separator: "\n"), "", 0)
         case "rm":
             let pr = try required()

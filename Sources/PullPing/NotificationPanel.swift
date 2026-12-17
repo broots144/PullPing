@@ -7,6 +7,10 @@ struct PanelAction {
     let id: UUID  // the automation (Handle with Agent: `Automation.handlerID` / `handlerResumeActionID` / `handlerMenuActionID`)
     let title: String
     let run: @MainActor () -> Void
+    /// Set: the same run, opened without showing its session (`OpenFocus.keep`); the pop-up adds an icon button for it beside
+    /// its first run button. nil where it can't (a custom command target, Go to Session, a background run).
+    // Before `menu`: a trailing closure after `run:` still means the menu.
+    var quiet: (@MainActor () -> Void)? = nil
     /// Set: an icon-only chevron that pops this menu up (Handle with Agent's other choices); `title` is its label.
     var menu: (@MainActor () -> NSMenu)? = nil
     /// A note's button symbol; nil = a gear (Open Settings).
@@ -697,15 +701,24 @@ struct NotificationContent: View {
         var actions: [PopupAction] = []
         let runs = model.actions.filter { $0.menu == nil }
         for (index, action) in runs.prefix(2).enumerated() {
+            func answer(_ run: @escaping @MainActor () -> Void) -> () -> Void {
+                {
+                    Analytics.ran(pr.id, action.id)
+                    model.actions.removeAll { $0.id == action.id }  // answered: its run line may take the row
+                    run()
+                    if !NotificationPanels.shared.showsRun(pr.id) { onDismiss() }  // else its run line says what happened
+                }
+            }
             // The second (New Session) goes icon-only: the main one keeps its words beside Snooze ⌄.
             actions.append(PopupAction(title: action.title, symbol: index == 0 ? "play.fill" : "plus.circle", display: index == 0 ? .titleAndIcon : .icon,
                                        prominent: index == 0, padding: index == 0 ? 10 : 7, priority: 1,
-                                       help: Self.runHelp(action.title), run: {
-                                           Analytics.ran(pr.id, action.id)
-                                           model.actions.removeAll { $0.id == action.id }  // answered: its run line may take the row
-                                           action.run()
-                                           if !NotificationPanels.shared.showsRun(pr.id) { onDismiss() }  // else its run line says what happened
-                                       }))
+                                       help: Self.runHelp(action.title), run: answer(action.run)))
+            // Open Without Showing, for the main run only: the same run, its session opened without bringing its app forward.
+            if index == 0, let quiet = action.quiet {
+                actions.append(PopupAction(title: "\(action.title) Without Showing", symbol: "eye.slash", display: .icon, padding: 7, priority: 1,
+                                           help: "Open Without Showing: \(action.title.lowercased()), without bringing its app forward",
+                                           run: answer(quiet)))
+            }
         }
         if runs.count > 2 {
             actions.append(PopupAction(title: "+\(runs.count - 2)", help: "\(runs.count - 2) more in the pull request's menu"))

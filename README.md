@@ -251,7 +251,7 @@ your version; it never turns on automatic runs or the search through your agent 
   "resume this session when the pull request is approved or commented on". A hook runs once and is then removed;
   an unused one expires after 14 days.
 
-<img src="docs/screenshots/settings-automations.png" alt="Settings, Automations tab: the Copy Setup Prompt note, Run Automations on, Handle with Agent on, three rules, Open With with Terminal (the default) and Ghostex, and Background Runs off" width="340">
+<img src="docs/screenshots/settings-automations.png" alt="Settings, Automations tab: the Copy Setup Prompt note, Run Automations on, Automatic runs set to Open Without Showing, Handle with Agent on, three rules, Open With with Terminal (the default) and Ghostex, and Background Runs off" width="340">
 &nbsp;
 <img src="docs/screenshots/rule-editor.png" alt="The rule editor from the top: name, events, which pull requests (Mine, octo-org/widgets), Ask mode, then agent, command, where it opens, working directory {worktree_dir} and the pull request's linked session as the session" width="420">
 
@@ -275,7 +275,7 @@ the detail toolbar, or the **Pull Request** menu) list every place and **Resume 
 linked session without sending it anything. It never runs on its own and has no run limit; a second click while the
 terminal opens does nothing.
 
-<img src="docs/screenshots/notification-agent.png" alt="Two notifications: Changes requested with Resume Session and New Session buttons and a chevron with more agent options (the pull request has a linked session), and Re-review needed with a Handle with Agent button" width="460">
+<img src="docs/screenshots/notification-agent.png" alt="Two notifications: Changes requested with Resume Session, the eye button (Open Without Showing), New Session and a chevron with more agent options (the pull request has a linked session), and Re-review needed with a Handle with Agent button" width="460">
 
 **Repositories.** `{repo_dir}`, the default working directory, is where the repository is checked out. PullPing looks in
 **Settings → Automations → Repository Folders** (default `~/Code`; add `~/Code/Work`, `~/src`, …), up to 3 levels deep
@@ -296,9 +296,19 @@ pick another one (`--target`). Drag a row (or right-click it: Move Up, Move Down
 A Ghostex entry has **Focus the session if it is already running** (on by default); add a second Ghostex entry with it
 off if you sometimes want a fresh copy.
 
+**Open & Show or Open Without Showing.** A session PullPing opens can come to the front, or open without bringing its app
+forward. Buttons you click open and show; the eye button next to a pop-up's main button and the
+**Open Without Showing** section of the Handle with Agent and Run Automation menus open without showing. Runs that start
+on their own follow **Settings → Automations → Automatic runs** (Open Without Showing by default;
+`pullping automations focus show|keep`); a rule's **Opens** (`--focus`), an agent hook (`hook add --focus`) or a linked
+session (`session set --focus`, or its menu under Linked Sessions) can choose its own, and a linked session's choice wins
+when a run resumes it. Ghostex keeps the new session off-screen (a session already open there only gets the line below,
+without being focused); Terminal and iTerm2 open with `open -g`, Ghostty without `activate` (the app does not come forward, but if it is already in front, its new window takes the keyboard); a custom command opens as
+its line says.
+
 **Where it opens.** Terminal and iTerm2 open the run's script file; Ghostty gets a new window through its AppleScript
-dictionary (macOS asks once to let PullPing control Ghostty); Ghostex through `ghostex create-session --start` in the Ghostex project that holds the folder, and the new session comes to the front.
-Resuming a session that is already open in Ghostex focuses it (newer Ghostex shows a "switch to session" notice instead) rather than starting a second copy, and sends it one line,
+dictionary (macOS asks once to let PullPing control Ghostty); Ghostex through `ghostex create-session --start` in the Ghostex project that holds the folder, and with Open & Show the new session comes to the front.
+Resuming a session that is already open in Ghostex focuses it with Open & Show (newer Ghostex shows a "switch to session" notice instead) rather than starting a second copy, and sends it one line,
 `PullPing: there is new activity on this pull request. Read <prompt file>, recheck the pull request and act on it.`
 (a busy session queues it); an automatic run never does that, it asks with
 **Go to Session**. Terminal, iTerm2, Ghostty and custom commands can't find the window that holds a session, so a resume
@@ -517,7 +527,7 @@ An automation lets an event on GitHub start a process on your Mac, so PullPing k
 - **No loops.** Your own comments and reviews never trigger anything, nor do pushes whose head commit GitHub links to
   your account (your own merge, close, reopen or draft change can, so "when I merge it" works). A commit made under
   another git identity, or cherry-picked, looks like someone else's push, so once an automation has started an agent on
-  a pull request, new commits there only offer it again. An automation never runs twice for the same event, never
+  a pull request, new commits there only offer it again. An automation never starts twice for the same event (a failed start does not count), never
   automatically again on the same pull request within 10 minutes or after 3 failed starts there, at most its number of
   successful runs per pull request, and at most 3 automatic starts per check (setting `autoRunsPerPoll`); the rest
   queue and start on the next checks.

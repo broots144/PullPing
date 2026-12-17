@@ -10,6 +10,10 @@ public enum HandlerChoice: Equatable, Sendable {
 public struct HandlerMenuItem: Equatable, Sendable {
     public var title: String
     public var choice: HandlerChoice
+    /// Open & Show, or Open Without Showing (the "Open Without Showing" section).
+    public var focus = OpenFocus.show
+
+    public init(title: String, choice: HandlerChoice, focus: OpenFocus = .show) { self.title = title; self.choice = choice; self.focus = focus }
 }
 
 /// A group of items: titled with the target's name when there is more than one target.
@@ -21,29 +25,33 @@ public struct HandlerMenuSection: Equatable, Sendable {
 /// What the panel's chevron, the row's Handle with Agent ▸ submenu, the detail toolbar and the Pull Request menu list.
 public enum HandlerMenuModel {
     /// `linked`: the pull request's linked session id; `earlier`: a found session's "1a2b…, 2 hr. ago" (no link only).
-    /// The default target comes first, as in `targets`.
+    /// The default target comes first, as in `targets`; then "Open Without Showing": the default target's choices again, opening
+    /// the session without bringing its app forward (none when the default is a custom command).
     public static func sections(targets: [LaunchTarget], linked: String?, earlier: String?) -> [HandlerMenuSection] {
         let several = targets.count > 1
         let find = HandlerMenuSection(title: nil, items: [HandlerMenuItem(title: "Find Earlier Session…", choice: .findEarlier)])
+        func quiet(_ items: (String) -> [HandlerMenuItem]) -> [HandlerMenuSection] {
+            guard let first = targets.first, OpenFocus.supported(first.launcher) else { return [] }
+            return [HandlerMenuSection(title: OpenFocus.keep.title, items: items(first.id).map { HandlerMenuItem(title: $0.title, choice: $0.choice, focus: .keep) })]
+        }
         if let linked {
+            let quietItems = quiet { [HandlerMenuItem(title: "Resume Session", choice: .resume(target: $0, prompt: true)), HandlerMenuItem(title: "New Session", choice: .new(target: $0))] }
             return targets.enumerated().map { i, t in
                 HandlerMenuSection(title: several ? t.name : nil, items: [
                     HandlerMenuItem(title: i == 0 ? "Resume Session (\(linked.prefix(4))…)" : "Resume Session", choice: .resume(target: t.id, prompt: true)),
                     HandlerMenuItem(title: "Resume Without Prompt", choice: .resume(target: t.id, prompt: false)),
                     HandlerMenuItem(title: "New Session", choice: .new(target: t.id)),
                 ])
-            }
+            } + quietItems
         }
         if let earlier {
-            return targets.map { t in
-                HandlerMenuSection(title: several ? t.name : nil, items: [
-                    HandlerMenuItem(title: "Resume Earlier Session (\(earlier))", choice: .resumeEarlier(target: t.id)),
-                    HandlerMenuItem(title: "New Session", choice: .new(target: t.id)),
-                ])
-            } + [find]
+            func items(_ id: String) -> [HandlerMenuItem] {
+                [HandlerMenuItem(title: "Resume Earlier Session (\(earlier))", choice: .resumeEarlier(target: id)), HandlerMenuItem(title: "New Session", choice: .new(target: id))]
+            }
+            return targets.map { t in HandlerMenuSection(title: several ? t.name : nil, items: items(t.id)) } + quiet(items) + [find]
         }
         let items = targets.map { HandlerMenuItem(title: several ? "Handle in \($0.name)" : "Handle with Agent", choice: .handle(target: $0.id)) }
-        return [HandlerMenuSection(title: nil, items: items), find]
+        return [HandlerMenuSection(title: nil, items: items)] + quiet { [HandlerMenuItem(title: "Handle with Agent", choice: .handle(target: $0))] } + [find]
     }
 
     /// The last section, "In Background" (Background Runs on): the actions this pull request allows, or Cancel Background

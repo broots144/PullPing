@@ -87,6 +87,22 @@ the same options instead.
 
 Check: `pullping targets list` shows them, the default first.
 
+Then ask: "When a rule starts an agent on its own, should its session come to the front, or open without showing
+(its app does not come forward)? (default: open without showing)". Buttons the user clicks always show, unless they click
+Open Without Showing; a custom command opens as its line says. In Terminal, iTerm2 or Ghostty the window opens without
+bringing the app forward; if that app is already in front, its new window takes the keyboard.
+
+```bash
+pullping automations focus keep      # open without showing (default)
+pullping automations focus show      # bring automatic runs to the front
+```
+
+A rule, a hook or a linked session can choose its own with `--focus show|keep`, for example
+`pullping rule edit <id> --focus keep`, `pullping hook edit <id> --focus show` or
+`pullping session set --pr <url> --session <id> --focus keep`; `--focus default` drops the choice again.
+
+Check: `pullping automations focus` prints the choice.
+
 ## Step 3: repositories
 
 Ask: "Where are your repositories cloned? (default: ~/Code)". PullPing finds a clone by its git remote, up to 3

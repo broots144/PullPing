@@ -852,10 +852,17 @@ struct AutomationsTab: View {
                     .help("Copies the text of `pullping setup prompt`")
                 }
                 Toggle("Run Automations", isOn: Binding(get: { store.automationsEnabled }, set: { store.setAutomationsEnabled($0) }))  // master: regular switch (SET-7)
+                Picker("Automatic runs", selection: Binding(get: { store.automationFile.autoFocus }, set: { f in store.mutateAutomationFile { $0.autoFocus = f } })) {
+                    ForEach(OpenFocus.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .disabled(!store.automationsEnabled)
             } header: {
                 Text("Automations")
             } footer: {
-                Text("An automation starts an agent in a terminal when a matching pull request event arrives. Ask puts a Run button on the notification and in the pull request's menu; Run automatically starts it at once.").formFooter()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("An automation starts an agent in a terminal when a matching pull request event arrives. Ask puts a Run button on the notification and in the pull request's menu; Run automatically starts it at once.").formFooter()
+                    Text(FocusPicker.footer).formFooter()
+                }
             }
             Section {
                 HStack(spacing: 10) {  // RuleRow's layout
@@ -964,6 +971,11 @@ struct AutomationsTab: View {
                     HStack {
                         Text(verbatim: Self.line(hook)).lineLimit(2)
                         Spacer(minLength: 8)
+                        if hook.mode == .auto {
+                            FocusPicker(title: "When it runs automatically", focus: Binding(get: { hook.focus }, set: { f in
+                                store.mutateAutomationFile { file in if let i = file.automations.firstIndex(where: { $0.id == hook.id }) { file.automations[i].focus = f } }
+                            }), fallback: store.automationFile.autoFocus, compact: true)
+                        }
                         Button("Remove", role: .destructive) { store.removeAutomation(hook.id) }
                     }
                 }
@@ -994,13 +1006,18 @@ struct AutomationsTab: View {
                     HStack {
                         Text(verbatim: Self.line(link, now: store.now, pr: true)).lineLimit(2).help(link.by.isEmpty ? "" : "Linked by \(link.by)")
                         Spacer(minLength: 8)
+                        FocusPicker(title: "When an automatic run resumes it", focus: Binding(get: { link.focus }, set: { f in
+                            store.mutateAutomationFile { file in
+                                if let i = file.sessions.firstIndex(where: { $0.pr.matches(link.pr.repo, link.pr.number) }) { file.sessions[i].focus = f }
+                            }
+                        }), fallback: nil, compact: true)
                         Button("Remove", role: .destructive) { store.removeLink(link) }
                     }
                 }
             } header: {
                 Text("Linked Sessions")
             } footer: {
-                Text("A link is dropped an hour after a tracked pull request is merged or closed, and 30 days after it was set. Clean up also drops, once a day, links of pull requests PullPing no longer tracks, looked up on GitHub; one it can't look up stays (`pullping session prune`).").formFooter()
+                Text("Each session's menu: whether an automatic run that resumes it shows it; Default follows the rule. A link is dropped an hour after a tracked pull request is merged or closed, and 30 days after it was set. Clean up also drops, once a day, links of pull requests PullPing no longer tracks, looked up on GitHub; one it can't look up stays (`pullping session prune`).").formFooter()
             }
             .disabled(!store.automationsEnabled)
             Section("Recent Runs") {
@@ -1152,6 +1169,24 @@ struct AutomationsTab: View {
         let kinds = EventKind.allCases.filter(hook.kinds.contains).map(\.rawValue).joined(separator: ", ")
         return [hook.pr.map { "\($0.repo) #\($0.number)" } ?? "", kinds, AutomationCLI.agentWord(hook), AutomationCLI.sessionWord(hook),
                 hook.mode == .auto ? "auto" : "ask"].joined(separator: " · ") + (hook.source == "cli" ? " · cli" : "")
+    }
+}
+
+/// Open & Show or Open Without Showing, with Default (`fallback`, nil = "the rule's") as nil: a rule's, hook's or linked session's
+/// choice for its automatic runs. `compact`: a list row's menu, label hidden (VoiceOver and the tooltip keep `title`).
+struct FocusPicker: View {
+    static let footer = "Automatic runs: Open Without Showing starts the session without bringing its app forward (Ghostex keeps it off-screen; Terminal, iTerm2 and Ghostty open the window without bringing the app forward, but if that app is already in front, its new window takes the keyboard); a custom command opens as its line says. Buttons you click open and show; the notification's eye button and the menus' Open Without Showing open without showing."
+    let title: String
+    @Binding var focus: OpenFocus?
+    let fallback: OpenFocus?
+    var compact = false
+
+    var body: some View {
+        let picker = Picker(title, selection: $focus) {
+            Text(verbatim: fallback.map { "Default (\($0.title))" } ?? "Default (the rule's)").tag(OpenFocus?.none)
+            ForEach(OpenFocus.allCases, id: \.self) { Text($0.title).tag(OpenFocus?.some($0)) }
+        }
+        if compact { picker.labelsHidden().fixedSize().help(title) } else { picker }
     }
 }
 
@@ -1313,9 +1348,15 @@ struct RuleEditorSheet: View {
                             Text("Run automatically").tag(RunMode.auto)
                         }
                         .pickerStyle(.radioGroup)
+                        if rule.mode == .auto && rule.background == nil {
+                            FocusPicker(title: "Opens", focus: $rule.focus, fallback: store.automationFile.autoFocus)
+                        }
                     } footer: {
                         if rule.mode == .auto && edited.actors.isEmpty {
                             Text("Runs for events by anyone who can comment on the repository. Add logins to limit it.").formFooter()
+                        }
+                        if rule.mode == .auto && rule.background == nil {
+                            Text("Opens: Open Without Showing starts the session without bringing its app forward. A linked session's own choice wins (Linked Sessions). A custom command opens as its line says.").formFooter()
                         }
                     }
                 }

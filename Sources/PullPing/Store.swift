@@ -202,6 +202,11 @@ final class Store {
     @ObservationIgnored let automationStore: AutomationStore
     /// Runs being launched, by automation · pull request · event (handler: "handler|<pull request>"): a double click starts one.
     @ObservationIgnored private var launching: Set<String> = []
+    /// Test seams (QA harness H2/H3): the launcher and the installed-apps check a run uses, and where a failed run's note goes
+    /// instead of a beep and a panel. Production leaves the defaults.
+    @ObservationIgnored var launcher: (LaunchPlan) async -> (error: String?, note: String) = { await AgentLauncher.launch($0) }
+    @ObservationIgnored var installed: (Launcher) -> Bool = { $0.isInstalled }
+    @ObservationIgnored var failureSink: ((String, String) -> Void)?
     /// Linked pull requests seen tracked since launch: one that leaves tracking loses its link a day later (`tick`).
     @ObservationIgnored private var trackedLinks: Set<String> = []
     /// The clones under Repository Folders (`RepoLocator`), rescanned at a launch when older than a minute or the folders changed.
@@ -637,16 +642,31 @@ final class Store {
                               phone: settings.pushesToPhone(event, pr: pr, now: t), at: t)
             } }
             guard !styled.isEmpty else { continue }
-            let actions = prOffers.map { match in
-                PanelAction(id: match.automation.id, title: live.contains(match) ? "Go to Session" : match.automation.backgroundAction?.title ?? "Run \(match.automation.name)") { [weak self] in
-                    self?.run(match.automation, prID: match.pr.id, event: match.event)
-                }
-            } + (handler.handlerEvent(in: styled.map(\.0)).map { handlerActions(pr, event: $0, scenario: Scenario.derive(events: styled.map(\.0), pr: pr)) } ?? [])
+            let actions = offerActions(pr: pr, offers: prOffers, live: live) + (handler.handlerEvent(in: styled.map(\.0)).map { handlerActions(pr, event: $0, scenario: Scenario.derive(events: styled.map(\.0), pr: pr)) } ?? [])
             NotificationPanels.shared.show(pr: pr, events: styled.map(\.0), alert: alert,
                                            account: login(for: pr), autoHide: settings.autoHideSeconds, actions: actions, snoozedAt: snoozedAt)
             shown = true
         }
         if shown && settings.playSound { NSSound(named: "Pop")?.play() }
+    }
+
+    /// A pull request's ask-mode offers as pop-up buttons, each with its Open Without Showing twin where there can be one.
+    func offerActions(pr: TrackedPR, offers: [AutomationMatcher.Match], live: [AutomationMatcher.Match]) -> [PanelAction] {
+        offers.filter { $0.pr.id == pr.id }.map { (match: AutomationMatcher.Match) -> PanelAction in
+            let a = match.automation, isLive = live.contains(match)
+            // Open Without Showing: not for Go to Session (it is there to show it), a background run or a custom command.
+            let canHide = !isLive && a.backgroundAction == nil && OpenFocus.supported(automationFile.target(for: a).target.launcher)
+            let show: @MainActor () -> Void = { [weak self] in self?.run(a, prID: match.pr.id, event: match.event) }
+            let hide: @MainActor () -> Void = { [weak self] in self?.run(a, prID: match.pr.id, event: match.event, focus: .keep) }
+            let title = isLive ? "Go to Session" : a.backgroundAction?.title ?? "Run \(a.name)"
+            return PanelAction(id: a.id, title: title, run: show, quiet: canHide ? hide : nil)
+        }
+    }
+
+    /// The Run Automation menu's Open Without Showing section: the rules that open a session in a supported app (not background
+    /// rules or custom commands).
+    func keepable(_ automations: [Automation]) -> [Automation] {
+        automations.filter { $0.backgroundAction == nil && OpenFocus.supported(automationFile.target(for: $0).target.launcher) }
     }
 
     private var ntfyConfig: NtfyConfig {
@@ -1131,7 +1151,7 @@ final class Store {
     }
 
     /// Resume Earlier Session: links the candidate (source "found"), then Resume Session. Nothing is linked without this click.
-    func resumeFound(_ c: SessionCandidate, prID: String, event: PREvent?, target: String? = nil, scenario: Scenario? = nil) {
+    func resumeFound(_ c: SessionCandidate, prID: String, event: PREvent?, target: String? = nil, scenario: Scenario? = nil, focus: OpenFocus = .show) {
         guard let pr = tracked.prs[prID] else { return }
         guard let link = c.link(pr: PRRef(repo: pr.repo, number: pr.number), now: Date(), by: "") else {
             NotificationPanels.shared.show(note: "Not resumed: its folders are gone.", title: "Earlier session · \(pr.repo) #\(pr.number)",
@@ -1140,7 +1160,7 @@ final class Store {
         }
         automationStore.mutate { $0.setLink(link) }
         reload()
-        runHandler(prID: prID, mode: .resume, event: event, target: target, scenario: scenario)
+        runHandler(prID: prID, mode: .resume, event: event, target: target, scenario: scenario, focus: focus)
     }
 
     func removeLink(_ link: SessionLink) {
@@ -1151,24 +1171,31 @@ final class Store {
     /// Handle with Agent on a panel: one button, or Resume Session + New Session when the pull request has a linked session,
     /// all on the default target; then a chevron with every choice (`HandlerMenu`) when there is more than the buttons hold.
     /// `scenario`: from the panel's events (nil: the handler's event and the pull request).
-    private func handlerActions(_ pr: TrackedPR, event: PREvent?, scenario: Scenario?) -> [PanelAction] {
+    func handlerActions(_ pr: TrackedPR, event: PREvent?, scenario: Scenario?) -> [PanelAction] {
         guard handlerShown else { return [] }
         let id = pr.id
         let linked = link(for: pr) != nil
         let more = linked || automationFile.targets.count > 1 || backgroundOn
-            ? [PanelAction(id: Automation.handlerMenuActionID, title: "More agent options", run: {}) { [weak self] in
+            ? [PanelAction(id: Automation.handlerMenuActionID, title: "More agent options", run: {}, menu: { [weak self] in
                 self.map { HandlerMenu.nsMenu(store: $0, pr: pr, event: event, scenario: scenario) } ?? NSMenu()
-            }] : []
+            })] : []
+        // Each button's run, and its Open Without Showing twin (nil when the default target is a custom command).
+        let quiet = OpenFocus.supported(automationFile.defaultTarget.launcher)
+        func action(_ actionID: UUID, _ title: String, _ start: @escaping @MainActor (Store, OpenFocus) -> Void) -> PanelAction {
+            let run: @MainActor () -> Void = { [weak self] in if let self { start(self, .show) } }
+            let hidden: @MainActor () -> Void = { [weak self] in if let self { start(self, .keep) } }
+            return PanelAction(id: actionID, title: title, run: run, quiet: quiet ? hidden : nil)
+        }
         guard linked else {
             if let found = foundSession(for: pr) {
-                return [PanelAction(id: Automation.handlerResumeActionID, title: "Resume Earlier") { [weak self] in self?.resumeFound(found, prID: id, event: event, scenario: scenario) },
-                        PanelAction(id: Automation.handlerID, title: "New Session") { [weak self] in self?.runHandler(prID: id, mode: .new, event: event, scenario: scenario) }] + more
+                return [action(Automation.handlerResumeActionID, "Resume Earlier") { $0.resumeFound(found, prID: id, event: event, scenario: scenario, focus: $1) },
+                        action(Automation.handlerID, "New Session") { $0.runHandler(prID: id, mode: .new, event: event, scenario: scenario, focus: $1) }] + more
             }
             findSession(prID: id, event: event)
-            return [PanelAction(id: Automation.handlerID, title: "Handle with Agent") { [weak self] in self?.runHandler(prID: id, mode: .handle, event: event, scenario: scenario) }] + more
+            return [action(Automation.handlerID, "Handle with Agent") { $0.runHandler(prID: id, mode: .handle, event: event, scenario: scenario, focus: $1) }] + more
         }
-        return [PanelAction(id: Automation.handlerResumeActionID, title: "Resume Session") { [weak self] in self?.runHandler(prID: id, mode: .resume, event: event, scenario: scenario) },
-                PanelAction(id: Automation.handlerID, title: "New Session") { [weak self] in self?.runHandler(prID: id, mode: .new, event: event, scenario: scenario) }] + more
+        return [action(Automation.handlerResumeActionID, "Resume Session") { $0.runHandler(prID: id, mode: .resume, event: event, scenario: scenario, focus: $1) },
+                action(Automation.handlerID, "New Session") { $0.runHandler(prID: id, mode: .new, event: event, scenario: scenario, focus: $1) }] + more
     }
 
     /// Handle with Agent's choices for a pull request, by target (`HandlerMenuModel`).
@@ -1184,13 +1211,13 @@ final class Store {
     var agentMenuShown: Bool { handlerShown || backgroundOn }
 
     /// A menu choice (`HandlerChoice`) on a pull request.
-    func perform(_ choice: HandlerChoice, prID: String, event: PREvent?, scenario: Scenario? = nil) {
+    func perform(_ choice: HandlerChoice, prID: String, event: PREvent?, scenario: Scenario? = nil, focus: OpenFocus = .show) {
         switch choice {
-        case .handle(let target): runHandler(prID: prID, mode: .handle, event: event, target: target, scenario: scenario)
-        case .resume(let target, let prompt): runHandler(prID: prID, mode: .resume, event: event, target: target, prompt: prompt, scenario: scenario)
-        case .new(let target): runHandler(prID: prID, mode: .new, event: event, target: target, scenario: scenario)
+        case .handle(let target): runHandler(prID: prID, mode: .handle, event: event, target: target, scenario: scenario, focus: focus)
+        case .resume(let target, let prompt): runHandler(prID: prID, mode: .resume, event: event, target: target, prompt: prompt, scenario: scenario, focus: focus)
+        case .new(let target): runHandler(prID: prID, mode: .new, event: event, target: target, scenario: scenario, focus: focus)
         case .resumeEarlier(let target):
-            if let pr = tracked.prs[prID], let found = foundSession(for: pr) { resumeFound(found, prID: prID, event: event, target: target, scenario: scenario) }
+            if let pr = tracked.prs[prID], let found = foundSession(for: pr) { resumeFound(found, prID: prID, event: event, target: target, scenario: scenario, focus: focus) }
         case .findEarlier: findEarlierSession(prID: prID)
         case .background(let action): startBackground(action, prID: prID, event: event)
         case .cancelBackground: if let pr = tracked.prs[prID], let id = backgroundRun(for: pr)?.runID { cancelBackground(id) }
@@ -1204,7 +1231,7 @@ final class Store {
     /// and the handler on; no caps but a double-click guard. `target`: an Open With choice (nil: the default); `prompt` false:
     /// Resume Without Prompt; `scenario` nil: from `event` and the pull request.
     func runHandler(prID: String, mode: HandlerMode, event: PREvent?, edited: Automation? = nil, target: String? = nil, prompt: Bool = true,
-                    scenario: Scenario? = nil) {
+                    scenario: Scenario? = nil, focus: OpenFocus = .show) {
         let t = Date()
         guard let pr = tracked.prs[prID], let account = account(pr.accountID) else { return }
         let file = automationStore.load()
@@ -1217,13 +1244,14 @@ final class Store {
         let resume = mode == .resume || (mode == .handle && file.link(for: pr.repo, number: pr.number) != nil)
         handler.sessionID = resume ? Automation.linkedSession : nil
         launch(handler, pr: pr, login: account.login, event: event, eventID: "manual:\(t.ISO8601Format())", key: "handler|\(prID)", file: file, at: t,
-               target: target, prompt: prompt || !resume, scenario: scenario)
+               target: target, prompt: prompt || !resume, scenario: scenario, focus: focus)
     }
 
     /// A run that didn't start: a beep alone went unnoticed, so the pull request's pop-up (`prID`) says why in place of its
     /// buttons, or a note panel when it has none on screen (Recent Runs and the log keep it too).
     /// `reason`: the line's words on the pull request's own pop-up (no "owner/repo #n:" there), first so a cut keeps it.
     private func runFailed(_ title: String, _ message: String, id: UUID, prID: String? = nil, reason: String? = nil) {
+        if let failureSink { failureSink(title, message); return }
         NSSound.beep()
         if let prID, NotificationPanels.shared.setRun(prID: prID, RunLine(phase: .failed, text: "\(reason ?? message) · \(title)")) { return }
         NotificationPanels.shared.show(note: message, title: title, id: id, actions: [])
@@ -1232,8 +1260,9 @@ final class Store {
     /// Plans, launches and records one run. `event` nil = manual (Run menu, Try). Every run checks the duplicate and
     /// max-runs caps; the cooldown and per-poll budget (queue) were applied by `AutomationMatcher.plan` for automatic ones.
     /// Event runs (Run buttons, automatic) launch the automation as saved now, and not at all once it is off, removed or expired.
-    /// `auto`: started on its own (never focuses or types into a running session).
-    func run(_ automation: Automation, prID: String, event: PREvent?, auto: Bool = false) {
+    /// `auto`: started on its own (never focuses or types into a running session); it shows its session as its settings say
+    /// (`AutomationFile.focus`). A click: `focus`, Open & Show unless the button says otherwise.
+    func run(_ automation: Automation, prID: String, event: PREvent?, auto: Bool = false, focus: OpenFocus = .show) {
         let t = Date()
         guard let pr = tracked.prs[prID], let account = account(pr.accountID) else { return }
         let file = automationStore.load()
@@ -1257,13 +1286,16 @@ final class Store {
         }
         // A background rule ends in a draft: no terminal, no target, session or prompt of its own.
         if let action = automation.backgroundAction { return startBackground(action, prID: prID, event: event, rule: automation, auto: auto) }
-        launch(automation, pr: pr, login: account.login, event: event, eventID: eventID, key: key, file: file, at: t, auto: auto)
+        launch(automation, pr: pr, login: account.login, event: event, eventID: eventID, key: key, file: file, at: t, auto: auto,
+               focus: auto ? nil : focus)
     }
 
     /// Resolves a linked session and the target, plans, launches and records one run. A new Claude session starts with an id
     /// PullPing picks and, once launched, is the pull request's linked session. `scenario` nil: from `event` and the pull request.
+    /// `focus` nil: what the run's session, rule or Settings say (`AutomationFile.focus`, automatic runs).
     private func launch(_ automation: Automation, pr: TrackedPR, login: String, event: PREvent?, eventID: String, key: String,
-                        file: AutomationFile, at t: Date, auto: Bool = false, target: String? = nil, prompt: Bool = true, scenario: Scenario? = nil) {
+                        file: AutomationFile, at t: Date, auto: Bool = false, target: String? = nil, prompt: Bool = true, scenario: Scenario? = nil,
+                        focus: OpenFocus? = .show) {
         if launching.contains(key) { return }
         if automation.usesLinkedSession && file.link(for: pr.repo, number: pr.number) == nil {
             AgentLauncher.log.info("run skipped: \(LaunchError.noLinkedSession.localizedDescription, privacy: .public)")
@@ -1299,13 +1331,14 @@ final class Store {
             let hints = [file.link(for: pr.repo, number: pr.number)?.cwd, candidate?.workDir, candidate?.launchDir].compactMap { $0 }
             var plan = try LaunchPlanner.plan(a, pr: pr, event: event, account: login, runID: UUID().uuidString,
                                               runsDir: AgentLauncher.runsDir, home: NSHomeDirectory(), newSessionID: newID,
-                                              folders: file.repoFolders, index: index, hints: hints, installed: { $0.isInstalled }, target: opens,
-                                              prompt: prompt, scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote)
+                                              folders: file.repoFolders, index: index, hints: hints, installed: installed, target: opens,
+                                              prompt: prompt, scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote,
+                                              focus: focus ?? file.focus(for: a, repo: pr.repo, number: pr.number))
             if auto { plan.focusRunning = nil }  // the user may be typing in it: `handle` turned a live one into an ask already
             let link = newID.map { SessionLink(pr: PRRef(repo: pr.repo, number: pr.number), agent: .claude, sessionID: $0, cwd: plan.cwd, setAt: t, source: "app", by: "") }
             NotificationPanels.shared.setRun(prID: pr.id, RunLine(phase: .starting, text: "Starting \(AutomationCLI.runName(a, scenario: scenario, prompt: prompt))…"))
             Task {
-                let launched = await AgentLauncher.launch(plan)
+                let launched = await launcher(plan)
                 record(a, launched.error, link, note + launched.note)
             }
         } catch {

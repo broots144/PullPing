@@ -75,21 +75,29 @@ final class ScenarioTests: XCTestCase {
     func testMenuWithALinkedSession() {
         let two = HandlerMenuModel.sections(targets: [ghostex, terminal], linked: "1a2b3c4d", earlier: nil)
         XCTAssertEqual(titles(two), ["[Ghostex] Resume Session (1a2b…) | Resume Without Prompt | New Session",
-                                     "[Terminal] Resume Session | Resume Without Prompt | New Session"])
+                                     "[Terminal] Resume Session | Resume Without Prompt | New Session",
+                                     "[Open Without Showing] Resume Session | New Session"])
+        // Open Without Showing: the default target's choices again, nothing else differs.
+        XCTAssertEqual(two[2].items.map(\.choice), [.resume(target: "ghostex", prompt: true), .new(target: "ghostex")])
+        XCTAssertEqual(two.flatMap(\.items).map(\.focus), [.show, .show, .show, .show, .show, .show, .keep, .keep])
         XCTAssertEqual(two[1].items.map(\.choice), [.resume(target: "terminal", prompt: true), .resume(target: "terminal", prompt: false), .new(target: "terminal")])
         let one = HandlerMenuModel.sections(targets: [ghostex], linked: "1a2b3c4d", earlier: nil)
-        XCTAssertEqual(titles(one), ["Resume Session (1a2b…) | Resume Without Prompt | New Session"])
+        XCTAssertEqual(titles(one), ["Resume Session (1a2b…) | Resume Without Prompt | New Session", "[Open Without Showing] Resume Session | New Session"])
+        // A custom command default can't open without showing: no section.
+        let custom = LaunchTarget(id: "custom", name: "Custom", launcher: .custom, customCommand: "x {script}")
+        XCTAssertEqual(titles(HandlerMenuModel.sections(targets: [custom, ghostex], linked: "1a2b3c4d", earlier: nil)).count, 2)
     }
 
     func testMenuWithoutASession() {
         XCTAssertEqual(titles(HandlerMenuModel.sections(targets: [ghostex, terminal], linked: nil, earlier: nil)),
-                       ["Handle in Ghostex | Handle in Terminal", "Find Earlier Session…"])
+                       ["Handle in Ghostex | Handle in Terminal", "[Open Without Showing] Handle with Agent", "Find Earlier Session…"])
         let one = HandlerMenuModel.sections(targets: [terminal], linked: nil, earlier: nil)
-        XCTAssertEqual(titles(one), ["Handle with Agent", "Find Earlier Session…"])
-        XCTAssertEqual(one.flatMap(\.items).map(\.choice), [.handle(target: "terminal"), .findEarlier])
+        XCTAssertEqual(titles(one), ["Handle with Agent", "[Open Without Showing] Handle with Agent", "Find Earlier Session…"])
+        XCTAssertEqual(one.flatMap(\.items).map(\.choice), [.handle(target: "terminal"), .handle(target: "terminal"), .findEarlier])
         // A found, unlinked session: Resume Earlier per target, no Resume Without Prompt (nothing linked yet).
         XCTAssertEqual(titles(HandlerMenuModel.sections(targets: [ghostex, terminal], linked: nil, earlier: "9f8e…, 2 hr. ago")),
                        ["[Ghostex] Resume Earlier Session (9f8e…, 2 hr. ago) | New Session",
-                        "[Terminal] Resume Earlier Session (9f8e…, 2 hr. ago) | New Session", "Find Earlier Session…"])
+                        "[Terminal] Resume Earlier Session (9f8e…, 2 hr. ago) | New Session",
+                        "[Open Without Showing] Resume Earlier Session (9f8e…, 2 hr. ago) | New Session", "Find Earlier Session…"])
     }
 }

@@ -10,6 +10,11 @@ extension Launcher {
 /// Writes a run's prompt (0600) and script (0700) under `runs/`, then runs the launch line and stops: PullPing never talks
 /// to the agent. The prompt text never reaches a shell line or the log.
 enum AgentLauncher {
+    /// What one `/bin/zsh` run left behind: `status` nil = timed out (or `startError`: it never started or its files failed).
+    struct Run { var status: Int32? = nil, stdout = Data(), stderr = "", startError: String? = nil }
+    /// Runs `/bin/zsh <arguments>` in `cwd` (nil = inherited) with `environment`. The seam of the QA suite: a fake never spawns.
+    typealias Runner = (_ arguments: [String], _ cwd: String?, _ environment: [String: String], _ captureStdout: Bool) -> Run
+
     static let log = Logger(subsystem: "com.padina.pullping", category: "automation")
     static var runsDir: URL { AutomationStore.defaultURL.deletingLastPathComponent().appendingPathComponent("runs") }
     private static let keep: TimeInterval = 7 * 86_400
@@ -19,7 +24,7 @@ enum AgentLauncher {
     /// the timeout. `note` goes after the launcher's name in the run detail: " (focused running session)", " (not focused)".
     static func launch(_ plan: LaunchPlan) async -> (error: String?, note: String) {
         let result = await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: run(plan)) }
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: run(plan, runsDir: runsDir, runner: processRunner(runsDir: runsDir))) }
         }
         if let error = result.error {
             log.error("launch failed: \(plan.title, privacy: .public): \(error, privacy: .public)")
@@ -29,7 +34,7 @@ enum AgentLauncher {
         return result
     }
 
-    private static func run(_ plan: LaunchPlan) -> (error: String?, note: String) {
+    static func run(_ plan: LaunchPlan, runsDir: URL, runner: Runner) -> (error: String?, note: String) {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: runsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -37,86 +42,84 @@ enum AgentLauncher {
             return ("Couldn't write the run files: \(error.localizedDescription)", "")
         }
         var environment = LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment)
-        // A resume whose session already runs in Ghostex: focus it and send it the draft line, no second copy on one transcript.
-        if let focus = plan.focusRunning, ghostex(focus, environment: environment).map(GhostexSessions.focused) == true {
-            return draft(plan, environment: environment)
+        // A resume whose session already runs in Ghostex: send it the draft line (focused first on Open & Show), no second copy
+        // on one transcript.
+        if let check = plan.focusRunning, ghostex(check, environment: environment, runner: runner).map({ GhostexSessions.found($0, plan: plan) }) == true {
+            return draft(plan, environment: environment, runsDir: runsDir, runner: runner)
         }
         do {
-            removeOldRuns()
+            removeOldRuns(in: runsDir)
             if !plan.promptPath.isEmpty { try write(plan.promptText, to: plan.promptPath, mode: 0o600) }
             try write(plan.script, to: plan.scriptPath, mode: 0o700)
         } catch {
             return ("Couldn't write the run files: \(error.localizedDescription)", "")
         }
-        // stderr (and Ghostex's stdout) to a file, not a pipe: a launcher that leaves a child holding the pipe open would block the read.
-        let stderrPath = plan.scriptPath + ".stderr", stdoutPath = plan.scriptPath + ".stdout"
-        guard fm.createFile(atPath: stderrPath, contents: nil), let stderr = FileHandle(forWritingAtPath: stderrPath),
-              fm.createFile(atPath: stdoutPath, contents: nil), let stdout = FileHandle(forWritingAtPath: stdoutPath) else {
-            return ("Couldn't write the run files", "")
-        }
-        defer {
-            try? stderr.close(); try? fm.removeItem(atPath: stderrPath)
-            try? stdout.close(); try? fm.removeItem(atPath: stdoutPath)
-        }
         if plan.needsGhostexProject {
-            guard let projects = ghostex(["projects", "--json"], environment: environment),
-                  let project = GhostexProjects.pick(projects, cwd: plan.cwd) else {
+            guard let projects = ghostex(["projects", "--json"], environment: environment, runner: runner) else {
+                return ("Ghostex did not answer when asked for its projects; make sure it is running, then try again", "")
+            }
+            guard let project = GhostexProjects.pick(projects, cwd: plan.cwd) else {
                 return ("Ghostex listed no project; open a folder in Ghostex once, then try again", "")
             }
             environment["PULLPING_GHOSTEX_PROJECT"] = project
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", plan.launchLine]  // login shell: Homebrew and ~/.local/bin on PATH
-        process.currentDirectoryURL = URL(fileURLWithPath: plan.cwd)
-        process.environment = environment
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = plan.needsGhostexProject ? stdout : FileHandle.nullDevice
-        process.standardError = stderr
-        let done = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in done.signal() }
-        do { try process.run() } catch { return ("Couldn't start the launcher: \(error.localizedDescription)", "") }
-        if done.wait(timeout: .now() + timeout) == .timedOut {
-            process.terminate()
-            return ("The launcher did not finish within \(Int(timeout)) seconds", "")
+        // login shell: Homebrew and ~/.local/bin on PATH
+        let result = runner(["-lc", plan.launchLine], plan.cwd, environment, plan.needsGhostexProject)
+        if let startError = result.startError { return (startError, "") }
+        guard let status = result.status else { return ("The launcher did not finish within \(Int(timeout)) seconds", "") }
+        guard status == 0 else {
+            let tail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines).suffix(300)
+            return ("The launcher exited with status \(status)" + (tail.isEmpty ? "" : ": \(tail)"), "")
         }
-        guard process.terminationStatus == 0 else {
-            let tail = ((try? String(contentsOfFile: stderrPath, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).suffix(300)
-            return ("The launcher exited with status \(process.terminationStatus)" + (tail.isEmpty ? "" : ": \(tail)"), "")
-        }
-        // Ghostex starts the new session off-screen: bring it forward by the ref create-session printed. A miss is no failure.
+        // Ghostex starts the new session off-screen: Open & Show brings it forward by the ref create-session printed (a miss is
+        // no failure); Open Without Showing leaves it there.
         guard plan.needsGhostexProject else { return (nil, "") }
-        let ref = fm.contents(atPath: stdoutPath).flatMap(GhostexSessions.globalRef)
-        return (nil, ref.flatMap { ghostex(GhostexSessions.focus(globalRef: $0), environment: environment) } != nil ? "" : " (not focused)")
+        guard plan.focus == .show else { return (nil, GhostexSessions.notShownNote) }
+        let focus = GhostexSessions.globalRef(result.stdout).flatMap { GhostexSessions.focusCreated(globalRef: $0, plan: plan) }
+        return (nil, focus.flatMap { ghostex($0, environment: environment, runner: runner) } != nil ? "" : " (not focused)")
     }
 
     /// The running session was focused: writes the prompt (0600) and sends it the draft line (with Enter). Resume
     /// Without Prompt (no prompt path): nothing more.
     static func draft(_ plan: LaunchPlan, environment: [String: String] = LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment))
         -> (error: String?, note: String) {
-        guard !plan.promptPath.isEmpty else { return (nil, GhostexSessions.focusedNote) }
+        draft(plan, environment: environment, runsDir: runsDir, runner: processRunner(runsDir: runsDir))
+    }
+
+    static func draft(_ plan: LaunchPlan, environment: [String: String], runsDir: URL, runner: Runner) -> (error: String?, note: String) {
+        let note = plan.focus == .show ? GhostexSessions.focusedNote : GhostexSessions.runningNote
+        guard !plan.promptPath.isEmpty else { return (nil, note) }
         do {
             try FileManager.default.createDirectory(at: runsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            removeOldRuns()
+            removeOldRuns(in: runsDir)
             try write(plan.promptText, to: plan.promptPath, mode: 0o600)
         } catch {
             return ("Couldn't write the run files: \(error.localizedDescription)", "")
         }
-        let sent = plan.draftLine.flatMap { ghostex($0, environment: environment) } != nil
-        return (nil, GhostexSessions.focusedNote + (sent ? "" : " (prompt not sent)"))
+        guard plan.draftLine.flatMap({ ghostex($0, environment: environment, runner: runner) }) != nil else {
+            return ("Couldn't send the prompt to the running session in Ghostex (prompt not sent)", "")
+        }
+        return (nil, note)
     }
 
-    /// `pullping session resume` on a session open in Ghostex: focus it (no draft yet); false = not running there or no Ghostex.
-    static func focusRunning(sessionID: String, agent: AgentKind) -> Bool {
-        ghostex(GhostexSessions.focusRunning(sessionID: sessionID, agent: agent),
-                environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment)).map(GhostexSessions.focused) == true
+    /// `pullping session resume` on a session open in Ghostex: focus it (Open & Show) or only look for it (Open Without
+    /// Showing), no draft yet; false = not running there or no Ghostex.
+    static func focusRunning(sessionID: String, agent: AgentKind, focus: OpenFocus) -> Bool {
+        focusRunning(sessionID: sessionID, agent: agent, focus: focus, runner: processRunner(runsDir: runsDir))
+    }
+
+    static func focusRunning(sessionID: String, agent: AgentKind, focus: OpenFocus, runner: Runner) -> Bool {
+        let environment = LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment)
+        guard focus == .show else { return ghostex(GhostexSessions.sessions, environment: environment, runner: runner).map { GhostexSessions.running($0, sessionID: sessionID) } == true }
+        return ghostex(GhostexSessions.focusRunning(sessionID: sessionID, agent: agent), environment: environment, runner: runner).map(GhostexSessions.focused) == true
     }
 
     /// Does an automatic run's session run in Ghostex now? Looks only (`ghostex sessions`), never focuses; false without Ghostex.
     static func runsInGhostex(sessionID: String) async -> Bool {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let list = ghostex(GhostexSessions.sessions, environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment))
+                let list = ghostex(GhostexSessions.sessions, environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment),
+                                   runner: processRunner(runsDir: runsDir))
                 continuation.resume(returning: list.map { GhostexSessions.running($0, sessionID: sessionID) } ?? false)
             }
         }
@@ -130,30 +133,50 @@ enum AgentLauncher {
         guard !sessionIDs.isEmpty else { return [] }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let list = ghostex(GhostexSessions.sessions, environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment))
+                let list = ghostex(GhostexSessions.sessions, environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment),
+                                   runner: processRunner(runsDir: runsDir))
                 continuation.resume(returning: list.map { list in Set(sessionIDs.filter { GhostexSessions.running(list, sessionID: $0) }) })
             }
         }
     }
 
-    /// stdout of `ghostex <args>` in a login shell (same timeout as a launch), via a file like stderr above; nil on failure.
-    private static func ghostex(_ args: [String], environment: [String: String]) -> Data? {
-        try? FileManager.default.createDirectory(at: runsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let path = runsDir.appendingPathComponent(UUID().uuidString + ".out").path
-        guard FileManager.default.createFile(atPath: path, contents: nil), let out = FileHandle(forWritingAtPath: path) else { return nil }
-        defer { try? out.close(); try? FileManager.default.removeItem(atPath: path) }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = GhostexSessions.shell(args)
-        process.environment = environment
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
-        let done = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in done.signal() }
-        guard (try? process.run()) != nil else { return nil }
-        if done.wait(timeout: .now() + timeout) == .timedOut { process.terminate(); return nil }
-        return process.terminationStatus == 0 ? FileManager.default.contents(atPath: path) : nil
+    /// stdout of `ghostex <args>` in a login shell (same timeout as a launch); nil on failure.
+    private static func ghostex(_ args: [String], environment: [String: String], runner: Runner) -> Data? {
+        let result = runner(GhostexSessions.shell(args), nil, environment, true)
+        return result.status == 0 ? result.stdout : nil
+    }
+
+    /// The real runner: `/bin/zsh`, 10 s timeout. stderr and stdout go to files, not pipes: a launcher that leaves a child
+    /// holding a pipe open would block the read.
+    static func processRunner(runsDir: URL) -> Runner {
+        { arguments, cwd, environment, captureStdout in
+            let fm = FileManager.default
+            try? fm.createDirectory(at: runsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let base = runsDir.appendingPathComponent(UUID().uuidString).path
+            let stderrPath = base + ".stderr", stdoutPath = base + ".stdout"
+            guard fm.createFile(atPath: stderrPath, contents: nil), let stderr = FileHandle(forWritingAtPath: stderrPath),
+                  fm.createFile(atPath: stdoutPath, contents: nil), let stdout = FileHandle(forWritingAtPath: stdoutPath) else {
+                return Run(startError: "Couldn't write the run files")
+            }
+            defer {
+                try? stderr.close(); try? fm.removeItem(atPath: stderrPath)
+                try? stdout.close(); try? fm.removeItem(atPath: stdoutPath)
+            }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            process.arguments = arguments
+            if let cwd { process.currentDirectoryURL = URL(fileURLWithPath: cwd) }
+            process.environment = environment
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = captureStdout ? stdout : FileHandle.nullDevice
+            process.standardError = stderr
+            let done = DispatchSemaphore(value: 0)
+            process.terminationHandler = { _ in done.signal() }
+            do { try process.run() } catch { return Run(startError: "Couldn't start the launcher: \(error.localizedDescription)") }
+            if done.wait(timeout: .now() + timeout) == .timedOut { process.terminate(); return Run() }
+            return Run(status: process.terminationStatus, stdout: fm.contents(atPath: stdoutPath) ?? Data(),
+                       stderr: (try? String(contentsOfFile: stderrPath, encoding: .utf8)) ?? "")
+        }
     }
 
     private static func write(_ text: String, to path: String, mode: Int) throws {
@@ -163,7 +186,9 @@ enum AgentLauncher {
     }
 
     /// Prompts, scripts and background run folders older than 7 days.
-    static func removeOldRuns() {
+    static func removeOldRuns() { removeOldRuns(in: runsDir) }
+
+    static func removeOldRuns(in runsDir: URL) {
         let fm = FileManager.default
         let cutoff = Date().addingTimeInterval(-keep)
         for url in (try? fm.contentsOfDirectory(at: runsDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
