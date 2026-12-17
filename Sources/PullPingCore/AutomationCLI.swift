@@ -268,6 +268,9 @@ public enum AutomationCLI {
           --by <text>        who linked it; default $CLAUDE_CODE_SESSION_ID
           --quiet            print nothing on success
 
+        A Ghostex coordinator session (GHOSTEX_COORDINATOR_ROLE=coordinator) can't link itself (exit 1): it would
+        hold the link while its threads do the work. It can still link a thread's session id.
+
         Works while PullPing is not running and before it tracks the pull request. A link is dropped 30 days after
         it was set, and an hour after a tracked pull request is merged or closed.
 
@@ -1286,6 +1289,11 @@ public enum AutomationCLI {
             guard !id.isEmpty else { throw Usage(message: "--session is empty ($CLAUDE_CODE_SESSION_ID is set only inside Claude Code)") }
             guard LaunchPlanner.isValidSessionID(id), id != Automation.linkedSession else {
                 throw Usage(message: "--session may only contain letters, digits, '.', '_' and '-' (at most 128)")
+            }
+            // A Ghostex coordinator touches many pull requests and never stops running: linked to one, every linked-session run
+            // there became "session is running in Ghostex: asked instead" and the thread that did the work was never resumed.
+            if env["GHOSTEX_COORDINATOR_ROLE"] == "coordinator", id == env["CLAUDE_CODE_SESSION_ID"] {
+                throw Failure(message: "not linked: this is a Ghostex coordinator session; link the thread that works on the pull request instead")
             }
             let agent: AgentKind = try values["agent"].map { try choice($0, "--agent") } ?? .claude
             let found = values["cwd"] == nil && agent == .claude ? ClaudeSessions.launchDirectory(sessionID: id, env: env) : nil

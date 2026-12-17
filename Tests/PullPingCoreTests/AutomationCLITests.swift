@@ -759,6 +759,21 @@ final class AutomationCLITests: XCTestCase {
         XCTAssertEqual(try StateStore.decoder.decode(SessionLink.self, from: Data(json.output.utf8)), links.last)
     }
 
+    /// A Ghostex coordinator linking itself would turn every linked-session run on that pull request into "asked instead".
+    func testSessionSetRefusesGhostexCoordinatorSelfLink() {
+        let coordinator = ["CLAUDE_CODE_SESSION_ID": sid, "GHOSTEX_COORDINATOR_ROLE": "coordinator"]
+        let refused = run(["session", "set", "--pr", "octo-org/widgets#12", "--session", sid, "--quiet"], env: coordinator)
+        XCTAssertEqual(refused.status, 1)
+        XCTAssertEqual(refused.output, "")
+        XCTAssertTrue(refused.error.hasPrefix("pullping: not linked: this is a Ghostex coordinator session"), refused.error)
+        XCTAssertEqual(links, [])
+        // It may still link one of its threads, and a thread may link itself.
+        XCTAssertEqual(run(["session", "set", "--pr", "octo-org/widgets#12", "--session", "thread-1", "--quiet"], env: coordinator).status, 0)
+        XCTAssertEqual(run(["session", "set", "--pr", "octo-org/widgets#13", "--session", sid, "--quiet"],
+                           env: ["CLAUDE_CODE_SESSION_ID": sid, "GHOSTEX_COORDINATOR_ROLE": "thread"]).status, 0)
+        XCTAssertEqual(links.map(\.sessionID), ["thread-1", sid])
+    }
+
     func testSessionSetUsageErrors() {
         let bad: [[String]] = [
             ["session", "set", "--session", sid],  // no --pr
