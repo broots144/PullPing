@@ -87,6 +87,7 @@ final class SupportPrompt {
     func recorded(_ entries: [ActivityEntry]) {
         let runs = SupportPromptState.agentRunsStarted(entries)
         guard runs > 0 else { return }
+        pending?.cancel()  // a run just started, often with no pop-up (its session may open a window): not a settled moment
         let d = UserDefaults.standard
         d.set(d.integer(forKey: Self.agentRunsKey) + runs, forKey: Self.agentRunsKey)
         UsageData.count("agentRuns", by: runs)

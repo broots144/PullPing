@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-17
+
 ### Added
 
 - **Open without showing**: a session PullPing opens can come to the front (Open & Show) or open without bringing its app forward (Open Without Showing). Pop-ups get an eye button next to their main run button, and the Handle with Agent and Run Automation menus get an Open Without Showing section; the plain buttons still open and show. Settings › Automations › Automatic runs sets what runs that start on their own do, and a rule (Opens), an agent hook or a linked session can choose its own (a linked session's choice wins when a run resumes that session). On the command line: `pullping automations focus show|keep`, `--focus show|keep|default` on `rule`, `hook` and `session set`, and `--focus show|keep` on `run`, `session resume` and `handler run --dry-run`; `rule show`, `session show` and dry runs print it. In Ghostex the new session stays off-screen; Terminal, iTerm2 and Ghostty open their window without bringing the app forward (if that app is already in front, its new window takes the keyboard); a custom command opens as its line says.
@@ -15,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - An automatic run that would resume a session already running in Ghostex still shows its offer, and now also waits: it starts once, on the first check after that session is closed in Ghostex (within a day; a sleeping session still counts as open), and shows in Recent Runs and `pullping runs`. It is dropped if the rule no longer matches, or if the rule ran on that pull request in the meantime (for example from the offer's button).
+
+- The support card no longer shows up right after an agent run starts (for example a waiting run starting when you close its Ghostex session); it tries again after your next merge or approval.
 
 ### Fixed
 

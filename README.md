@@ -300,7 +300,7 @@ off if you sometimes want a fresh copy.
 forward. Buttons you click open and show; the eye button next to a pop-up's main button and the
 **Open Without Showing** section of the Handle with Agent and Run Automation menus open without showing. Runs that start
 on their own follow **Settings → Automations → Automatic runs** (Open Without Showing by default;
-`pullping automations focus show|keep`); a rule's **Opens** (`--focus`), an agent hook (`hook add --focus`) or a linked
+`pullping automations focus show|keep`); a rule's **Opens** (rules that run automatically; `--focus`), an agent hook (`hook add --focus`) or a linked
 session (`session set --focus`, or its menu under Linked Sessions) can choose its own, and a linked session's choice wins
 when a run resumes it. Ghostex keeps the new session off-screen (a session already open there only gets the line below,
 without being focused); Terminal and iTerm2 open with `open -g`, Ghostty without `activate` (the app does not come forward, but if it is already in front, its new window takes the keyboard); a custom command opens as
@@ -311,7 +311,7 @@ dictionary (macOS asks once to let PullPing control Ghostty); Ghostex through `g
 Resuming a session that is already open in Ghostex focuses it with Open & Show (newer Ghostex shows a "switch to session" notice instead) rather than starting a second copy, and sends it one line,
 `PullPing: there is new activity on this pull request. Read <prompt file>, recheck the pull request and act on it.`
 (a busy session queues it); an automatic run never does that, it asks with
-**Go to Session**. Terminal, iTerm2, Ghostty and custom commands can't find the window that holds a session, so a resume
+**Go to Session** and waits, then starts once that session is closed. Terminal, iTerm2, Ghostty and custom commands can't find the window that holds a session, so a resume
 there always opens a new one. Only installed apps are
 offered; an entry whose app is gone shows "(not installed)" and its runs fail with that message. For any other terminal
 (WezTerm, kitty, Alacritty, cmux, …) add an entry with **Custom command** and write the launch line with `{script}`,
@@ -463,7 +463,7 @@ Everything the Automations tab does has a command: `pullping rule|hook add|edit|
 `handler run --pr <ref> --dry-run` prints what a click would start), `pullping targets list|add|edit|default|rm` (Open
 With), `pullping prompts list|show|set|reset` (Prompts), `pullping setup guide|prompt|status` (the agent setup),
 `pullping run <id> --pr <ref>` (Run Automation; `--dry-run` only prints what it would start), `pullping runs` (Recent
-Runs), `pullping automations on|off|status`, `pullping automations folders|fallback|repos` (Repository Folders),
+Runs), `pullping automations on|off|status`, `pullping automations focus show|keep` (Automatic runs), `pullping automations folders|fallback|repos` (Repository Folders),
 `pullping kinds` (the event names), `pullping launchers` (where it can open), `pullping background
 on|off|status|set|run|list|cancel` and `pullping drafts list|show|discard` ([background runs](#background-runs-and-drafts);
 `background run review|summarize|triage --pr <ref> --dry-run` prints the agent's command line and prompt; no command posts a draft) and

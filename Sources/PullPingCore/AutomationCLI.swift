@@ -241,7 +241,7 @@ public enum AutomationCLI {
         status, on, off: the Run Automations switch in Settings → Automations. Off: no rule or hook starts or offers
         a run, and pullping run refuses. Prints the status: on · 2 rules (1 automatic) · 1 hook · 14 runs, last … OK.
 
-        focus: Settings → Automations → Automatic runs open. keep (default): a run that starts on its own opens its
+        focus: Settings → Automations → Automatic runs. keep (default): a run that starts on its own opens its
         session without showing it (its app does not come forward); show brings it to the front. Rules,
         hooks (--focus) and linked sessions (session set --focus) can choose their own. Buttons you click open and show,
         unless you click Open Without Showing. Ghostex keeps the new session off-screen; Terminal, iTerm2 and Ghostty open

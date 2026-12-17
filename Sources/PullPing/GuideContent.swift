@@ -89,17 +89,17 @@ enum GuideApp {
                   text: "Snooze ⌄ on a pop-up hides it and shows the same pop-up again in 15 minutes, an hour, three hours or tomorrow at 9:00. When it changes waits for the next update; Mute this PR… silences it.",
                   picture: "A notification panel: a review request, with Open, Snooze and Mute PR.", art: .notifications,
                   guide: "remind-me"),
-        GuidePage(news: "rules-wait", introduced: "NEXT",
+        GuidePage(news: "rules-wait", introduced: "0.14.0",
                   title: "Rules wait for a busy session",
                   text: "A rule that would resume a session open in Ghostex waits and starts once you close that session, within a day. My review › Changes requested or commented runs a rule when the author updates a pull request you commented on.",
                   picture: "The Handle with Agent switch, and a notification with a Handle with Agent button.", art: .agents),
-        GuidePage(news: "open-without-showing", introduced: "NEXT",
+        GuidePage(news: "open-without-showing", introduced: "0.14.0",
                   title: "Open without showing",
                   text: "Automatic runs open their session without bringing its app forward. The eye button on a pop-up and Open Without Showing in the menus do the same for a click. Settings › Automations › Automatic runs can show it instead.",
                   picture: "A notification with Handle with Agent and, next to it, the eye button that opens the session without showing it.", art: .openWithoutShowing),
-        GuidePage(news: "fixes", introduced: "0.13.2", updated: "NEXT", changed: "Lists the fixes in this update",
+        GuidePage(news: "fixes", introduced: "0.13.2", updated: "0.14.0", changed: "Lists the fixes in this update",
                   title: "Fixes in this update",
-                  text: "A run that starts on its own no longer brings its new Ghostex session to the front while you work in another session. When Ghostex does not answer, the run says so instead of asking you to open a folder.",
+                  text: "Automatic runs no longer bring their new Ghostex session to the front. A run says so when Ghostex does not answer. A resume counts as failed, not done, when its prompt cannot reach the open session, so a waiting run still starts.",
                   picture: "The Handle with Agent switch, and a notification with a Handle with Agent button.", art: .agents)
     ]
 }
