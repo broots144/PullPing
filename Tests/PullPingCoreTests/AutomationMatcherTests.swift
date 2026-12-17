@@ -207,6 +207,11 @@ final class AutomationMatcherTests: XCTestCase {
         XCTAssertTrue(fires(.approved, "APPROVED"))
         XCTAssertTrue(fires(.commented, "COMMENTED"))
         XCTAssertFalse(fires(.commented, nil))
+        XCTAssertTrue(fires(.notApproved, "CHANGES_REQUESTED"))
+        XCTAssertTrue(fires(.notApproved, "COMMENTED"))
+        XCTAssertFalse(fires(.notApproved, "APPROVED"))
+        XCTAssertFalse(fires(.notApproved, "DISMISSED"))
+        XCTAssertFalse(fires(.notApproved, nil))
         var a = rule()
         a.myReview = .approved
         XCTAssertEqual(AutomationMatcher.applicable([a], pr: reviewed(nil)).count, 1, "the Run menu still offers it")
@@ -290,6 +295,86 @@ final class AutomationMatcherTests: XCTestCase {
         file.queuedRuns = [QueuedRun(automationID: UUID(), event: event())]
         let decoded = try JSONDecoder().decode(AutomationFile.self, from: JSONEncoder().encode(file))
         XCTAssertEqual(decoded.queuedRuns, file.queuedRuns)
+    }
+
+    // MARK: Waiting runs (an auto run whose session ran in Ghostex)
+
+    func resume(_ waiting: [WaitingRun], running: Set<String> = [], prs: [TrackedPR]? = nil, automations: [Automation], runs: [RunRecord] = [],
+                paused: Bool = false, now: Date = t0.addingTimeInterval(3600))
+                -> (start: [AutomationMatcher.Match], keep: [WaitingRun], dropped: [(WaitingRun, String)]) {
+        AutomationMatcher.resume(waiting: waiting, running: { running.contains($0.sessionID) },
+                                 prs: Dictionary(uniqueKeysWithValues: (prs ?? [pr()]).map { ($0.id, $0) }), automations: automations, runs: runs,
+                                 settingsEnabled: true, paused: paused, accounts: [account], now: now)
+    }
+
+    func testWaitingRunStartsOnceItsSessionStops() {
+        let a = rule(mode: .auto)
+        let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
+        let still = resume([w], running: ["sess-1"], automations: [a])
+        XCTAssertTrue(still.start.isEmpty)
+        XCTAssertEqual(still.keep, [w])
+        let stopped = resume([w], automations: [a])
+        XCTAssertEqual(stopped.start.map(\.event.id), ["IC_1"])
+        XCTAssertTrue(stopped.keep.isEmpty)  // one retry: it leaves the list when it starts
+        let paused = resume([w], automations: [a], paused: true)
+        XCTAssertEqual(paused.keep, [w])
+        XCTAssertTrue(paused.start.isEmpty)
+    }
+
+    func testWaitingRunKeepsWhenGhostexCannotBeAsked() {
+        let a = rule(mode: .auto)
+        let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
+        let result = AutomationMatcher.resume(waiting: [w], running: { _ in nil }, prs: ["PR_1": pr()], automations: [a], runs: [],
+                                              settingsEnabled: true, paused: false, accounts: [account], now: t0.addingTimeInterval(3600))
+        XCTAssertTrue(result.start.isEmpty)
+        XCTAssertEqual(result.keep, [w])
+    }
+
+    func testAStartedWaitingRunClaimsItsPullRequestInThisPollsPlan() {
+        let a = rule([.comment], mode: .auto)
+        let started = AutomationMatcher.Match(automation: a, pr: pr(), event: event("IC_1"))
+        let result = AutomationMatcher.plan(events: [event("IC_2", at: t0.addingTimeInterval(90))], prs: ["PR_1": pr()], automations: [a], runs: [],
+                                            settingsEnabled: true, paused: false, accounts: [account], now: t0.addingTimeInterval(120), started: [started])
+        XCTAssertTrue(result.auto.isEmpty && result.offers.isEmpty && result.queued.isEmpty)
+        XCTAssertEqual(plan([event("IC_2", at: t0.addingTimeInterval(90))], [pr()], [a]).auto.count, 1, "without it, IC_2 would start a second run")
+    }
+
+    func testWaitingRunDropsWhenItRanAlreadyOrIsTooOld() {
+        let a = rule(mode: .auto)
+        let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
+        // The user clicked the offer (or a later event ran it) after it started waiting.
+        let clicked = RunRecord(automationID: a.id, prID: "PR_1", eventID: "manual:x", at: t0.addingTimeInterval(200), ok: true, detail: "")
+        XCTAssertEqual(resume([w], automations: [a], runs: [clicked]).dropped.map(\.1), ["it ran on this pull request since"])
+        // Already ran for this very event.
+        let same = RunRecord(automationID: a.id, prID: "PR_1", eventID: "IC_1", at: t0, ok: true, detail: "")
+        XCTAssertEqual(resume([w], automations: [a], runs: [same]).dropped.count, 1)
+        // A day of waiting is enough, running or not.
+        XCTAssertEqual(resume([w], running: ["sess-1"], automations: [a], now: w.since.addingTimeInterval(AutomationMatcher.waitLimit)).dropped.count, 1)
+        // The rule was turned off.
+        var off = a
+        off.enabled = false
+        XCTAssertEqual(resume([w], automations: [off]).dropped.count, 1)
+    }
+
+    func testWaitingRunKeepsInsideTheCooldown() {
+        let a = rule(mode: .auto)
+        let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
+        let earlier = RunRecord(automationID: a.id, prID: "PR_1", eventID: "IC_0", at: t0.addingTimeInterval(100), ok: true, detail: "")
+        let now = earlier.at.addingTimeInterval(AutomationMatcher.cooldown - 1)
+        XCTAssertEqual(resume([w], automations: [a], runs: [earlier], now: now).keep, [w])
+        XCTAssertEqual(resume([w], automations: [a], runs: [earlier], now: now.addingTimeInterval(2)).start.count, 1)
+    }
+
+    func testWaitingRunsKeepTheNewestPerAutomationAndPullRequestAndSurviveSaveAndLoad() throws {
+        let id = UUID()
+        let first = WaitingRun(automationID: id, event: event("IC_1"), sessionID: "s", since: t0)
+        let second = WaitingRun(automationID: id, event: event("IC_2"), sessionID: "s", since: t0.addingTimeInterval(60))
+        let other = WaitingRun(automationID: id, event: event("IC_3", prID: "PR_2"), sessionID: "s", since: t0)
+        XCTAssertEqual(WaitingRun.adding(second, to: [first, other]), [other, second])
+        var file = AutomationFile()
+        file.waitingRuns = [other, second]
+        let decoded = try JSONDecoder().decode(AutomationFile.self, from: JSONEncoder().encode(file))
+        XCTAssertEqual(decoded.waitingRuns, file.waitingRuns)
     }
 
     func testOneMatchPerAutomationAndPullRequest() {

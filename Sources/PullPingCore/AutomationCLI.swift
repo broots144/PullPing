@@ -93,10 +93,10 @@ public enum AutomationCLI {
           --repos <owner/name,owner/*,…>      rules only; default every repository. !owner/name or !owner/* leaves those
                                               out: '!octo-org/*' = every repository but octo-org's
           --actors <login,…>                  only events by these logins; default anyone
-          --my-review none|changes-requested|approved|commented|any
+          --my-review none|changes-requested|approved|commented|not-approved|any
                                               rules only: trigger only while my own review is in this state (none:
-                                              not reviewed, or dismissed; pull requests I opened count as none);
-                                              default any
+                                              not reviewed, or dismissed; pull requests I opened count as none;
+                                              not-approved: changes requested or commented); default any
           --ask | --auto                      ask first (a Run button; default) or start at once
           --agent claude|codex                default claude
           --command <exe>                     runs instead of claude/codex (a wrapper or shell function)
@@ -735,7 +735,7 @@ public enum AutomationCLI {
         if let scope = values["scope"] { a.scope = try choice(scope, "--scope") }
         if let review = values["my-review"] {
             guard review == "any" || MyReviewCondition(rawValue: review) != nil else {
-                throw Usage(message: "--my-review must be none, changes-requested, approved, commented or any")
+                throw Usage(message: "--my-review must be none, changes-requested, approved, commented, not-approved or any")
             }
             a.myReview = MyReviewCondition(rawValue: review)  // any: nil
         }

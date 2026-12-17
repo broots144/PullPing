@@ -163,6 +163,8 @@ public enum MyReviewCondition: String, Codable, Sendable, CaseIterable {
     /// My latest deciding review (`MyReview`) is this one.
     case changesRequested = "changes-requested"
     case approved, commented
+    /// I reviewed it and my latest deciding review is changes requested or a comment: re-review after the author's update.
+    case notApproved = "not-approved"
 
     /// Whether my review state (`MyReview.state`; nil = no review) satisfies the condition.
     public func holds(_ state: String?) -> Bool {
@@ -171,6 +173,7 @@ public enum MyReviewCondition: String, Codable, Sendable, CaseIterable {
         case .changesRequested: state == "CHANGES_REQUESTED"
         case .approved: state == "APPROVED"
         case .commented: state == "COMMENTED"
+        case .notApproved: state == "CHANGES_REQUESTED" || state == "COMMENTED"
         }
     }
 }
@@ -442,6 +445,8 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     public var background = BackgroundSettings()
     /// Automatic runs past the per-poll budget, started on later polls (`AutomationMatcher.plan`).
     public var queuedRuns: [QueuedRun] = []
+    /// Automatic runs whose session ran in Ghostex, started once it stops (`AutomationMatcher.resume`).
+    public var waitingRuns: [WaitingRun] = []
 
     public init() {}
 
@@ -460,6 +465,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         scenarioPrompts = value(.scenarioPrompts, scenarioPrompts)
         background = value(.background, background)
         queuedRuns = value(.queuedRuns, queuedRuns)
+        waitingRuns = value(.waitingRuns, waitingRuns)
         // Valid, unique ids, at most 5; none (a 0.6.x file, or nothing usable) = derived from the apps in use, same on every load.
         var ids = Set<String>()
         let decoded = value(.targets, [LaunchTarget]()).filter { LaunchTarget.isValidID($0.id) && ids.insert($0.id).inserted }

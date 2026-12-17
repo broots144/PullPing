@@ -1300,6 +1300,7 @@ struct RuleEditorSheet: View {
                             Text("Changes requested").tag(MyReviewCondition?.some(.changesRequested))
                             Text("Approved").tag(MyReviewCondition?.some(.approved))
                             Text("Commented").tag(MyReviewCondition?.some(.commented))
+                            Text("Changes requested or commented").tag(MyReviewCondition?.some(.notApproved))
                         }
                         TextField("Repositories", text: $repos, prompt: Text(verbatim: "owner/name, owner/*, !owner/*"))
                         TextField("Only from", text: $actors, prompt: Text("login, login"))

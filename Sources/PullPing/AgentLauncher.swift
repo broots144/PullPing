@@ -123,11 +123,15 @@ enum AgentLauncher {
     }
 
     /// The links' session ids that run in Ghostex now, from one `ghostex sessions` (`SessionCleanup` keeps them); none without Ghostex.
-    static func runningInGhostex(_ links: [SessionLink]) async -> Set<String> {
-        await withCheckedContinuation { continuation in
+    static func runningInGhostex(_ links: [SessionLink]) async -> Set<String> { await runningInGhostex(sessionIDs: links.map(\.sessionID)) ?? [] }
+
+    /// The session ids that run in Ghostex now, from one `ghostex sessions`; nil when Ghostex could not be asked.
+    static func runningInGhostex(sessionIDs: [String]) async -> Set<String>? {
+        guard !sessionIDs.isEmpty else { return [] }
+        return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let list = ghostex(GhostexSessions.sessions, environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment))
-                continuation.resume(returning: Set(links.map(\.sessionID).filter { id in list.map { GhostexSessions.running($0, sessionID: id) } ?? false }))
+                continuation.resume(returning: list.map { list in Set(sessionIDs.filter { GhostexSessions.running(list, sessionID: $0) }) })
             }
         }
     }

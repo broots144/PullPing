@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Rules: **My review › Changes requested or commented** (`--my-review not-approved`) runs a rule while your latest review of the pull request asked for changes or only commented, so one re-review rule covers the author pushing or re-requesting review after either.
+
+### Changed
+
+- An automatic run that would resume a session already running in Ghostex still shows its offer, and now also waits: it starts once, on the first check after that session is closed in Ghostex (within a day; a sleeping session still counts as open), and shows in Recent Runs and `pullping runs`. It is dropped if the rule no longer matches, or if the rule ran on that pull request in the meantime (for example from the offer's button).
+
 ## [0.13.3] - 2026-12-17
 
 ### Fixed

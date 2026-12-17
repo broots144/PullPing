@@ -243,7 +243,7 @@ your version; it never turns on automatic runs or the search through your agent 
 - **Rules**, in **Settings → Automations → Add Rule…**: the kinds of event (comment, CI failed, review approved, …),
   which pull requests (Any, Mine, Others, optionally only some repositories `owner/name` or `owner/*`, `!owner/name` or
   `!owner/*` to leave some out, only events by some logins, and **My review**: only while your own review is none,
-  changes requested, approved or commented), a prompt, a working directory (default `{repo_dir}`, below), the agent and where it opens (the
+  changes requested, approved, commented, or changes requested or commented), a prompt, a working directory (default `{repo_dir}`, below), the agent and where it opens (the
   default under Open With, below, or another one). A rule runs at most 3 times per pull request unless you change it
   (1 to 10).
   **Try with Latest Pull Request** runs it right away so you can check the prompt.
