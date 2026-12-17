@@ -335,7 +335,7 @@ pullping session set --pr <url> --session "$CLAUDE_CODE_SESSION_ID" --agent clau
 
 `hook add --session <id>` links too, and every new Claude Code session PullPing starts on a pull request is linked
 automatically (it starts with an id PullPing picks, `claude --session-id`). One link per pull request; the last writer
-wins. Claude Code resumes a session only from the folder it was started in, so the link stores that folder, read from
+wins (a Ghostex coordinator session can't link itself, only its threads). Claude Code resumes a session only from the folder it was started in, so the link stores that folder, read from
 the session's transcript (`~/.claude/projects`, or `$CLAUDE_CONFIG_DIR`), not the agent's current directory; `--cwd`
 overrides it. Codex resumes by id (`--agent codex --session <thread id>`). A rule can resume the linked session too:
 choose **The pull request's linked session** in its editor (`--session linked`); it then runs only on pull requests

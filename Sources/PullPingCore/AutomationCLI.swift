@@ -589,7 +589,7 @@ public enum AutomationCLI {
                     Result {
                         try selectTarget(values, for: &a, in: &file)
                         file.automations.append(a)
-                        if let link = sessionLink(a, values, now: now) { file.setLink(link) }
+                        if let link = sessionLink(a, values, env: env, now: now) { file.setLink(link) }
                         return a
                     }
                 }.get()
@@ -602,7 +602,7 @@ public enum AutomationCLI {
                         try apply(values, flags, to: &a, hook: hook, env: env, now: now, installed: installed)  // on a copy: a failed check changes nothing
                         try selectTarget(values, for: &a, in: &file)
                         file.automations[file.automations.firstIndex { $0.id == a.id }!] = a
-                        if let link = sessionLink(a, values, now: now) { file.setLink(link) }
+                        if let link = sessionLink(a, values, env: env, now: now) { file.setLink(link) }
                         return a
                     }
                 }.get()
@@ -685,9 +685,10 @@ public enum AutomationCLI {
         (a.launcher, a.customCommand) = (t.launcher, t.customCommand)
     }
 
-    /// `hook add|edit --session <id>` also links the session to the hook's pull request, in the hook's folder.
-    private static func sessionLink(_ a: Automation, _ values: [String: String], now: Date) -> SessionLink? {
-        guard values["session"] != nil, let pr = a.pr, let id = a.sessionID, !a.usesLinkedSession else { return nil }
+    /// `hook add|edit --session <id>` also links the session to the hook's pull request, in the hook's folder (never a Ghostex
+    /// coordinator linking itself: the hook is kept, the link is not).
+    private static func sessionLink(_ a: Automation, _ values: [String: String], env: [String: String], now: Date) -> SessionLink? {
+        guard values["session"] != nil, let pr = a.pr, let id = a.sessionID, !a.usesLinkedSession, !coordinatorSelfLink(id, env: env) else { return nil }
         return SessionLink(pr: pr, agent: a.agent, sessionID: id, cwd: a.workingDirectory, setAt: now, source: "cli", by: a.by)
     }
 
@@ -1268,6 +1269,13 @@ public enum AutomationCLI {
 
     // MARK: session / handler
 
+    /// A Ghostex coordinator linking itself (`session set`, `hook --session`): it touches many pull requests and never stops
+    /// running, so linked to one, every linked-session run there became "session is running in Ghostex: asked instead" and the
+    /// thread that did the work was never resumed.
+    static func coordinatorSelfLink(_ id: String, env: [String: String]) -> Bool {
+        env["GHOSTEX_COORDINATOR_ROLE"] == "coordinator" && id == env["CLAUDE_CODE_SESSION_ID"]
+    }
+
     private static func session(_ command: String, _ args: [String], store: AutomationStore, env: [String: String], now: Date,
                                 state: () -> TrackedState) throws -> (output: String, error: String, status: Int32) {
         let options: Set<String> = switch command {
@@ -1290,9 +1298,7 @@ public enum AutomationCLI {
             guard LaunchPlanner.isValidSessionID(id), id != Automation.linkedSession else {
                 throw Usage(message: "--session may only contain letters, digits, '.', '_' and '-' (at most 128)")
             }
-            // A Ghostex coordinator touches many pull requests and never stops running: linked to one, every linked-session run
-            // there became "session is running in Ghostex: asked instead" and the thread that did the work was never resumed.
-            if env["GHOSTEX_COORDINATOR_ROLE"] == "coordinator", id == env["CLAUDE_CODE_SESSION_ID"] {
+            if coordinatorSelfLink(id, env: env) {
                 throw Failure(message: "not linked: this is a Ghostex coordinator session; link the thread that works on the pull request instead")
             }
             let agent: AgentKind = try values["agent"].map { try choice($0, "--agent") } ?? .claude

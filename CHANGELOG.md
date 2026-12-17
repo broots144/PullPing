@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-17
+
 ### Fixed
 
-- Rules that resume a pull request's linked session could stop running on it: when a Ghostex coordinator session ran `pullping session set` for itself, it took the link from the thread that did the work, and because a coordinator never stops running, every later run on that pull request became "session is running in Ghostex: asked instead". `pullping session set` now refuses a Ghostex coordinator linking itself (exit 1, one line saying why); it can still link one of its threads.
+- Rules that resume a pull request's linked session could stop running on it: when a Ghostex coordinator session ran `pullping session set` for itself, it took the link from the thread that did the work, and because a coordinator never stops running, every later run on that pull request became "session is running in Ghostex: asked instead". `pullping session set` now refuses a Ghostex coordinator linking itself (exit 1, one line saying why), and `pullping hook add|edit --session` from a coordinator keeps the hook without the link; a coordinator can still link one of its threads. A link a coordinator already holds stays until a thread links itself or you run `pullping session rm --pr <url>`.
 
 ## [0.13.2] - 2026-12-15
 

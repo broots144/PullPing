@@ -772,6 +772,10 @@ final class AutomationCLITests: XCTestCase {
         XCTAssertEqual(run(["session", "set", "--pr", "octo-org/widgets#13", "--session", sid, "--quiet"],
                            env: ["CLAUDE_CODE_SESSION_ID": sid, "GHOSTEX_COORDINATOR_ROLE": "thread"]).status, 0)
         XCTAssertEqual(links.map(\.sessionID), ["thread-1", sid])
+        // `hook add --session` from the coordinator keeps the hook but not the link.
+        XCTAssertEqual(run(["hook", "add", "--pr", "octo-org/widgets#12", "--on", "comment", "--prompt", "Go", "--session", sid], env: coordinator).status, 0)
+        XCTAssertEqual(hooks.last?.sessionID, sid)
+        XCTAssertEqual(links.map(\.sessionID), ["thread-1", sid])
     }
 
     func testSessionSetUsageErrors() {
