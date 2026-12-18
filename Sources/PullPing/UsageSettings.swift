@@ -63,6 +63,10 @@ extension Store {
             "rulesCodex": String(rules.contains { $0.agent == .codex }),
             "rulesOff": UsageData.bucket(rules.filter { !$0.enabled }.count),
             "hooks": UsageData.bucket(hooks.count),
+            // Per rule/hook "Open & Show" / "Open Without Showing" pickers (nil = Settings' default), counted; the handler's own.
+            "focusShowRules": UsageData.bucket((rules + hooks).filter { $0.focus == .show }.count),
+            "focusKeepRules": UsageData.bucket((rules + hooks).filter { $0.focus == .keep }.count),
+            "handlerFocus": handler.focus?.rawValue ?? "default",
         ]
         for c in PopupCase.allCases { out["style" + c.rawValue.capitalized] = s.alertStyle(for: c).rawValue }
         return out
