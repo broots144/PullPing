@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UsageData.slug = "pullping"
         UsageData.endpoint = { FeedbackWindow.app.endpoint }
         if ProcessInfo.processInfo.environment["PULLPING_DEMO"] == "1" { UsageData.blocked = true }  // the demo never reports
+        UsageData.start()
         SupportPrompt.shared.start()
         _ = Updates.controller  // starts the daily update check
         let center = NSWorkspace.shared.notificationCenter

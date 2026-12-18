@@ -108,7 +108,11 @@ final class FeedbackUsageTests: XCTestCase {
             "accounts", "pollMinutes", "notifications", "sound", "autoHide", "reminderMinutes", "inboxLayout", "badgeMode", "menuBarIcon",
             "menuBarDot", "phonePush", "phoneSelfHosted", "trackIssues", "watchOwnedIssues", "watchedRepos", "excludedRepos", "ignoreBots",
             "singleKeyShortcuts", "groupAlwaysExpanded", "sessionCleanup", "activityDays", "retentionDays", "automations", "rules", "launchAtLogin",
-            "styleReview", "styleFix", "styleDirect", "styleReady", "styleComments", "styleUpdate", "styleNote"])
+            "styleReview", "styleFix", "styleDirect", "styleReady", "styleComments", "styleUpdate", "styleNote",
+            "markRead", "sessionDays", "autoRuns", "paused", "needDefault", "needAlerts", "needOff", "badgeReasons", "phoneMine",
+            "phoneOthers", "phoneToken", "phoneFallback", "accountsOff", "accountsOAuth", "handlerOn", "handlerAgent", "handlerMode",
+            "autoFocus", "findSessions", "background", "bgDailyCap", "openTargets", "openWith", "customPrompts", "repoFolders",
+            "rulesAuto", "rulesBackground", "rulesCodex", "rulesOff", "hooks"])
         XCTAssertEqual(report["installAge"] as? String, "8-30")
         let text = String(data: try JSONSerialization.data(withJSONObject: report), encoding: .utf8)!
         for secret in ["secret-topic", "example.org", "secret-org", "private-repo", "other-repo"] {
