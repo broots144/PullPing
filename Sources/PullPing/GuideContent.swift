@@ -25,7 +25,7 @@ enum GuideApp {
     }
 
     /// A release with Added/Changed entries that deliberately gets no What's New page: set to that version.
-    static let reviewedFor = "0.13.1"
+    static let reviewedFor = "0.14.1"
 
     static let tour: [GuidePage] = [
         GuidePage(tour: "menu-bar", introduced: "0.8.0",
@@ -97,9 +97,9 @@ enum GuideApp {
                   title: "Open without showing",
                   text: "Automatic runs open their session without bringing its app forward. The eye button on a pop-up and Open Without Showing in the menus do the same for a click. Settings › Automations › Automatic runs can show it instead.",
                   picture: "A notification with Handle with Agent and, next to it, the eye button that opens the session without showing it.", art: .openWithoutShowing),
-        GuidePage(news: "fixes", introduced: "0.13.2", updated: "0.14.0", changed: "Lists the fixes in this update",
+        GuidePage(news: "fixes", introduced: "0.13.2", updated: "0.14.1", changed: "Lists the fixes in this update",
                   title: "Fixes in this update",
-                  text: "Automatic runs no longer bring their new Ghostex session to the front. A run says so when Ghostex does not answer. A resume counts as failed, not done, when its prompt cannot reach the open session, so a waiting run still starts.",
+                  text: "When Ghostex does not answer, PullPing no longer opens a second copy of a session: a click says so, an automatic run asks and waits. Session links and waiting runs stay listed when a newer PullPing added one this version cannot read.",
                   picture: "The Handle with Agent switch, and a notification with a Handle with Agent button.", art: .agents)
     ]
 }

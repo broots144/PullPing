@@ -311,7 +311,7 @@ dictionary (macOS asks once to let PullPing control Ghostty); Ghostex through `g
 Resuming a session that is already open in Ghostex focuses it with Open & Show (newer Ghostex shows a "switch to session" notice instead) rather than starting a second copy, and sends it one line,
 `PullPing: there is new activity on this pull request. Read <prompt file>, recheck the pull request and act on it.`
 (a busy session queues it); an automatic run never does that, it asks with
-**Go to Session** and waits, then starts once that session is closed. Terminal, iTerm2, Ghostty and custom commands can't find the window that holds a session, so a resume
+**Go to Session** and waits, then starts once that session is closed. When Ghostex does not answer whether the session is open, PullPing asks it once more and then starts no second copy: a click says that Ghostex did not answer, and an automatic run asks you and waits. Terminal, iTerm2, Ghostty and custom commands can't find the window that holds a session, so a resume
 there always opens a new one. Only installed apps are
 offered; an entry whose app is gone shows "(not installed)" and its runs fail with that message. For any other terminal
 (WezTerm, kitty, Alacritty, cmux, …) add an entry with **Custom command** and write the launch line with `{script}`,
