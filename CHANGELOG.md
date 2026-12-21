@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Usage data reported the old "Show in the Menu Bar" value instead of the live one.
+- A session link, queued run or waiting run with an agent or event kind this version doesn't know (written by a newer PullPing) no longer empties the whole list. The rest stays, and the unknown entry, like an unknown agent or event kind on a rule, is kept in the file instead of being lost on the next save.
+- When Ghostex doesn't answer whether a session is already open, PullPing asks once more and then no longer starts a second copy of it: a click reports that Ghostex did not answer, and an automatic run asks instead and waits.
 
 ## [0.14.0] - 2026-12-17
 

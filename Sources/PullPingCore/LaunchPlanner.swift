@@ -76,15 +76,22 @@ public enum GhostexSessions {
     }
 
     /// `sessions --json` (`{ok, sessions: [{agentSessionId, …}]}`) lists a session of this agent session. Looks, never focuses.
-    public static func running(_ json: Data, sessionID: String) -> Bool {
-        let rows = (((try? JSONSerialization.jsonObject(with: json)) as? [String: Any])?["sessions"] as? [[String: Any]]) ?? []
-        return rows.contains { $0["agentSessionId"] as? String == sessionID }
+    public static func running(_ json: Data, sessionID: String) -> Bool { agentSessionIDs(json)?.contains(sessionID) == true }
+
+    /// The agent sessions `sessions --json` lists; nil when it isn't a list (an error, no output).
+    public static func agentSessionIDs(_ json: Data) -> Set<String>? {
+        let raw = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any]
+        return (raw?["sessions"] as? [[String: Any]]).map { Set($0.compactMap { $0["agentSessionId"] as? String }) }
     }
 
     /// The reuse check's answer (`LaunchPlan.focusRunning`): show asked `focus … --if-running` (`focused`), keep only looked
-    /// (`sessions --json`, `running`).
-    public static func found(_ json: Data, plan: LaunchPlan) -> Bool {
-        plan.focus == .show ? focused(json) : plan.reuseSessionID.map { running(json, sessionID: $0) } ?? false
+    /// (`sessions --json`). false only when Ghostex said it isn't running; nil = no usable answer (no output, an error, a
+    /// failed focus): it may be running, so never start a second copy on it.
+    public static func found(_ json: Data, plan: LaunchPlan) -> Bool? {
+        guard plan.focus == .show else { return plan.reuseSessionID.flatMap { id in agentSessionIDs(json)?.contains(id) } }
+        if focused(json) { return true }
+        let raw = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any]
+        return raw?["reason"] as? String == "notRunning" ? false : nil
     }
 
     /// Show only: the new session's ref, brought forward after create-session. Keep: nothing (it stays off-screen).

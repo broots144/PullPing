@@ -135,6 +135,29 @@ final class StoreFocusQATests: StoreQACase {
         assertNoFailures()
     }
 
+    func test_S08_automaticRunWaitsWhenGhostexDoesNotSayWhetherItsSessionRuns() async throws {
+        var lines: [String] = []
+        for (label, running) in [("no answer", Bool?.none), ("running", true), ("not running", false)] {
+            let store = makeStore(targets: [Self.target("ghostex", .ghostex)])
+            let r = rule("Resume rule", linked: true)
+            store.mutateAutomationFile { $0.setLink(self.link(store)); $0.automations = [r] }
+            store.runsInGhostex = { _ in running }
+            let event = PREvent(id: "e", prID: Self.prID, kind: .reviewRequested, actor: "alice", at: Date(), summary: "", url: nil, isOwn: false)
+            let match = AutomationMatcher.Match(automation: store.automationFile.automations[0], pr: pr(store), event: event)
+            let before = captured.plans.count
+            let held = await store.startAutomatic([match])
+            if running == false { for _ in 0..<250 where captured.plans.count == before { try? await Task.sleep(for: .milliseconds(20)) } } else { try? await Task.sleep(for: .milliseconds(200)) }
+            let started = captured.plans.count - before, waiting = store.automationStore.load().waitingRuns.map(\.sessionID)
+            lines.append("\(label): started=\(started) live=\(held.live.count) unsure=\(held.unsure.count) waiting=\(waiting)")
+            XCTAssertEqual(started, running == false ? 1 : 0, label)
+            XCTAssertEqual([held.live.count, held.unsure.count], [running == true ? 1 : 0, running == nil ? 1 : 0], label)
+            XCTAssertEqual(waiting, running == false ? [] : ["thread-1"], label)
+        }
+        evidence("given-rule.txt", "auto rule on Ghostex resuming linked codex session thread-1; the Ghostex check answers nil, true, false")
+        evidence("then-results.txt", lines.joined(separator: "\n"))
+        assertNoFailures()
+    }
+
     /// Four more ask-mode rules than a pop-up has room for are fine: the builder is called directly, no panel shows.
     func test_S04_offerGetsAKeepTwinUnlessGoToSessionBackgroundOrCustom() async throws {
         func offers(_ store: Store) -> [PanelAction] {

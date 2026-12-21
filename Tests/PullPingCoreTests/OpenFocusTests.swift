@@ -70,12 +70,15 @@ final class OpenFocusTests: XCTestCase {
         var plan = LaunchPlan(cwd: "/", title: "t", promptText: "", promptPath: "", scriptPath: "", script: "", launchLine: "", reuseSessionID: sid)
         let sessions = Data(#"{"ok":true,"sessions":[{"agentSessionId":"\#(sid)"}]}"#.utf8)
         let focusedJSON = Data(#"{"focused":true}"#.utf8)
-        XCTAssertTrue(GhostexSessions.found(focusedJSON, plan: plan))
-        XCTAssertFalse(GhostexSessions.found(sessions, plan: plan), "show reads the focus answer")
+        XCTAssertEqual(GhostexSessions.found(focusedJSON, plan: plan), true)
+        XCTAssertNil(GhostexSessions.found(sessions, plan: plan), "show reads the focus answer")
+        XCTAssertEqual(GhostexSessions.found(Data(#"{"focused":false,"ok":true,"reason":"notRunning"}"#.utf8), plan: plan), false)
+        XCTAssertNil(GhostexSessions.found(Data(#"{"ok":false,"error":"focus failed"}"#.utf8), plan: plan), "a failed focus: it may be running")
         XCTAssertEqual(GhostexSessions.focusCreated(globalRef: "S1:P1:G1", plan: plan), ["focus", "S1:P1:G1"])
         plan.focus = .keep
-        XCTAssertTrue(GhostexSessions.found(sessions, plan: plan), "keep only looks in the list")
-        XCTAssertFalse(GhostexSessions.found(Data(#"{"ok":true,"sessions":[]}"#.utf8), plan: plan))
+        XCTAssertEqual(GhostexSessions.found(sessions, plan: plan), true, "keep only looks in the list")
+        XCTAssertEqual(GhostexSessions.found(Data(#"{"ok":true,"sessions":[]}"#.utf8), plan: plan), false)
+        XCTAssertNil(GhostexSessions.found(Data(#"{"ok":false,"error":"x"}"#.utf8), plan: plan), "no list: not known")
         XCTAssertNil(GhostexSessions.focusCreated(globalRef: "S1:P1:G1", plan: plan), "the new session stays off-screen")
     }
 }

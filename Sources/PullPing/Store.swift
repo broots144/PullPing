@@ -206,6 +206,7 @@ final class Store {
     /// instead of a beep and a panel. Production leaves the defaults.
     @ObservationIgnored var launcher: (LaunchPlan) async -> (error: String?, note: String) = { await AgentLauncher.launch($0) }
     @ObservationIgnored var installed: (Launcher) -> Bool = { $0.isInstalled }
+    @ObservationIgnored var runsInGhostex: (String) async -> Bool? = { await AgentLauncher.runsInGhostex(sessionID: $0) }
     @ObservationIgnored var failureSink: ((String, String) -> Void)?
     /// Linked pull requests seen tracked since launch: one that leaves tracking loses its link a day later (`tick`).
     @ObservationIgnored private var trackedLinks: Set<String> = []
@@ -461,26 +462,7 @@ final class Store {
         // An automatic run never types into or focuses a session the user may be typing in: one open in Ghostex becomes an
         // offer with Go to Session.
         // It waits (`waitingRuns`) and starts once that session stops.
-        var live: [AutomationMatcher.Match] = [], waits: [WaitingRun] = []
-        for match in plan.auto {
-            if let id = ghostexSession(match), await AgentLauncher.runsInGhostex(sessionID: id) {
-                live.append(match)
-                waits.append(WaitingRun(automationID: match.automation.id, event: match.event, sessionID: id, since: Date()))
-            } else {
-                run(match.automation, prID: match.pr.id, event: match.event, auto: true)
-            }
-        }
-        if !waits.isEmpty {
-            automationStore.mutate { file in for w in waits { file.waitingRuns = WaitingRun.adding(w, to: file.waitingRuns) } }
-            automationFile.waitingRuns = automationStore.load().waitingRuns
-        }
-        record(live.map { match in
-            var entry = ActivityEntry(run: match.automation, pr: match.pr, account: account(match.pr.accountID)?.login ?? "", event: match.event.kind,
-                                      error: nil, at: Date())
-            entry.ok = nil
-            entry.error = "session is running in Ghostex: asked instead; starts when that session is closed"
-            return entry
-        })
+        let (live, unsure) = await startAutomatic(plan.auto)
         // Before the new events: a panel about a review that already happened goes first.
         NotificationPanels.shared.dropStaleReviews(tracked.prs)
         // A new pull request's seeded history stays out of panels and the activity log. Own events go on: `show` logs them
@@ -489,9 +471,40 @@ final class Store {
         // with the button, without a second phone push or Activity line.
         let inReport = Set(report.events.map { "\($0.prID)|\($0.id)" })
         var seen = inReport
-        let replay = (plan.offers + live).map(\.event).filter { wasQueued.contains("\($0.prID)|\($0.id)") && seen.insert("\($0.prID)|\($0.id)").inserted }
-        show(report.events.filter { $0.seeded != true } + replay, offers: plan.offers + live, live: live,
+        let offers = plan.offers + live + unsure
+        let replay = offers.map(\.event).filter { wasQueued.contains("\($0.prID)|\($0.id)") && seen.insert("\($0.prID)|\($0.id)").inserted }
+        show(report.events.filter { $0.seeded != true } + replay, offers: offers, live: live,
              replayed: Set(replay.map { "\($0.prID)|\($0.id)" }))
+    }
+
+    /// Starts a poll's automatic runs, except the ones whose session runs in Ghostex (`live`) or may run there (`unsure`: Ghostex
+    /// gave no answer, and a second copy on one session is worse than asking). Those wait, and are logged.
+    func startAutomatic(_ matches: [AutomationMatcher.Match]) async -> (live: [AutomationMatcher.Match], unsure: [AutomationMatcher.Match]) {
+        var live: [AutomationMatcher.Match] = [], unsure: [AutomationMatcher.Match] = [], waits: [WaitingRun] = []
+        for match in matches {
+            guard let id = ghostexSession(match), case let running = await runsInGhostex(id), running != false else {
+                run(match.automation, prID: match.pr.id, event: match.event, auto: true)
+                continue
+            }
+            if running == nil { unsure.append(match) } else { live.append(match) }
+            waits.append(WaitingRun(automationID: match.automation.id, event: match.event, sessionID: id, since: Date()))
+        }
+        if !waits.isEmpty {
+            automationStore.mutate { file in for w in waits { file.waitingRuns = WaitingRun.adding(w, to: file.waitingRuns) } }
+            automationFile.waitingRuns = automationStore.load().waitingRuns
+        }
+        func log(_ matches: [AutomationMatcher.Match], _ why: String) {
+            record(matches.map { match in
+                var entry = ActivityEntry(run: match.automation, pr: match.pr, account: account(match.pr.accountID)?.login ?? "", event: match.event.kind,
+                                          error: nil, at: Date())
+                entry.ok = nil
+                entry.error = why
+                return entry
+            })
+        }
+        log(live, "session is running in Ghostex: asked instead; starts when that session is closed")
+        log(unsure, "Ghostex did not answer whether the session is running: asked instead; starts when Ghostex says it is closed")
+        return (live, unsure)
     }
 
     /// Saves the run queue before any launch (a queued run that starts now leaves it, so it can't start twice) and logs

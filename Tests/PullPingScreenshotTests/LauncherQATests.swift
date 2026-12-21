@@ -281,4 +281,34 @@ final class LauncherQATests: QACase {
         evidence("then-results.txt", lines.joined(separator: "\n"))
         assertContained(fake([:]), runFiles: ["RUN-K.prompt.md", "RUN-S.prompt.md", "RUN-T.prompt.md"])
     }
+
+    func test_G09_aReuseCheckWithNoAnswerStartsNoSecondSession() throws {
+        let gone = #"{"agentSessionId":"X","focused":false,"ok":true,"reason":"notRunning"}"#
+        let base: [String: (Int32?, String)] = ["projects": (0, Self.projects), "create-session": (0, Self.created), "send-message": (0, "")]
+        evidence("given-fake-answers.txt", "the reuse check (sessions / focus --if-running): timeout, exit 1 with no output, exit 1 with an error object; then a real \"not running\"")
+        var lines: [String] = []
+        for (focus, command) in [(OpenFocus.keep, "sessions"), (.show, "focus")] {
+            for (label, answer) in [("timeout", (Int32?.none, "")), ("exit 1", (1, "")), ("error object", (1, #"{"ok":false,"error":"boom"}"#))] {
+                let f = fake(base.merging([command: answer]) { $1 })
+                let r = AgentLauncher.run(try ghostexPlan(session: "X", focus: focus, runID: "RUN-U"), runsDir: runsDir, runner: f.run)
+                lines.append("\(focus) \(label): calls=\(f.log) error=\(r.error ?? "nil")")
+                XCTAssertTrue(r.error?.contains("did not answer") ?? false, "\(focus) \(label): \(r.error ?? "nil")")
+                XCTAssertEqual(f.calls.compactMap { FakeRunner.command($0.arguments) }, [command, command], "\(focus) \(label): asked twice, nothing started")
+            }
+        }
+        // Ghostex exits 3 for "not running": an answer, so the session resumes in a new terminal.
+        let closed = fake(base.merging(["focus": (3, gone)]) { $1 })
+        let r = AgentLauncher.run(try ghostexPlan(session: "X", focus: .show, runID: "RUN-C"), runsDir: runsDir, runner: closed.run)
+        lines.append("show, exit 3 notRunning: calls=\(closed.log) error=\(r.error ?? "nil")")
+        XCTAssertNil(r.error)
+        XCTAssertEqual(closed.calls.compactMap { FakeRunner.command($0.arguments) }, ["focus", "projects", "create-session", "focus"])
+        // No answer once, then an answer: the retry is used.
+        var asked = 0
+        let answer = AgentLauncher.ask(GhostexSessions.sessions, environment: [:], runner: { _, _, _, _ in
+            asked += 1
+            return asked == 1 ? AgentLauncher.Run() : AgentLauncher.Run(status: 0, stdout: Data(self.sessionsJSON(["X"]).utf8))
+        }, read: GhostexSessions.agentSessionIDs)
+        XCTAssertEqual(answer, ["X"])
+        evidence("then-results.txt", lines.joined(separator: "\n"))
+    }
 }

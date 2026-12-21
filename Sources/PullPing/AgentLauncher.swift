@@ -44,8 +44,12 @@ enum AgentLauncher {
         var environment = LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment)
         // A resume whose session already runs in Ghostex: send it the draft line (focused first on Open & Show), no second copy
         // on one transcript.
-        if let check = plan.focusRunning, ghostex(check, environment: environment, runner: runner).map({ GhostexSessions.found($0, plan: plan) }) == true {
-            return draft(plan, environment: environment, runsDir: runsDir, runner: runner)
+        if let check = plan.focusRunning {
+            switch ask(check, environment: environment, runner: runner, read: { GhostexSessions.found($0, plan: plan) }) {
+            case true?: return draft(plan, environment: environment, runsDir: runsDir, runner: runner)
+            case false?: break
+            case nil: return ("Ghostex did not answer when asked if this session is already open, so no second copy was started; make sure it is running, then try again", "")
+            }
         }
         do {
             removeOldRuns(in: runsDir)
@@ -114,16 +118,9 @@ enum AgentLauncher {
         return ghostex(GhostexSessions.focusRunning(sessionID: sessionID, agent: agent), environment: environment, runner: runner).map(GhostexSessions.focused) == true
     }
 
-    /// Does an automatic run's session run in Ghostex now? Looks only (`ghostex sessions`), never focuses; false without Ghostex.
-    static func runsInGhostex(sessionID: String) async -> Bool {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let list = ghostex(GhostexSessions.sessions, environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment),
-                                   runner: processRunner(runsDir: runsDir))
-                continuation.resume(returning: list.map { GhostexSessions.running($0, sessionID: sessionID) } ?? false)
-            }
-        }
-    }
+    /// Does an automatic run's session run in Ghostex now? Looks only (`ghostex sessions`), never focuses; nil when Ghostex could
+    /// not be asked.
+    static func runsInGhostex(sessionID: String) async -> Bool? { await runningInGhostex(sessionIDs: [sessionID]).map { $0.contains(sessionID) } }
 
     /// The links' session ids that run in Ghostex now, from one `ghostex sessions` (`SessionCleanup` keeps them); none without Ghostex.
     static func runningInGhostex(_ links: [SessionLink]) async -> Set<String> { await runningInGhostex(sessionIDs: links.map(\.sessionID)) ?? [] }
@@ -133,11 +130,22 @@ enum AgentLauncher {
         guard !sessionIDs.isEmpty else { return [] }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let list = ghostex(GhostexSessions.sessions, environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment),
-                                   runner: processRunner(runsDir: runsDir))
-                continuation.resume(returning: list.map { list in Set(sessionIDs.filter { GhostexSessions.running(list, sessionID: $0) }) })
+                let listed = ask(GhostexSessions.sessions, environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment),
+                                 runner: processRunner(runsDir: runsDir), read: GhostexSessions.agentSessionIDs)
+                continuation.resume(returning: listed?.intersection(sessionIDs))
             }
         }
+    }
+
+    /// `read` of what `ghostex <args>` printed, whatever its exit status (`focus --if-running` exits 3 for "not running"); asked
+    /// once more when that gives nil. Still nil = no answer, logged.
+    static func ask<T>(_ args: [String], environment: [String: String], runner: Runner, read: (Data) -> T?) -> T? {
+        for _ in 0..<2 {
+            let result = runner(GhostexSessions.shell(args), nil, environment, true)
+            if result.status != nil, let answer = read(result.stdout) { return answer }
+        }
+        log.error("ghostex \(args.first ?? "", privacy: .public) gave no usable answer, twice: not known whether the session runs")
+        return nil
     }
 
     /// stdout of `ghostex <args>` in a login shell (same timeout as a launch); nil on failure.

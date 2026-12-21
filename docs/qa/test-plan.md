@@ -244,6 +244,14 @@ What PullPing sends to Ghostex for Show and Keep (`AgentLauncher`, through the f
 - Discriminates: send-message exit 0 vs 1 — the old code returned `error == nil` with a "(prompt not sent)" note.
 - Evidence: check A F-4 TEST TOO NARROW / M-2 (proposed G-NEW1); PD-2 UNSOUND unless a failed send counts as failure.
 - Status when built: GUARD (landed with F-4).
+
+#### G-09 | P1 | it | GUARD | A reuse check Ghostex does not answer starts no second session
+- Given: FakeRunner answers the reuse check (`sessions --json` for Keep, `focus … --if-running` for Show) with a timeout, exit 1 and no output, or exit 1 and an error object; then `focus` with exit 3 and `"reason":"notRunning"`.
+- When: `AgentLauncher.run(_:runsDir:runner:)` on a resume plan.
+- Then: no answer → the check runs twice, no `create-session`, the error says Ghostex did not answer; exit 3 `notRunning` → `create-session` runs.
+- Discriminates: exit 1 vs exit 3 — reading the status alone either starts a duplicate or blocks every resume of a closed session.
+- Evidence: 0.14.0 QA round 1 follow-up; Ghostex `focus_smart_session_command` (exit 3 only for "no live owner").
+- Status when built: GUARD (landed with the fix).
 ### S — App runs
 Automatic vs clicked runs in the app, and the Keep twins of the pop-up's buttons (`Store`, captured plans).
 
@@ -304,6 +312,14 @@ Automatic vs clicked runs in the app, and the Keep twins of the pop-up's buttons
 - Discriminates: ok=false vs ok=true record for e — the wrong gate drops the waiting run on a failed record.
 - Evidence: check B M-1 (P1), `AutomationMatcher.swift:61,135`.
 - Status when built: GUARD (landed with F-6). Was: a failed record for the event blocked its waiting run forever; the gate now blocks only on an ok record or a `manual:` id.
+
+#### S-08 | P1 | it | GUARD | An automatic run waits when Ghostex does not say whether its session runs
+- Given: an auto rule on a Ghostex target that resumes the linked session; the Store's Ghostex check answers nil, true, then false.
+- When: `Store.startAutomatic`.
+- Then: nil and true → nothing starts, the run is in `waitingRuns` (nil is `unsure`, not `live`: no Go to Session); false → it starts, nothing waits.
+- Discriminates: nil vs false — the old check read nil as "not running" and started a second copy.
+- Evidence: 0.14.0 QA round 1 follow-up.
+- Status when built: GUARD (landed with the fix).
 ### U — Buttons, menus and Settings
 The eye button, the menus' Open Without Showing items, and the Settings pickers.
 

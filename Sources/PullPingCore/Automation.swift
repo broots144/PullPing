@@ -254,7 +254,7 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
     public var id: UUID
     public var name: String
     public var enabled = true
-    public var kinds: Set<EventKind>
+    @KeepsUnknown public var kinds: Set<EventKind>
     public var scope = AutomationScope.any
     /// "owner/name" or "owner/*", case-insensitive; "!owner/name" / "!owner/*" leave those out; no plain pattern = every repository
     /// (`AutomationMatcher.fits`). Ignored on hooks.
@@ -265,7 +265,7 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
     /// whatever it is. The Run menu still offers the rule.
     public var myReview: MyReviewCondition?
     public var mode = RunMode.ask
-    public var agent = AgentKind.claude
+    @KeepsUnknownValue public var agent = AgentKind.claude
     /// Executable or shell function used instead of `claude`/`codex` (e.g. a wrapper); empty = the agent's own name.
     public var agentCommand = ""
     /// Where it opens: an `AutomationFile.targets` id; nil (and an id no target has) = the default target. The handler has none.
@@ -311,12 +311,13 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
         self.workingDirectory = workingDirectory; self.createdAt = createdAt
     }
 
-    /// Defaulted keys are optional, and an unknown kind or enum value (from a newer build) falls back instead of failing the file.
+    /// Defaulted keys are optional, and an unknown kind or enum value (from a newer build) falls back instead of failing the file;
+    /// an unknown kind or agent is also written back (`KeepsUnknown`).
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
-        kinds = Set(try c.decode([String].self, forKey: .kinds).compactMap(EventKind.init(rawValue:)))
+        _kinds = try c.decode(KeepsUnknown<Set<EventKind>>.self, forKey: .kinds)
         prompt = try c.decode(String.self, forKey: .prompt)
         workingDirectory = try c.decode(String.self, forKey: .workingDirectory)
         createdAt = try c.decode(Date.self, forKey: .createdAt)
@@ -328,6 +329,7 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
         myReview = value(.myReview, myReview)
         mode = value(.mode, mode)
         agent = value(.agent, agent)
+        if let raw = try? c.decode(String.self, forKey: .agent), AgentKind(rawValue: raw) == nil { _agent.unknown = raw }
         agentCommand = value(.agentCommand, agentCommand)
         target = value(.target, target)
         launcher = value(.launcher, launcher)
@@ -463,7 +465,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     public var runs: [RunRecord] = []  // FIFO, cap `runCap`
     /// Handle with Agent (Settings, `pullping handler`): not a rule, so the matcher and the rule lists never see it.
     public var handler = Automation.defaultHandler()
-    public var sessions: [SessionLink] = []
+    @KeepsUnknown public var sessions: [SessionLink] = []
     public var repoFolders = RepoFolders()
     /// Handle with Agent › Look for earlier sessions (`pullping handler set --find-sessions`): off, it reads agent history.
     public var findSessions = false
@@ -475,9 +477,9 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     /// Settings → Automations → Background Runs (`pullping background`): off by default.
     public var background = BackgroundSettings()
     /// Automatic runs past the per-poll budget, started on later polls (`AutomationMatcher.plan`).
-    public var queuedRuns: [QueuedRun] = []
+    @KeepsUnknown public var queuedRuns: [QueuedRun] = []
     /// Automatic runs whose session ran in Ghostex, started once it stops (`AutomationMatcher.resume`).
-    public var waitingRuns: [WaitingRun] = []
+    @KeepsUnknown public var waitingRuns: [WaitingRun] = []
     /// Settings → Automations → Automatic Runs Open (`pullping automations focus`): whether a run that starts on its own shows
     /// its session, for rules and hooks without their own choice. Keep by default: a run nobody clicked shouldn't take the front.
     public var autoFocus = OpenFocus.keep
@@ -493,13 +495,13 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         // Newer keys fall back instead of failing the file (and every hook with it).
         func value<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T { (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback }
         handler = value(.handler, handler)
-        sessions = value(.sessions, sessions)
+        _sessions = value(.sessions, _sessions)
         repoFolders = value(.repoFolders, repoFolders)
         findSessions = value(.findSessions, findSessions)
         scenarioPrompts = value(.scenarioPrompts, scenarioPrompts)
         background = value(.background, background)
-        queuedRuns = value(.queuedRuns, queuedRuns)
-        waitingRuns = value(.waitingRuns, waitingRuns)
+        _queuedRuns = value(.queuedRuns, _queuedRuns)
+        _waitingRuns = value(.waitingRuns, _waitingRuns)
         autoFocus = value(.autoFocus, autoFocus)
         // Valid, unique ids, at most 5; none (a 0.6.x file, or nothing usable) = derived from the apps in use, same on every load.
         var ids = Set<String>()

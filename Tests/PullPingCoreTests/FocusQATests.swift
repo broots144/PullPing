@@ -222,14 +222,14 @@ final class FocusQATests: QACase {
         plan.reuseSessionID = x
         let sleep = rows("sleep"), running = rows("running"), none = rows(nil)
         evidence("given-sleep-row.json", String(decoding: sleep, as: UTF8.self))
-        let results = [GhostexSessions.found(sleep, plan: plan), GhostexSessions.running(sleep, sessionID: x),
+        let results: [Bool?] = [GhostexSessions.found(sleep, plan: plan), GhostexSessions.running(sleep, sessionID: x),
                        GhostexSessions.found(running, plan: plan), GhostexSessions.running(running, sessionID: x),
                        GhostexSessions.found(none, plan: plan), GhostexSessions.running(none, sessionID: x)]
-        evidence("then-results.txt", "sleep found/running: \(results[0])/\(results[1])\nrunning found/running: \(results[2])/\(results[3])\nno row found/running: \(results[4])/\(results[5])")
-        XCTAssertTrue(results[0], "PD-2 A: listed = running (sleep, found)")
-        XCTAssertTrue(results[1], "PD-2 A: listed = running (sleep, running)")
-        XCTAssertTrue(results[2] && results[3])
-        XCTAssertFalse(results[4] || results[5], "no row for X")
+        evidence("then-results.txt", "sleep, running, no row: found/running \(results.map { $0.map(String.init) ?? "nil" })")
+        XCTAssertEqual(results[0], true, "PD-2 A: listed = running (sleep, found)")
+        XCTAssertEqual(results[1], true, "PD-2 A: listed = running (sleep, running)")
+        XCTAssertEqual([results[2], results[3]], [true, true])
+        XCTAssertEqual([results[4], results[5]], [false, false], "no row for X")
     }
 
     // MARK: C

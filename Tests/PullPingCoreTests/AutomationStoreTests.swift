@@ -282,6 +282,65 @@ final class AutomationStoreTests: XCTestCase {
         XCTAssertTrue(AutomationStore(url: url).load().enabled)
     }
 
+    /// Agents and event kinds from a newer build: the readable entries load, and every save (whole lists replaced too) writes the
+    /// others back as they were.
+    func testUnknownAgentsAndKindsSurviveLoadAndSave() throws {
+        for repair in [true, false] {
+            func event(_ id: String, _ kind: String) -> String {
+                #"{ "id": "\#(id)", "prID": "PR_\#(id)", "kind": "\#(kind)", "actor": "alice", "at": "\#(iso(t0))", "summary": "s", "isOwn": false }"#
+            }
+            func link(_ number: Int, _ agent: String, _ more: String = "") -> String {
+                #"{ "pr": { "repo": "octo-org/widgets", "number": \#(number) }, "agent": "\#(agent)", "sessionID": "s\#(number)", "cwd": "/tmp", "setAt": "\#(iso(t0))", "source": "cli", "by": ""\#(more) }"#
+            }
+            let rule = "00000000-0000-0000-0000-0000000000AA"
+            let json = #"""
+            { "version": 2,
+              "automations": [ { "id": "\#(rule)", "name": "R", "kinds": ["comment", "someFutureKind"], "agent": "someFutureAgent",
+                "prompt": "p", "workingDirectory": "/tmp", "createdAt": "\#(iso(t0))" } ],
+              "sessions": [ \#(link(1, "someFutureAgent", #", "extra": { "n": 1, "f": 1.5, "on": true, "list": [null, "x"] }"#)), \#(link(2, "codex")) ],
+              "queuedRuns": [ { "automationID": "\#(rule)", "event": \#(event("q1", "someFutureKind")) }, { "automationID": "\#(rule)", "event": \#(event("q2", "comment")) } ],
+              "waitingRuns": [ { "automationID": "\#(rule)", "event": \#(event("w1", "comment")), "sessionID": "s2", "since": "\#(iso(t0))" },
+                               { "automationID": "\#(rule)", "event": \#(event("w2", "someFutureKind")), "sessionID": "s2", "since": "\#(iso(t0))" } ] }
+            """#
+            func onDisk() throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]) }
+            func entry(_ file: [String: Any], _ list: String, _ matches: ([String: Any]) -> Bool) -> NSDictionary? {
+                (file[list] as? [[String: Any]])?.first(where: matches).map { $0 as NSDictionary }
+            }
+            func future(_ file: [String: Any]) -> [NSDictionary?] {
+                [entry(file, "sessions") { $0["agent"] as? String == "someFutureAgent" }]
+                    + ["queuedRuns", "waitingRuns"].map { entry(file, $0) { ($0["event"] as? [String: Any])?["kind"] as? String == "someFutureKind" } }
+            }
+            try Data(json.utf8).write(to: url)
+            let before = future(try onDisk())
+            XCTAssertFalse(before.contains(nil))
+
+            let store = AutomationStore(url: url, repair: repair), file = store.load()
+            XCTAssertEqual(file.sessions.map(\.sessionID), ["s2"])
+            XCTAssertEqual(file.queuedRuns.map(\.event.id), ["q2"])
+            XCTAssertEqual(file.waitingRuns.map(\.event.id), ["w1"])
+            XCTAssertEqual(file.automations.map(\.kinds), [[.comment]])
+            XCTAssertNil(store.failure)
+
+            store.mutate {
+                $0.queuedRuns = []
+                $0.waitingRuns.removeAll()
+                $0.setLink(Self.link("octo-org/widgets", 3))
+                $0.automations[0].name = "Renamed"
+                $0.automations[0].kinds.insert(.ciFailed)
+            }
+            let saved = try onDisk()
+            XCTAssertEqual(future(saved), before)
+            XCTAssertEqual(["sessions", "queuedRuns", "waitingRuns"].map { (saved[$0] as? [Any])?.count }, [3, 1, 1])
+            let savedRule = try XCTUnwrap((saved["automations"] as? [[String: Any]])?.first)
+            XCTAssertEqual(savedRule["name"] as? String, "Renamed")
+            XCTAssertEqual(savedRule["agent"] as? String, "someFutureAgent")
+            XCTAssertEqual(Set(savedRule["kinds"] as? [String] ?? []), ["comment", "ciFailed", "someFutureKind"])
+
+            store.mutate { $0.automations[0].agent = .codex }  // picking an agent replaces the unknown one
+            XCTAssertEqual((try onDisk()["automations"] as? [[String: Any]])?.first?["agent"] as? String, "codex")
+        }
+    }
+
     func testCorruptFileIsMovedAside() throws {
         try Data("not json".utf8).write(to: url)
         XCTAssertEqual(AutomationStore(url: url).load(), AutomationFile())
