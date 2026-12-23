@@ -161,10 +161,12 @@ Add a personal access token in **Settings → Accounts → Add Account…**. Pul
 one token each.
 
 - **Classic token:** scopes `repo` (private repositories) and `read:org` (team review requests). Public repositories only: `public_repo`. Organizations with SAML SSO: click "Configure SSO" on the token and authorize each organization.
-- **Fine-grained token:** Resource owner = your user or the organization (one token per organization); Repository access = All repositories (or select); Permissions: Pull requests: Read, Issues: Read, Commit statuses: Read, Checks: Read (Metadata: Read is implied). Organizations may require admin approval; until approved the token sees only public data. CI status may be incomplete with fine-grained tokens (GitHub lists the Checks API as a gap); use a classic token when CI matters. Posting a draft review ([Background runs and drafts](#background-runs-and-drafts)) needs Pull requests: Read and write, posting a triage reply on an issue Issues: Read and write; a classic token with `repo` already covers both.
+- **Fine-grained token:** Resource owner = your user or the organization (one token per organization); Repository access = All repositories (or select); Permissions: Contents: Read (commits and CI on private repositories), Pull requests: Read, Issues: Read, Commit statuses: Read, Checks: Read (Metadata: Read is implied). Organizations may require admin approval; until approved the token sees only public data. CI status may be incomplete with fine-grained tokens (GitHub lists the Checks API as a gap); use a classic token when CI matters. Posting a draft review ([Background runs and drafts](#background-runs-and-drafts)) needs Pull requests: Read and write, posting a triage reply on an issue Issues: Read and write; a classic token with `repo` already covers both.
 
 If a classic token lacks `repo` and `public_repo`, PullPing still adds the account and shows
-"Missing repo scope" next to it.
+"Missing repo scope" next to it. If GitHub refuses part of a refresh because a fine-grained
+or GitHub App token lacks a permission, PullPing uses the rest and shows "Missing permission" ("Missing Contents
+permission" when commits on private repositories are refused).
 
 **Sign in with GitHub** (OAuth device flow) is the other option in Add Account. You copy a short
 code, approve it on github.com, and PullPing gets a token (scopes `repo` and `read:org`) without you

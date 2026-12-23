@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Re-review rules no longer skip a pull request without a word once its session link is removed.
 - One session linked to several pull requests now takes one automatic run per check instead of one per pull request at once.
 - A pop-up says what a waiting run is waiting for, and a review reminder for it has the run's button.
+- A GitHub App token (`ghu_`, `ghs_`) no longer shows "Missing repo scope": it has permissions, not scopes. When GitHub refuses part of a refresh to a fine-grained token or a GitHub App, the account now shows "Missing permission", or "Missing Contents permission" when commits on private repositories are refused, instead of "Missing repo scope".
+- The fine-grained token instructions now list Contents: Read, which commits and CI status on private repositories need.
 - If PullPing quits or your Mac shuts down while the Ko-fi card is open, the card waits two weeks before it can come back. It could return after the next merge or approval of a pull request of yours.
 
 ## [0.14.1] - 2026-12-22

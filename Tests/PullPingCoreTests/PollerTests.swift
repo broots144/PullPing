@@ -61,6 +61,26 @@ final class PollerTests: XCTestCase {
         XCTAssertEqual(Attention.unread(store.state.prs["PR_2"]!), 1)
     }
 
+    /// GitHub refuses part of a refresh (a fine-grained or GitHub App token without a permission): the rest is used, no backoff.
+    func testMissingPermissionKeepsPartialData() async throws {
+        seed()
+        let github = github
+        let refusing = FakeTransport { request in
+            var reply = github.reply(request)
+            guard FakeTransport.operation(request).name == "Refresh" else { return reply }
+            var json = try JSONSerialization.jsonObject(with: reply.body) as! [String: Any]
+            json["errors"] = [["type": "FORBIDDEN", "path": ["nodes", 0, "commits", "nodes", 0, "commit"], "message": "Resource not accessible by integration"]]
+            reply.body = try JSONSerialization.data(withJSONObject: json)
+            return reply
+        }
+        let poller = poller(refusing)
+        let result = try await polled(poller)
+        XCTAssertEqual(result.status, .missingPermission("Contents"))
+        XCTAssertEqual(Set(store.state.prs.keys), ["PR_1", "PR_2"])
+        let next = await poller.pollAll(accounts: [account], reason: .timer)
+        XCTAssertNotNil(next.results[account.id])  // not held back
+    }
+
     /// CI completion does not bump updatedAt: a stored pending CI keeps the PR in the changed set.
     func testPendingCIIsRefreshedUntilItSettles() async throws {
         seed()

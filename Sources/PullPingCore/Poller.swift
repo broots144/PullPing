@@ -151,7 +151,7 @@ public actor Poller {
             var until = now().addingTimeInterval(Self.backoff(failures: count, interval: interval))
             if case .rateLimited(let resetAt) = status { until = max(until, resetAt) }
             notBefore[id] = until
-        case .ok, .ssoRequired, .missingScope:
+        case .ok, .ssoRequired, .missingScope, .missingPermission:
             failures[id] = nil
             notBefore[id] = nil
         default:

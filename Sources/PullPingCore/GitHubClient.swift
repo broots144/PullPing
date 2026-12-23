@@ -18,9 +18,9 @@ public struct URLSessionTransport: GraphQLTransport {
 public struct Viewer: Sendable, Equatable {
     public var login: String
     public var avatarURL: URL?
-    /// `X-OAuth-Scopes`; nil for fine-grained tokens (no header).
+    /// `X-OAuth-Scopes`; nil for fine-grained and GitHub App tokens, which have permissions instead.
     public var scopes: [String]?
-    /// `.ok`, or `.missingScope("repo")` when a classic token has neither `repo` nor `public_repo`.
+    /// `.ok`, or `.missingScope("repo")` when a classic or OAuth token has neither `repo` nor `public_repo`.
     public var status: AccountStatus
 }
 
@@ -49,6 +49,7 @@ public final class GitHubClient {
 
     public func me() async throws -> Viewer {
         let data: MeData = try await run(GraphQL.me)
+        let scopes = Self.hasScopes(token: token) ? scopes : nil
         return Viewer(login: data.viewer.login, avatarURL: data.viewer.avatarUrl, scopes: scopes, status: Self.scopeStatus(scopes) ?? .ok)
     }
 
@@ -97,7 +98,8 @@ public final class GitHubClient {
             return .rateLimited(resetAt: resetAt)
         }
         if errors.contains(where: { $0.message.contains("SAML") }) { return .ssoRequired }
-        if errors.contains(where: { $0.message.contains("Resource not accessible") }) { return .missingScope("repo") }
+        let denied = errors.filter { $0.message.contains("Resource not accessible") }.map(permission)
+        if !denied.isEmpty { return .missingPermission(denied.first { !$0.isEmpty } ?? "") }
         if !(200..<300).contains(http.statusCode) { return .failed("HTTP \(http.statusCode)") }
         if !hasData { return .failed(errors.first?.message ?? "Empty response") }
         return nil
@@ -115,6 +117,22 @@ public final class GitHubClient {
         http.value(forHTTPHeaderField: "X-OAuth-Scopes").map {
             $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         }
+    }
+
+    /// GitHub App user (`ghu_`) and installation (`ghs_`) tokens have permissions, not scopes: GitHub still sends an
+    /// empty `X-OAuth-Scopes` header for them. Fine-grained tokens send none.
+    public static func hasScopes(token: String) -> Bool {
+        !(token.hasPrefix("ghu_") || token.hasPrefix("ghs_"))
+    }
+
+    /// The permission a "Resource not accessible" error points at, "" when the path does not say.
+    /// Commits (`commits`, `commit`) on private repositories need Contents: Read. CI (`statusCheckRollup`) is below them but
+    /// needs other permissions, and the error does not say which.
+    static func permission(_ error: GraphQLError) -> String {
+        let path = error.path ?? []
+        if path.contains("statusCheckRollup") { return "" }
+        if path.contains("commits") || path.contains("commit") { return "Contents" }
+        return ""
     }
 
     public static func scopeStatus(_ scopes: [String]?) -> AccountStatus? {

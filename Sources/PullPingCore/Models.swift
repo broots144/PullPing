@@ -30,7 +30,9 @@ public struct Account: Identifiable, Codable, Sendable, Equatable {
 
 /// Also the error type thrown by `GitHubClient`.
 public enum AccountStatus: Error, Codable, Sendable, Equatable {
-    case ok, syncing, badToken, missingScope(String), ssoRequired, rateLimited(resetAt: Date), offline, failed(String)
+    /// `missingScope`: a classic token without the scope. `missingPermission`: a GitHub App or fine-grained token without the
+    /// permission ("Contents"; "" when unknown).
+    case ok, syncing, badToken, missingScope(String), missingPermission(String), ssoRequired, rateLimited(resetAt: Date), offline, failed(String)
 }
 
 public enum Role: String, Codable, Sendable, CaseIterable {

@@ -16,8 +16,16 @@ final class GitHubClientTests: XCTestCase {
         XCTAssertEqual(GitHubClient.status(response(403), errors: [], hasData: false), .failed("HTTP 403"))  // not a rate limit
         XCTAssertEqual(GitHubClient.status(response(200), errors: [GraphQLError(type: "FORBIDDEN", message: "Resource protected by organization SAML enforcement.")], hasData: true),
                        .ssoRequired)
-        XCTAssertEqual(GitHubClient.status(response(200), errors: [GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by integration")], hasData: true),
-                       .missingScope("repo"))
+        // GitHub App and fine-grained tokens: a permission the token lacks, not a scope. Commits need Contents: Read.
+        XCTAssertEqual(GitHubClient.status(response(200), errors: [GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by integration", path: ["nodes", "commits", "nodes"])], hasData: true),
+                       .missingPermission("Contents"))
+        XCTAssertEqual(GitHubClient.status(response(200), errors: [GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by personal access token")], hasData: true),
+                       .missingPermission(""))
+        // CI is below the commit, but Contents does not cover it. A named permission wins over an unnamed one.
+        let ci = GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by personal access token", path: ["nodes", "commits", "nodes", "commit", "statusCheckRollup"])
+        let commit = GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by personal access token", path: ["nodes", "commits", "nodes", "commit"])
+        XCTAssertEqual(GitHubClient.status(response(200), errors: [ci], hasData: true), .missingPermission(""))
+        XCTAssertEqual(GitHubClient.status(response(200), errors: [ci, commit], hasData: true), .missingPermission("Contents"))
         XCTAssertEqual(GitHubClient.status(response(502), errors: [], hasData: false), .failed("HTTP 502"))
         XCTAssertEqual(GitHubClient.status(response(200), errors: [GraphQLError(type: "SOMETHING", message: "Boom")], hasData: false), .failed("Boom"))
         XCTAssertNil(GitHubClient.status(response(200), errors: [GraphQLError(type: "NOT_FOUND", message: "Could not resolve")], hasData: true))
@@ -77,6 +85,21 @@ final class GitHubClientTests: XCTestCase {
         XCTAssertEqual(viewer.login, "dana")
         XCTAssertEqual(viewer.scopes, ["gist", "read:org"])
         XCTAssertEqual(viewer.status, .missingScope("repo"))
+
+        // A GitHub App user or installation token gets an empty X-OAuth-Scopes header: it has no scopes to miss.
+        for token in ["ghu_abc", "ghs_abc"] {
+            let app = GitHubClient(transport: FakeTransport { _ in (200, ["X-OAuth-Scopes": ""], Data(body.utf8)) }, token: token)
+            let appViewer = try await app.me()
+            XCTAssertEqual(appViewer.status, .ok, token)
+            XCTAssertNil(appViewer.scopes, token)
+        }
+    }
+
+    func testErrorPathDecoding() throws {
+        let json = #"{"data":null,"errors":[{"type":"FORBIDDEN","path":["nodes",9,"commits","nodes",0],"message":"Resource not accessible by integration"},{"message":"Boom"}]}"#
+        let decoded = try GitHubClient.decoder.decode(GraphQLResponse<RateLimitHolder>.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.errors?.first?.path, ["nodes", "commits", "nodes"])
+        XCTAssertNil(decoded.errors?.last?.path)
     }
 
     func testBatching() async throws {

@@ -103,6 +103,23 @@ public struct RateLimit: Codable, Sendable, Equatable {
 public struct GraphQLError: Decodable, Sendable, Equatable {
     public var type: String?
     public var message: String
+    /// The field names of the error's path, list indexes dropped (`nodes.commits.nodes`).
+    public var path: [String]? = nil
+
+    enum CodingKeys: String, CodingKey { case type, message, path }
+    struct PathElement: Decodable {
+        var name: String?
+        init(from decoder: Decoder) throws { name = try? decoder.singleValueContainer().decode(String.self) }
+    }
+}
+
+extension GraphQLError {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decodeIfPresent(String.self, forKey: .type)
+        message = try container.decode(String.self, forKey: .message)
+        path = (try? container.decodeIfPresent([PathElement].self, forKey: .path))?.compactMap(\.name)  // only picks a label
+    }
 }
 
 struct GraphQLResponse<T: Decodable>: Decodable {
