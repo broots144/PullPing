@@ -251,6 +251,9 @@ your version; it never turns on automatic runs or the search through your agent 
   A push while your first review of a pull request still runs waits for it: once the review is posted, one re-review runs on
   the newest commit by the rule whose **My review** fits, unless the review covers it. If the review's session was free for
   3 minutes and nothing was posted, the first review's rule runs again, once. The wait ends after a day.
+  A run that was missed is caught up: when an automatic review or re-review rule fits a pull request, and for 30 minutes its
+  newest commit has had no review of yours, no run and nothing waiting, one run is queued, at most once per commit. The limits,
+  the cooldown and stacks apply. Commits from before this feature are left alone.
   **Close the session when done** (automatic runs; `--close-when-done`) keeps finished sessions from piling up: the agent is
   told to close its session itself and can't ask you questions (nobody watches these runs: Claude Code starts without its
   question tool, and what needs you goes in its final report), and in Ghostex PullPing closes one it opened once Claude Code has been idle for 10

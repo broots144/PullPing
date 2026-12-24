@@ -501,6 +501,8 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     public var failureNotices: [String: Date] = [:]
     /// Sessions PullPing opened for automatic runs and closes when their agent is done (`SessionClose`).
     public var openedSessions: [OpenedSession] = []
+    /// Pull request id → its newest commit, for runs a rule missed (`CatchUp`); nil until the first check of a version that has it.
+    public var heads: [String: SeenHead]?
 
     public init() {}
 
@@ -540,6 +542,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         limitNotices = value(.limitNotices, limitNotices)
         failureNotices = value(.failureNotices, failureNotices)
         openedSessions = value(.openedSessions, openedSessions)
+        heads = value(.heads, heads)
         // Valid, unique ids, at most 5; none (a 0.6.x file, or nothing usable) = derived from the apps in use, same on every load.
         var ids = Set<String>()
         let decoded = value(.targets, [LaunchTarget]()).filter { LaunchTarget.isValidID($0.id) && ids.insert($0.id).inserted }

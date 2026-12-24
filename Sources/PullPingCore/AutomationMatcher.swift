@@ -181,8 +181,11 @@ public enum AutomationMatcher {
             guard let (pr, account) = live(event.prID) else { continue }
             for a in candidates where matches(a, pr: pr, event: event, me: account.login, sessions: sessions) && (a.expiresAt ?? .distantFuture) > now {
                 if let action = a.backgroundAction {
-                    guard background, BackgroundQueue.eligible(action, pr: pr) == nil,
-                          !(action != .summarize && BackgroundQueue.handled(action, prID: pr.id, head: pr.headOID, runs: runs)) else { continue }
+                    let done = action != .summarize && BackgroundQueue.handled(action, prID: pr.id, head: pr.headOID, runs: runs)
+                    if let why = !background ? "Background Runs are off" : BackgroundQueue.eligible(action, pr: pr) ?? (done ? "already done in the background" : nil) {
+                        if a.mode == .auto { skipped.append((Match(automation: a, pr: pr, event: event), why)) }
+                        continue
+                    }
                 }
                 // New commits on my pull request after this automation started an agent here may be that agent's push (the head
                 // commit's author can't tell: an unlinked git identity, a cherry-pick): offer it, never start it on its own. On
@@ -223,6 +226,15 @@ public enum AutomationMatcher {
                 else if counted < budget { auto.append(match); counted += 1 } else {
                     queued.append(QueuedRun(automationID: a.id, event: event, until: until))
                 }
+            }
+        }
+        // A rule for the linked session fits nothing without a link: say so.
+        for (event, _, _) in fresh {
+            guard let (pr, account) = live(event.prID), !sessions.contains(where: { $0.pr.matches(pr.repo, pr.number) }) else { continue }
+            for a in automations where a.mode == .auto && a.usesLinkedSession && !a.startsNewWithoutLink && (a.expiresAt ?? .distantFuture) > now {
+                var any = a
+                any.sessionID = nil
+                if matches(any, pr: pr, event: event, me: account.login) { skipped.append((Match(automation: a, pr: pr, event: event), "no session is linked to it")) }
             }
         }
         for (event, _, _) in fresh where event.kind == .newCommits {

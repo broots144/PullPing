@@ -147,6 +147,30 @@ final class LimitNoticeTests: StoreQACase {
         assertNoFailures()
     }
 
+    /// A push nobody handled, 31 minutes ago: one line, one run, once.
+    func testAMissedRunIsCaughtUpOnce() async {
+        let a = rule("Review")
+        let store = makeStore { $0.automations = [a] }
+        store.mutate { state in
+            state.prs = state.prs.filter { $0.key == Self.prID }
+            guard var p = state.prs[Self.prID] else { return }
+            (p.headOID, p.myReview, p.roles, p.isDraft, p.state, p.muted, p.hidden, p.snoozedUntil) = ("b2", nil, [.reviewRequested], false, .open, false, false, nil)
+            state.prs[Self.prID] = p
+        }
+        let nothing = PollReport(results: [:], events: [], startedAt: Date(), finishedAt: Date(), offline: false)
+        await store.handle(nothing)
+        XCTAssertEqual(store.automationStore.load().heads?[Self.prID]?.done, true, "the first check starts nothing old")
+        store.mutateAutomationFile { $0.heads?[Self.prID] = SeenHead(oid: "b2", since: Date(timeIntervalSinceNow: -1860), done: false) }
+        let plans = await capture(store) { Task { await store.handle(nothing) } }
+        XCTAssertEqual(plans.count, 1)
+        await store.handle(nothing)
+        XCTAssertEqual(captured.plans.count, 1)
+        store.activityLog.flush()
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(store.activity.compactMap(\.error).filter { $0.contains("missed earlier") }, ["missed earlier, starting now"])
+        assertNoFailures()
+    }
+
     // MARK: Close the session when done
 
     /// Only what an automatic run opened is watched: a rule that says so, or a hand-off whatever its rule says; never a click.

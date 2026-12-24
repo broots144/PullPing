@@ -471,13 +471,21 @@ final class Store {
             switch reviewing[id] { case .closed, .open: true; case .busy, nil: false }
         }
         let stacks = Set(Stacks.keys(tracked.prs).keys)
+        let missed = report.offline ? [] : catchUp(report.events, started: resumed)
         let plan = AutomationMatcher.plan(events: report.events, prs: tracked.prs, automations: automationFile.automations, runs: automationFile.runs,
                                           settingsEnabled: automationFile.enabled, paused: isPaused, accounts: accounts, now: now,
                                           sessions: automationFile.sessions, background: automationFile.background.enabled,
-                                          queue: automationFile.queuedRuns, budget: settings.autoRunsPerPoll, started: resumed, stacked: stacks,
+                                          queue: automationFile.queuedRuns + missed, budget: settings.autoRunsPerPoll, started: resumed, stacked: stacks,
                                           idle: Set(idle.keys))
         let wasQueued = Set(automationFile.queuedRuns.map { "\($0.event.prID)|\($0.event.id)" })
         saveQueue(plan.queued, logged: plan.auto + plan.offers + plan.limited + plan.failed + plan.skipped.map { $0.0 })
+        let going = Set((plan.auto.map(\.event) + plan.queued.map(\.event)).map { "\($0.prID)|\($0.id)" })
+        record(missed.filter { going.contains("\($0.event.prID)|\($0.event.id)") }.compactMap { q in
+            guard let pr = tracked.prs[q.event.prID], let a = automationFile.automations.first(where: { $0.id == q.automationID }) else { return nil }
+            var entry = ActivityEntry(run: a, pr: pr, account: account(pr.accountID)?.login ?? "", event: q.event.kind, error: nil, at: Date())
+            (entry.ok, entry.error) = (nil, "missed earlier, starting now")
+            return entry
+        })
         record(plan.skipped.map { m, why in
             var entry = ActivityEntry(run: m.automation, pr: m.pr, account: account(m.pr.accountID)?.login ?? "", event: m.event.kind, error: nil, at: Date())
             entry.ok = nil
@@ -517,6 +525,20 @@ final class Store {
         let replay = offers.map(\.event).filter { wasQueued.contains("\($0.prID)|\($0.id)") && seen.insert("\($0.prID)|\($0.id)").inserted }
         show(report.events.filter { $0.seeded != true } + replay, offers: offers, live: live,
              replayed: Set(replay.map { "\($0.prID)|\($0.id)" }))
+    }
+
+    /// Runs an automatic review rule missed (`CatchUp`), for this check's queue. Saved before anything starts: once per commit.
+    private func catchUp(_ events: [PREvent], started: [AutomationMatcher.Match]) -> [QueuedRun] {
+        guard automationFile.enabled, !isPaused else { return [] }
+        let busy = automationFile.queuedRuns.map(\.event.prID) + (automationFile.waitingRuns + automationFile.stackRuns).map(\.event.prID) + started.map(\.pr.id)
+        var heads = automationFile.heads
+        let missed = CatchUp.missed(heads: &heads, prs: tracked.prs, automations: automationFile.automations, runs: automationFile.runs, busy: Set(busy),
+                                    events: events, accounts: accounts, sessions: automationFile.sessions, now: now)
+        if heads != automationFile.heads {
+            automationStore.mutate { $0.heads = heads }
+            automationFile.heads = heads
+        }
+        return missed
     }
 
     private func limitWords(_ m: AutomationMatcher.Match) -> String {
