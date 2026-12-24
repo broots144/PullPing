@@ -55,9 +55,9 @@ final class RemindersTests: XCTestCase {
         XCTAssertEqual(next(pr, review(at: ran)), ran.addingTimeInterval(2 * day))
         pr.lastReminderAt = nil
         let hour = t0.addingTimeInterval(3600)
-        for (what, r) in [("failed to start", review(at: ran, ok: false)), ("another head", review(at: ran, head: "b2")), 
+        for (what, r) in [("failed to start", review(at: ran, ok: false)), ("another head", review(at: ran, head: "b2")),
                           ("not a review rule", review([.comment], at: ran)), ("a background draft waits on me", review(at: ran, action: .review)),
-                          ("the rule is gone", ([], review(at: ran).runs))] {
+                          ("the rule is gone", (automations: [], runs: review(at: ran).runs))] {
             XCTAssertEqual(next(pr, r), hour, what)
         }
     }
