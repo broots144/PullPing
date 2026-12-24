@@ -387,6 +387,41 @@ final class AutomationStoreTests: XCTestCase {
         XCTAssertEqual(file.runs.first?.eventID, "2")  // oldest dropped first
     }
 
+    /// The history cap must not reset the runs per pull request of an open pull request.
+    func testPruneKeepsWhatTheRunLimitCounts() {
+        var file = AutomationFile()
+        var rule = Automation(name: "Rule", kinds: [.newCommits], workingDirectory: "/tmp")
+        rule.maxRunsPerPR = 30
+        func run(_ pr: String, _ i: Int, ok: Bool = true) -> RunRecord { RunRecord(automationID: rule.id, prID: pr, eventID: "\(pr)-\(i)", at: t0, ok: ok, detail: "") }
+        file.automations = [rule]
+        file.runs = (0..<30).map { run("open", $0) } + [run("open", 99, ok: false)] + (0..<5).map { run("merged", $0) }
+        for i in 0..<3 * AutomationFile.runCap {
+            file.runs.append(run("busy\(i)", i))
+            AutomationStore.prune(&file, now: t0, open: ["open"])
+        }
+        XCTAssertEqual(file.runs.count, 30 + AutomationFile.runCap)
+        XCTAssertEqual(AutomationMatcher.blocked(rule, prID: "open", eventID: "new", runs: file.runs, now: t0.addingTimeInterval(86_400)),
+                       "Already ran 30 times on this pull request")
+        XCTAssertFalse(file.runs.contains { $0.prID == "merged" })
+        AutomationStore.prune(&file, now: t0, open: [])  // closed since
+        XCTAssertEqual(file.runs.count, AutomationFile.runCap)
+    }
+
+    func testLimitNoticeOncePerRulePullRequestAndLimit() throws {
+        var file = AutomationFile()
+        var rule = Automation(name: "Rule", kinds: [.newCommits], workingDirectory: "/tmp")
+        XCTAssertTrue(file.noteLimit(rule, prID: "PR_1"))
+        XCTAssertFalse(file.noteLimit(rule, prID: "PR_1"))
+        XCTAssertTrue(file.noteLimit(rule, prID: "PR_2"))
+        file = try StateStore.decoder.decode(AutomationFile.self, from: AutomationStore.encoder.encode(file))
+        XCTAssertFalse(file.noteLimit(rule, prID: "PR_1"), "kept across a restart")
+        rule.maxRunsPerPR = 30
+        XCTAssertTrue(file.noteLimit(rule, prID: "PR_1"), "the raised limit was reached too")
+        AutomationStore.prune(&file, now: t0, open: ["PR_1"])
+        XCTAssertEqual(file.limitNotices.count, 1)
+        XCTAssertFalse(file.noteLimit(rule, prID: "PR_1"))
+    }
+
     func testPruneDropsLinksAfter30Days() {
         var file = AutomationFile()
         file.sessions = [Self.link("octo-org/widgets", 1, at: t0.addingTimeInterval(-29 * 86_400)), Self.link("octo-org/widgets", 2, at: t0.addingTimeInterval(-31 * 86_400))]

@@ -1412,7 +1412,7 @@ struct RuleEditorSheet: View {
                         Toggle("Use the scenario's prompt", isOn: Binding(get: { rule.prompt.contains("{task}") }, set: { rule.prompt = Self.withTask(rule.prompt, $0) }))
                             .toggleStyle(.checkbox)
                             .help("Adds or removes the {task} line: the task of the scenario (Settings → Automations → Prompts)")
-                        Stepper("Runs per \(rule.itemNoun): \(rule.maxRunsPerPR)", value: $rule.maxRunsPerPR, in: 1...10)
+                        Stepper("Runs per \(rule.itemNoun): \(rule.maxRunsPerPR)", value: $rule.maxRunsPerPR, in: Automation.runsPerPRRange)
                     }
                 } header: {
                     Text("Prompt")

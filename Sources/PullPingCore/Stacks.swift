@@ -24,9 +24,14 @@ public enum Stacks {
         return Dictionary(uniqueKeysWithValues: grouped.flatMap { key, ids in ids.map { ($0, key) } })
     }
 
+    /// A rule or hook that reviews in a session: it runs on new commits or review requests. (A background review ends in a draft.)
+    public static func reviews(_ a: Automation) -> Bool {
+        a.backgroundAction == nil && !a.kinds.isDisjoint(with: [.newCommits, .reviewRequested])
+    }
+
     /// An automatic run a stack holds: a review rule's, on new commits or a review request.
     public static func holds(_ a: Automation, _ event: PREvent) -> Bool {
-        a.backgroundAction == nil && !a.kinds.isDisjoint(with: [.newCommits, .reviewRequested]) && [.newCommits, .reviewRequested, .readyForReview].contains(event.kind)
+        reviews(a) && [.newCommits, .reviewRequested, .readyForReview].contains(event.kind)
     }
 
     /// Adds `run`, replacing the held one for the same automation and pull request but keeping when the holding began.

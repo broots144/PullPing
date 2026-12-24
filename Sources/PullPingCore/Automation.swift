@@ -284,6 +284,7 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
     public var sessionID: String?
     /// Successful launches allowed per pull request; rules default 3, hooks default 1 (one-shot).
     public var maxRunsPerPR = 3
+    public static let runsPerPRRange = 1...50
     /// Hooks only; the app deletes the hook after this. Rules: nil.
     public var expiresAt: Date?
     public var createdAt: Date
@@ -423,22 +424,23 @@ public struct RunRecord: Codable, Sendable, Hashable {
     public var prID: String  // TrackedPR.id (node id)
     public var eventID: String  // PREvent.id, or "manual:<ISO date>" for Run menu / Try
     public var at: Date
-    public var ok: Bool
+    public var ok: Bool  // it started (an agent session in a terminal never reports back); a background run: its draft is ready
     public var detail: String  // "Terminal", or the error text
     /// "<automation name> · owner/name #12" at run time: a one-shot hook is pruned right after its run.
     public var label = ""
+    /// The pull request's head commit when it started ("" on an issue); nil in records from before every run had it.
+    public var head: String?
     // Background runs only (nil otherwise): the run's id (its folder under runs/), what it does, its state, the headless
-    // session, its draft's path, and the head commit it was started for (one review per commit for rules).
+    // session, its draft's path. (Rules: one background review per `head`.)
     public var runID: String?
     public var background: BackgroundAction?
     public var status: BackgroundStatus?
     public var sessionID: String?
     public var draft: String?
-    public var head: String?
 
-    public init(automationID: UUID, prID: String, eventID: String, at: Date, ok: Bool, detail: String, label: String = "") {
+    public init(automationID: UUID, prID: String, eventID: String, at: Date, ok: Bool, detail: String, label: String = "", head: String? = nil) {
         self.automationID = automationID; self.prID = prID; self.eventID = eventID; self.at = at; self.ok = ok
-        self.detail = detail; self.label = label
+        self.detail = detail; self.label = label; self.head = head
     }
 
     public init(from decoder: Decoder) throws {
@@ -465,7 +467,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     /// Settings > Automations > Run Automations (`pullping automations on|off`): here, not in the settings blob, so the CLI can write it.
     public var enabled = true
     public var automations: [Automation] = []
-    public var runs: [RunRecord] = []  // FIFO, cap `runCap`
+    public var runs: [RunRecord] = []  // FIFO, cap `runCap` plus what the limits still count (`AutomationStore.prune`)
     /// Handle with Agent (Settings, `pullping handler`): not a rule, so the matcher and the rule lists never see it.
     public var handler = Automation.defaultHandler()
     @KeepsUnknown public var sessions: [SessionLink] = []
@@ -488,8 +490,15 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     /// Settings → Automations → Automatic Runs Open (`pullping automations focus`): whether a run that starts on its own shows
     /// its session, for rules and hooks without their own choice. Keep by default: a run nobody clicked shouldn't take the front.
     public var autoFocus = OpenFocus.keep
+    /// "rule id|pull request id" → the runs per pull request the user was told it reached (`noteLimit`).
+    public var limitNotices: [String: Int] = [:]
 
     public init() {}
+
+    /// Whether to tell the user that `a` reached its runs on this pull request: once, and again only after the limit changed.
+    public mutating func noteLimit(_ a: Automation, prID: String) -> Bool {
+        limitNotices.updateValue(a.maxRunsPerPR, forKey: "\(a.id)|\(prID)") != a.maxRunsPerPR
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -509,6 +518,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         _waitingRuns = value(.waitingRuns, _waitingRuns)
         _stackRuns = value(.stackRuns, _stackRuns)
         autoFocus = value(.autoFocus, autoFocus)
+        limitNotices = value(.limitNotices, limitNotices)
         // Valid, unique ids, at most 5; none (a 0.6.x file, or nothing usable) = derived from the apps in use, same on every load.
         var ids = Set<String>()
         let decoded = value(.targets, [LaunchTarget]()).filter { LaunchTarget.isValidID($0.id) && ids.insert($0.id).inserted }
@@ -712,14 +722,17 @@ public final class AutomationStore: @unchecked Sendable {
     }
 
     /// Drops expired hooks, hooks whose successful runs reached maxRunsPerPR, runs past the cap and links older than
-    /// `SessionLink.maxAge`. Rules stay.
-    public static func prune(_ file: inout AutomationFile, now: Date) {
+    /// `SessionLink.maxAge`. Rules stay. `open`: the open tracked items; their successful runs stay past the cap, or a busy week
+    /// would reset their runs per pull request.
+    public static func prune(_ file: inout AutomationFile, now: Date, open: Set<String> = []) {
         let runs = file.runs
         file.automations.removeAll { a in
             a.isHook && ((a.expiresAt.map { $0 <= now } ?? false)
                 || runs.filter { $0.automationID == a.id && $0.ok }.count >= a.maxRunsPerPR)
         }
-        if file.runs.count > AutomationFile.runCap { file.runs.removeFirst(file.runs.count - AutomationFile.runCap) }
+        let old = file.runs.count - AutomationFile.runCap
+        if old > 0 { file.runs = file.runs.enumerated().filter { $0.offset >= old || ($0.element.ok && open.contains($0.element.prID)) }.map(\.element) }
+        file.limitNotices = file.limitNotices.filter { key, _ in open.contains(String(key.drop { $0 != "|" }.dropFirst())) }
         file.sessions.removeAll { now.timeIntervalSince($0.setAt) > SessionLink.maxAge }
     }
 

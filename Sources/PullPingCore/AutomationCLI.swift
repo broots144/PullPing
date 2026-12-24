@@ -108,7 +108,7 @@ public enum AutomationCLI {
                                               there is room (custom: with --custom-command, the target with that exact
                                               line; placeholders {script} {cwd} {title} {prompt_file} {agent_command})
           --custom-command <line>
-          --repeat <n>                        successful runs per pull request, 1 to 10; rules default 3, hooks 1
+          --repeat <n>                        successful runs per pull request, 1 to 50; rules default 3, hooks 1
           --pr <url | owner/repo#n>           hooks only; required on add
           --session <id> | linked             hooks: resume this session (Claude Code: $CLAUDE_CODE_SESSION_ID; Codex: the
                                               thread id) and link it to the pull request. linked (rules too): the pull
@@ -780,7 +780,7 @@ public enum AutomationCLI {
         }
         if let custom = values["custom-command"] { a.customCommand = custom }
         if let raw = values["repeat"] {
-            guard let repeats = Int(raw), (1...10).contains(repeats) else { throw Usage(message: "--repeat must be 1 to 10") }
+            guard let repeats = Int(raw), Automation.runsPerPRRange.contains(repeats) else { throw Usage(message: "--repeat must be 1 to 50") }
             a.maxRunsPerPR = repeats
         }
         if let pr = try ref(values["pr"]) { a.pr = pr }
@@ -1105,7 +1105,7 @@ public enum AutomationCLI {
         let name = runName(a, scenario: request.scenario, prompt: request.prompt)  // as the app records it
         store.mutate {
             $0.runs.append(RunRecord(automationID: a.id, prID: pr.id, eventID: request.eventID, at: now, ok: error == nil, detail: detail,
-                                     label: "\(name) · \(pr.repo) #\(pr.number)"))
+                                     label: "\(name) · \(pr.repo) #\(pr.number)", head: pr.headOID))
             if error == nil, let id = request.newSessionID, let cwd {
                 $0.setLink(SessionLink(pr: PRRef(repo: pr.repo, number: pr.number), agent: .claude, sessionID: id, cwd: cwd, setAt: now, source: "cli", by: ""))
             }

@@ -32,6 +32,66 @@ final class RemindersTests: XCTestCase {
         XCTAssertEqual(Reminders.nextReminder(pr: pr, settings: settings, now: now), t0.addingTimeInterval(86_400 + 3600))
     }
 
+    // MARK: After an automatic review
+
+    /// A review rule's run on `pr`, started `at` with `head`.
+    func review(_ kinds: Set<EventKind> = [.newCommits], at: Date, head: String? = "a1", ok: Bool = true, action: BackgroundAction? = nil) -> (automations: [Automation], runs: [RunRecord]) {
+        var rule = Automation(name: "Review", kinds: kinds, workingDirectory: "/tmp")
+        rule.background = action
+        return ([rule], [RunRecord(automationID: rule.id, prID: "PR_1", eventID: "e", at: at, ok: ok, detail: "", head: head)])
+    }
+
+    func next(_ pr: TrackedPR, _ r: (automations: [Automation], runs: [RunRecord])) -> Date? {
+        Reminders.nextReminder(pr: pr, settings: settings, now: t0, automations: r.automations, runs: r.runs)
+    }
+
+    func testAReviewOfTheHeadSlowsRemindersToOneADay() {
+        var pr = requested()
+        pr.headOID = "a1"
+        let ran = t0.addingTimeInterval(600), day = Reminders.reviewedInterval
+        XCTAssertEqual(next(pr, review(at: ran)), ran.addingTimeInterval(day))
+        // The run may have died: a reminder still comes, once a day.
+        pr.lastReminderAt = ran.addingTimeInterval(day)
+        XCTAssertEqual(next(pr, review(at: ran)), ran.addingTimeInterval(2 * day))
+        pr.lastReminderAt = nil
+        let hour = t0.addingTimeInterval(3600)
+        for (what, r) in [("failed to start", review(at: ran, ok: false)), ("another head", review(at: ran, head: "b2")), 
+                          ("not a review rule", review([.comment], at: ran)), ("a background draft waits on me", review(at: ran, action: .review)),
+                          ("the rule is gone", ([], review(at: ran).runs))] {
+            XCTAssertEqual(next(pr, r), hour, what)
+        }
+    }
+
+    /// Runs recorded before heads were kept have no head: any later push, also my own agent's or a bot's, ends the quiet.
+    func testARunWithoutAHeadCoversUntilAPush() {
+        var pr = requested()
+        pr.headOID = "a1"
+        let ran = t0.addingTimeInterval(600), old = review(at: ran, head: nil)
+        XCTAssertEqual(next(pr, old), ran.addingTimeInterval(Reminders.reviewedInterval))
+        pr.events.append(PREvent(id: "head", prID: "PR_1", kind: .newCommits, actor: "bot", at: ran.addingTimeInterval(60), summary: "", url: nil, isOwn: true))
+        XCTAssertEqual(next(pr, old), t0.addingTimeInterval(3600))
+    }
+
+    func testAPushARequestOrACommentAfterTheReviewBringsRemindersBack() {
+        var pr = requested()
+        pr.headOID = "a1"
+        pr.lastReminderAt = t0
+        let r = review(at: t0.addingTimeInterval(600)), later = t0.addingTimeInterval(7200)
+        func add(_ kind: EventKind, head: String = "a1", own: Bool = false, bot: Bool? = nil) -> TrackedPR {
+            var pr = pr, e = PREvent(id: "new", prID: "PR_1", kind: kind, actor: "bob", at: later, summary: "", url: nil, isOwn: own)
+            e.bot = bot
+            pr.events.append(e)
+            pr.headOID = head
+            return pr
+        }
+        let back = later.addingTimeInterval(3600), quiet = t0.addingTimeInterval(600 + Reminders.reviewedInterval)
+        XCTAssertEqual(next(add(.newCommits, head: "b2"), r), back)
+        for kind: EventKind in [.reviewRequested, .comment, .mentioned, .reviewCommented] { XCTAssertEqual(next(add(kind), r), back, "\(kind)") }
+        XCTAssertEqual(next(add(.comment, own: true), r), quiet, "my own (the agent's) comment")
+        XCTAssertEqual(next(add(.comment, bot: true), r), quiet, "a bot's comment")
+        XCTAssertEqual(next(add(.ciPassed), r), quiet)
+    }
+
     func testStops() {
         var off = settings
         off.reminderMinutes = 0

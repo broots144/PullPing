@@ -12,7 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An automatic run whose linked session is open and idle no longer waits for you to close it. PullPing starts a new session that asks the old one, through the agent's own session messaging, to take the round; with no messaging or no answer in 3 minutes the new one does it and takes over the link. PullPing never types into the old session. A working session still waits.
 - A re-review rule that resumes the linked session (**My review** approved, commented, changes requested, or changes requested or commented) now starts a new session on a pull request with no linked session.
 
+- **Runs per pull request** goes up to 50 (was 10), in the rule editor and `--repeat`. The defaults are unchanged.
+- Review reminders slow down to one a day for a pull request whose current head commit one of your review rules already started an agent on, stack runs included. A review that found nothing new posts nothing, so the request stayed and the reminder came back every hour. New commits, a new review request or a new comment bring back the usual interval, and the pull request stays in every list and count.
+
 ### Fixed
+- An automatic run stopped by its rule's runs per pull request no longer goes unnoticed: Activity has a line for each, and one notification per pull request and rule says the limit was reached, with **Run Anyway** and **Open Settings**.
+- Runs per pull request no longer starts over on an open pull request once 500 newer runs have pushed its runs out of the history.
 - Re-review rules no longer skip a pull request without a word once its session link is removed.
 - One session linked to several pull requests now takes one automatic run per check instead of one per pull request at once.
 - A pop-up says what a waiting run is waiting for, and a review reminder for it has the run's button.

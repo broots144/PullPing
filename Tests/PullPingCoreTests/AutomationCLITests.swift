@@ -90,7 +90,7 @@ final class AutomationCLITests: XCTestCase {
             base + ["--launcher", "custom"],
             base + ["--cwd", "missing"],
             base + ["--repeat", "0"],
-            base + ["--repeat", "11"],
+            base + ["--repeat", "51"],
             base + ["--expires", "zero"],
             base + ["--bogus", "1"],
             base + ["stray"],
@@ -261,7 +261,7 @@ final class AutomationCLITests: XCTestCase {
         try Data("From a file {repo}".utf8).write(to: dir.appendingPathComponent("prompt.md"))
         let result = addRule(["--prompt-file", "prompt.md", "--cwd", "work", "--on", "ciFailed,comment", "--scope", "mine",
                               "--repos", "octo-org/*, octo-org/widgets", "--actors", "alice", "--auto", "--agent", "codex", "--command", "cx",
-                              "--launcher", "custom", "--custom-command", "open -a iTerm {script}", "--repeat", "5", "--disable", "--by", "agent\n1", "--json"])
+                              "--launcher", "custom", "--custom-command", "open -a iTerm {script}", "--repeat", "50", "--disable", "--by", "agent\n1", "--json"])
         XCTAssertEqual(result.status, 0, result.error)
         XCTAssertEqual(result.error, "")  // --actors given: no warning
         let rule = try XCTUnwrap(hooks.first)
@@ -274,7 +274,7 @@ final class AutomationCLITests: XCTestCase {
         XCTAssertEqual(rule.actors, ["alice"])
         XCTAssertEqual([rule.mode.rawValue, rule.agent.rawValue, rule.agentCommand, rule.launcher.rawValue, rule.customCommand],
                        ["auto", "codex", "cx", "custom", "open -a iTerm {script}"])
-        XCTAssertEqual(rule.maxRunsPerPR, 5)
+        XCTAssertEqual(rule.maxRunsPerPR, 50)
         XCTAssertFalse(rule.enabled)
         XCTAssertEqual([rule.source, rule.by], ["cli", "agent 1"])
         XCTAssertNil(rule.pr)
@@ -303,7 +303,7 @@ final class AutomationCLITests: XCTestCase {
             base + ["--enable", "--disable"],
             base + ["--prompt", ""],
             base + ["--launcher", "custom"],
-            base + ["--repeat", "11"],
+            base + ["--repeat", "51"],
             base + ["--all"],
         ]
         for args in bad {
@@ -635,12 +635,13 @@ final class AutomationCLITests: XCTestCase {
 
     func testFinishRunRecordsLikeTheMenu() throws {
         addRule()
-        let request = try prepare([short(last), "--pr", "octo-org/widgets#12"]).get()
+        var request = try prepare([short(last), "--pr", "octo-org/widgets#12"]).get()
+        request.pr.headOID = "a1"
         let started = AutomationCLI.finishRun(request, runID: "R1", error: nil, store: store, now: t0)
         XCTAssertEqual(started.output, "Started Fix failing CI on octo-org/widgets #12 in Terminal.")
         XCTAssertEqual(started.status, 0)
         XCTAssertEqual(store.load().runs, [RunRecord(automationID: last.id, prID: "PR_12", eventID: request.eventID, at: t0, ok: true, detail: "Terminal",
-                                                     label: "Fix failing CI · octo-org/widgets #12")])
+                                                     label: "Fix failing CI · octo-org/widgets #12", head: "a1")])
         var json = request
         json.json = true
         XCTAssertNotNil(json.newSessionID)

@@ -35,7 +35,7 @@ final class AutomationMatcherTests: XCTestCase {
     func plan(_ events: [PREvent], _ prs: [TrackedPR], _ automations: [Automation], runs: [RunRecord] = [],
               enabled: Bool = true, paused: Bool = false, accounts: [Account]? = nil, now: Date = t0.addingTimeInterval(120),
               queue: [QueuedRun] = [], budget: Int = AutomationMatcher.autoBudget)
-              -> (auto: [AutomationMatcher.Match], offers: [AutomationMatcher.Match], queued: [QueuedRun]) {
+              -> (auto: [AutomationMatcher.Match], offers: [AutomationMatcher.Match], queued: [QueuedRun], limited: [AutomationMatcher.Match]) {
         AutomationMatcher.plan(events: events, prs: Dictionary(uniqueKeysWithValues: prs.map { ($0.id, $0) }), automations: automations, runs: runs,
                                settingsEnabled: enabled, paused: paused, accounts: accounts ?? [account], now: now, queue: queue, budget: budget)
     }
@@ -145,6 +145,44 @@ final class AutomationMatcherTests: XCTestCase {
         XCTAssertEqual(AutomationMatcher.blocked(a, prID: "PR_1", eventID: "d", runs: failed, now: now), "Failed 3 times on this pull request")
         XCTAssertNil(AutomationMatcher.blocked(a, prID: "PR_1", eventID: "d", runs: failed, now: now, manual: true))  // Run still works
         XCTAssertEqual(AutomationMatcher.blocked(a, prID: "PR_1", eventID: "e2", runs: [record("e", minutesAgo: 5)], now: now), "Ran less than 10 minutes ago")
+    }
+
+    /// `limited`: only what the runs per pull request alone stopped, never what would not have started anyway.
+    func testLimitedListsOnlyWhatTheLimitAloneStopped() {
+        let a = rule(mode: .auto), now = t0.addingTimeInterval(86_400)
+        func ran(_ minutesAgo: [Double], _ a: Automation, ok: Bool = true) -> [RunRecord] {
+            minutesAgo.map { RunRecord(automationID: a.id, prID: "PR_1", eventID: "old\($0)", at: now.addingTimeInterval(-$0 * 60), ok: ok, detail: "") }
+        }
+        let full = ran([60, 50, 40], a)
+        let result = plan([event("IC_1"), event("IC_2", at: t0.addingTimeInterval(90))], [pr()], [a], runs: full, now: now)
+        XCTAssertEqual(result.limited.map(\.event.id), ["IC_2"], "one per rule and pull request, the newest event")
+        XCTAssertTrue(result.auto.isEmpty && result.offers.isEmpty && result.queued.isEmpty)
+        XCTAssertTrue(plan([event()], [pr()], [a], runs: Array(full.prefix(2)), now: now).limited.isEmpty, "below the limit it runs")
+        XCTAssertTrue(plan([event("old60.0")], [pr()], [a], runs: full, now: now).limited.isEmpty, "ran for this event")
+        XCTAssertTrue(plan([event()], [pr()], [a], runs: ran([60, 50, 5], a), now: now).limited.isEmpty, "inside the cooldown")
+        XCTAssertTrue(plan([event()], [pr()], [a], runs: full + ran([9000, 9001, 9002], a, ok: false), now: now).limited.isEmpty, "failure cap")
+        XCTAssertTrue(plan([event("x", .ciFailed)], [pr()], [a], runs: full, now: now).limited.isEmpty, "another kind")
+        XCTAssertTrue(plan([event(own: true)], [pr()], [a], runs: full, now: now).limited.isEmpty, "my own event")
+        var muted = pr()
+        muted.muted = true
+        XCTAssertTrue(plan([event()], [muted], [a], runs: full, now: now).limited.isEmpty, "muted")
+        let ask = rule(mode: .ask)
+        XCTAssertTrue(plan([event()], [pr()], [ask], runs: ran([60, 50, 40], ask), now: now).limited.isEmpty, "an ask rule starts nothing on its own")
+        var once = hook()
+        once.mode = .auto
+        XCTAssertTrue(plan([event()], [pr()], [once], runs: ran([60], once), now: now).limited.isEmpty, "a used-up hook")
+    }
+
+    func testLimitedWaitingRuns() {
+        var a = rule(mode: .auto)
+        a.maxRunsPerPR = 1
+        let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
+        func limited(ranAt: Date) -> [AutomationMatcher.Match] {
+            let run = RunRecord(automationID: a.id, prID: "PR_1", eventID: "other", at: ranAt, ok: true, detail: "")
+            return AutomationMatcher.limited(resume([w], automations: [a], runs: [run]).dropped, prs: ["PR_1": pr()], automations: [a])
+        }
+        XCTAssertEqual(limited(ranAt: t0).map(\.event.id), ["IC_1"])
+        XCTAssertTrue(limited(ranAt: t0.addingTimeInterval(200)).isEmpty, "a run since covers it: nothing was lost")
     }
 
     /// The head commit's author can't tell an agent's own push from someone else's: after a run, new commits only offer.

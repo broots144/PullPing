@@ -190,7 +190,7 @@ app is never interrupted. Everything else is listed in [Activity](#activity) wit
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-popups-dark.png"><img src="docs/screenshots/settings-popups.png" width="560" alt="Settings, Pop-ups tab: a style and a Preview button for each kind of notification, the Updates in a group choice (Click to expand), and Restore Defaults"></picture></p>
 
 - **On each panel:** **Open** (opens the pull request and marks it read), **Snooze ⌄** (hides it now and shows the same pop-up again in 15 minutes, 1 hour, 3 hours or tomorrow at 9:00, marked "Snoozed … ago"; **When it changes** waits for the next update; **Mute this PR…**), **Mute PR** (**Mute Issue** on an issue), and a close button. Every button has a tooltip.
-- **Review reminders:** while a review or re-review waits on you (a team request too, while its notification is on), the panel shows again every 15, 30, 60 (default), 120 or 240 minutes, or never. It stops when you review, the request is removed, the pull request is merged or closed, or you mute or snooze it. A reminder comes right after PullPing checks GitHub, and a review panel left on screen closes by itself once you have reviewed.
+- **Review reminders:** while a review or re-review waits on you (a team request too, while its notification is on), the panel shows again every 15, 30, 60 (default), 120 or 240 minutes, or never. It stops when you review, the request is removed, the pull request is merged or closed, or you mute or snooze it. Once a review rule of yours has started an agent at the current head commit, reminders for that pull request come at most once a day (PullPing sees the session start, not finish); new commits, a new review request or a new comment bring back the usual interval. A reminder comes right after PullPing checks GitHub, and a review panel left on screen closes by itself once you have reviewed.
 - **Remind Me** (row menu, Pull Request menu, ⌃⌘R or R): at the time you pick, the pull request is new and in Needs Me again, with an Alert panel titled **Reminder** (and your phone, if you tick Reminder in Settings → Phone). Reading it ends the reminder.
 - **Mute** keeps a pull request listed but silences its panels and reminders and leaves it out of the menu-bar count.
   **Mute owner/name** (row menu, Pull Request menu) does that for every pull request and issue of the repository, new ones too; unmute
@@ -245,7 +245,9 @@ your version; it never turns on automatic runs or the search through your agent 
   `!owner/*` to leave some out, only events by some logins, and **My review**: only while your own review is none,
   changes requested, approved, commented, or changes requested or commented), a prompt, a working directory (default `{repo_dir}`, below), the agent and where it opens (the
   default under Open With, below, or another one). A rule runs at most 3 times per pull request unless you change it
-  (1 to 10).
+  (1 to 50). When that limit stops an automatic run, a notification says so once per pull request and rule, with
+  **Run Anyway** (one more run); every stopped run has a line in Activity. Raise the limit in the rule's settings or with
+  `pullping rule edit <id> --repeat <n>`.
   **Try with Latest Pull Request** runs it right away so you can check the prompt.
 - **Agent hooks**, added from the command line for one pull request or issue, usually by the agent that opened it:
   "resume this session when the pull request is approved or commented on". A hook runs once and is then removed;

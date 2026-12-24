@@ -211,6 +211,8 @@ final class Store {
     @ObservationIgnored private var justStarted: [String: Date] = [:]
     @ObservationIgnored var sessionStates: ([String]) async -> [String: SessionState] = { await AgentLauncher.sessionStates($0) }
     @ObservationIgnored var failureSink: ((String, String) -> Void)?
+    /// Tests: the limit notice's title, text and buttons instead of a note panel.
+    @ObservationIgnored var limitSink: ((String, String, [PanelAction]) -> Void)?
     /// Linked pull requests seen tracked since launch: one that leaves tracking loses its link a day later (`tick`).
     @ObservationIgnored private var trackedLinks: Set<String> = []
     /// The clones under Repository Folders (`RepoLocator`), rescanned at a launch when older than a minute or the folders changed.
@@ -463,6 +465,13 @@ final class Store {
                                           queue: automationFile.queuedRuns, budget: settings.autoRunsPerPoll, started: resumed, stacked: stacks)
         let wasQueued = Set(automationFile.queuedRuns.map { "\($0.event.prID)|\($0.event.id)" })
         saveQueue(plan.queued, started: plan.auto)
+        record(plan.limited.map { m in
+            var entry = ActivityEntry(run: m.automation, pr: m.pr, account: account(m.pr.accountID)?.login ?? "", event: m.event.kind, error: nil, at: Date())
+            entry.ok = nil
+            entry.error = "not started: \(limitWords(m)) (Runs per \(m.automation.itemNoun))"
+            return entry
+        })
+        noticeLimit(plan.limited)
         // An automatic run never focuses a session, and never types into one the user may be typing in: one that is busy in
         // Ghostex becomes an offer with Go to Session.
         // It waits (`waitingRuns`) and starts once that session is free.
@@ -482,6 +491,31 @@ final class Store {
         let replay = offers.map(\.event).filter { wasQueued.contains("\($0.prID)|\($0.id)") && seen.insert("\($0.prID)|\($0.id)").inserted }
         show(report.events.filter { $0.seeded != true } + replay, offers: offers, live: live,
              replayed: Set(replay.map { "\($0.prID)|\($0.id)" }))
+    }
+
+    private func limitWords(_ m: AutomationMatcher.Match) -> String {
+        let n = m.automation.maxRunsPerPR
+        return "it already ran \(n) \(n == 1 ? "time" : "times") on this \(m.automation.itemNoun)"
+    }
+
+    /// Automatic runs that only their rule's runs per pull request stopped: one notice per rule and pull request
+    /// (`AutomationFile.noteLimit`), whose Run Anyway goes past the limit once.
+    private func noticeLimit(_ stopped: [AutomationMatcher.Match]) {
+        guard settings.notificationsEnabled, !stopped.isEmpty else { return }
+        let new = automationStore.mutate { file in stopped.filter { file.noteLimit($0.automation, prID: $0.pr.id) } }
+        automationFile.limitNotices = automationStore.load().limitNotices
+        for m in new {
+            let a = m.automation
+            let title = "\(a.name) reached its limit"
+            let text = "\(m.pr.repo) #\(m.pr.number): \(limitWords(m)). Raise Runs per \(a.itemNoun) in Settings → Automations."
+            let actions = [
+                PanelAction(id: a.id, title: "Run Anyway", run: { [weak self] in
+                    self?.run(a, prID: m.pr.id, event: m.event, pastLimit: true)
+                }, symbol: "play.fill"),
+                PanelAction(id: Automation.backgroundID, title: "Open Settings", run: { SettingsWindow.shared.show(tab: "Automations") }),
+            ]
+            if let limitSink { limitSink(title, text, actions) } else { NotificationPanels.shared.show(note: text, title: title, id: UUID(), actions: actions) }
+        }
     }
 
     /// `sessionStates`, with the sessions a run went to moments ago taken.
@@ -528,6 +562,7 @@ final class Store {
             entry.error = "stack run dropped: \(why)"
             return entry
         })
+        noticeLimit(AutomationMatcher.limited(result.dropped, prs: tracked.prs, automations: automationFile.automations))
         for match in result.start {
             run(match.automation, prID: match.pr.id, event: match.event, auto: true, handOff: match.handOff, also: match.also)
         }
@@ -654,6 +689,7 @@ final class Store {
             entry.error = "waiting run dropped: \(why)"
             return entry
         })
+        noticeLimit(AutomationMatcher.limited(result.dropped, prs: tracked.prs, automations: automationFile.automations))
         for match in result.start { run(match.automation, prID: match.pr.id, event: match.event, auto: true, handOff: match.handOff) }
         return result.start
     }
@@ -874,7 +910,7 @@ final class Store {
         var byRef: [String: TrackedPR] = [:]
         for pr in tracked.prs.values { byRef["\(pr.repo.lowercased())#\(pr.number)"] = pr }
         automationStore.mutate { file in
-            AutomationStore.prune(&file, now: pruneAt)
+            AutomationStore.prune(&file, now: pruneAt, open: Set(tracked.prs.values.filter { $0.state == .open }.map(\.id)))
             // An hour after merge or close (a "resume right after merge" click still works), or a day after leaving tracking.
             file.sessions.removeAll { link in
                 let key = "\(link.pr.repo.lowercased())#\(link.pr.number)"
@@ -891,7 +927,8 @@ final class Store {
         if persist { UsageData.sendIfDue(installDate: SupportPrompt.installDate, settings: usageSettings()) }
         var due: [PREvent] = [], remind: [String] = []
         for pr in tracked.prs.values where enabledIDs.contains(pr.accountID) {
-            if Reminders.isDue(pr: pr, settings: settings, polledAt: tracked.lastPollAt[pr.accountID], now: now) {
+            if Reminders.isDue(pr: pr, settings: settings, polledAt: tracked.lastPollAt[pr.accountID], now: now,
+                               automations: automationFile.automations, runs: automationFile.runs) {
                 due.append(Reminders.event(for: pr, now: now))
             }
             if let at = pr.remindAt, at <= now { remind.append(pr.id) }
@@ -1396,8 +1433,9 @@ final class Store {
     /// Event runs (Run buttons, automatic) launch the automation as saved now, and not at all once it is off, removed or expired.
     /// `auto`: started on its own (never focuses or types into a running session); it shows its session as its settings say
     /// (`AutomationFile.focus`). A click: `focus`, Open & Show unless the button says otherwise.
+    /// `pastLimit`: the limit notice's Run Anyway, one run past the max-runs cap.
     func run(_ automation: Automation, prID: String, event: PREvent?, auto: Bool = false, focus: OpenFocus = .show, handOff: Peer? = nil,
-             also: [AutomationMatcher.Match] = []) {
+             also: [AutomationMatcher.Match] = [], pastLimit: Bool = false) {
         let t = Date()
         guard let pr = tracked.prs[prID], let account = account(pr.accountID) else { return }
         let file = automationStore.load()
@@ -1414,7 +1452,8 @@ final class Store {
         let eventID = event?.id ?? "manual:\(t.ISO8601Format())"
         let key = "\(automation.id)|\(prID)|\(eventID)"
         if launching.contains(key) { return }
-        if let reason = AutomationMatcher.blocked(automation, prID: prID, eventID: eventID, runs: file.runs, now: t, manual: true) {
+        if let reason = AutomationMatcher.blocked(pastLimit ? AutomationMatcher.unlimited(automation) : automation, prID: prID, eventID: eventID,
+                                                  runs: file.runs, now: t, manual: true) {
             AgentLauncher.log.info("run skipped: \(reason, privacy: .public)")
             runFailed("\(automation.name) didn't run", reason, id: automation.id, prID: prID)
             return
@@ -1446,11 +1485,12 @@ final class Store {
             let name = AutomationCLI.runName(a, scenario: scenario, prompt: prompt)
             self.automationStore.mutate {
                 $0.runs.append(RunRecord(automationID: a.id, prID: pr.id, eventID: eventID, at: t, ok: error == nil, detail: error ?? a.launcher.title + note,
-                                         label: "\(name) · \(pr.repo) #\(pr.number)"))
+                                         label: "\(name) · \(pr.repo) #\(pr.number)", head: pr.headOID))
                 // A stack's run counts against every pull request it covers, and links each to its session.
                 for m in also {
                     $0.runs.append(RunRecord(automationID: m.automation.id, prID: m.pr.id, eventID: m.event.id, at: t, ok: error == nil,
-                                             detail: error ?? "one run for the stack with #\(pr.number)", label: "\(name) · \(m.pr.repo) #\(m.pr.number)"))
+                                             detail: error ?? "one run for the stack with #\(pr.number)", label: "\(name) · \(m.pr.repo) #\(m.pr.number)",
+                                             head: m.pr.headOID))
                 }
                 if error == nil, let link {
                     $0.setLink(link)
