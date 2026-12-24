@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A re-review rule that resumes the linked session (**My review** approved, commented, changes requested, or changes requested or commented) now starts a new session on a pull request with no linked session.
 
 - **Runs per pull request** goes up to 50 (was 10), in the rule editor and `--repeat`. The defaults are unchanged.
+- No review reminders while it is the author's turn: when your last review or comment is newer than the latest commit, the latest review request and the author's last comment, review or reply. They come back once the author does one of those. The pull request stays in Needs Me and in the counts, unread state and automatic runs don't change, and bots and other reviewers don't count.
 - Review reminders slow down to one a day for a pull request whose current head commit one of your review rules already started an agent on, stack runs included. A review that found nothing new posts nothing, so the request stayed and the reminder came back every hour. New commits, a new review request or a new comment bring back the usual interval, and the pull request stays in every list and count.
 
 ### Fixed

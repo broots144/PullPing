@@ -32,6 +32,75 @@ final class RemindersTests: XCTestCase {
         XCTAssertEqual(Reminders.nextReminder(pr: pr, settings: settings, now: now), t0.addingTimeInterval(86_400 + 3600))
     }
 
+    // MARK: The author's turn
+
+    func after(_ minutes: Double) -> Date { t0.addingTimeInterval(minutes * 60) }
+
+    func said(_ kind: EventKind, by actor: String, at: Date, bot: Bool = false) -> PREvent {
+        var e = PREvent(id: "\(kind)\(at)", prID: "PR_1", kind: kind, actor: actor, at: at, summary: "", url: nil, isOwn: actor == me)
+        if bot { e.bot = true }
+        return e
+    }
+
+    /// Requested at `t0` by the author bob; I asked a question 10 minutes later; then `events`.
+    func asked(_ events: PREvent...) -> TrackedPR {
+        var pr = requested()
+        (pr.authorLogin, pr.headOID) = ("bob", "a1")
+        pr.events += [said(.comment, by: me, at: after(10))] + events
+        return pr
+    }
+
+    func reminder(_ pr: TrackedPR, _ r: (automations: [Automation], runs: [RunRecord]) = ([], [])) -> Date? {
+        Reminders.nextReminder(pr: pr, settings: settings, now: t0, automations: r.automations, runs: r.runs, me: me.uppercased())
+    }
+
+    func testNoReminderWhileTheAuthorOwesAnAnswer() {
+        XCTAssertNil(reminder(asked()), "a question, then silence")
+        XCTAssertEqual(Attention.bucket(asked()), .review, "it stays in Needs Me")
+        XCTAssertNil(reminder(asked(), review(at: after(5))), "no daily one either")
+        XCTAssertFalse(Reminders.isDue(pr: asked(), settings: settings, polledAt: after(10_000), now: after(10_000), me: me))
+        XCTAssertNil(reminder(asked(said(.comment, by: "carol", at: after(20)), said(.reviewApproved, by: "carol", at: after(21)))), "another reviewer")
+        XCTAssertNil(reminder(asked(said(.comment, by: "helper", at: after(20), bot: true), said(.ciFailed, by: "CI", at: after(21), bot: true))), "a bot")
+        var reviewed = requested()
+        reviewed.authorLogin = "bob"
+        reviewed.myReview = MyReview(state: "COMMENTED", commitOID: "a1", submittedAt: after(10))
+        XCTAssertNil(reminder(reviewed), "a review counts like a comment")
+    }
+
+    func testRemindersComeBackOneIntervalAfterTheAuthorsMove() {
+        for kind in [EventKind.comment, .mentioned, .reviewCommented] {
+            XCTAssertEqual(reminder(asked(said(kind, by: "Bob", at: after(200)))), after(260), "\(kind)")
+        }
+        for kind in [EventKind.newCommits, .reviewRequested, .readyForReview] {
+            XCTAssertEqual(reminder(asked(said(kind, by: "dave", at: after(200)))), after(260), "\(kind)")
+        }
+        // Several answers don't put it off; my own answer after them makes it the author's turn again.
+        XCTAssertEqual(reminder(asked(said(.comment, by: "bob", at: after(200)), said(.newCommits, by: "bob", at: after(230)))), after(260))
+        XCTAssertNil(reminder(asked(said(.comment, by: "bob", at: after(200)), said(.reviewCommented, by: me, at: after(230)))))
+        // It repeats as usual from then on.
+        var pr = asked(said(.comment, by: "bob", at: after(200)))
+        pr.lastReminderAt = after(260)
+        XCTAssertEqual(reminder(pr), after(320))
+    }
+
+    func testRemindersAreUnchangedWithoutTheDates() {
+        let usual = t0.addingTimeInterval(3600)
+        XCTAssertEqual(Reminders.nextReminder(pr: asked(), settings: settings, now: t0), usual, "no login")
+        var pr = requested()
+        pr.authorLogin = "bob"
+        XCTAssertEqual(reminder(pr), usual, "I wrote nothing")
+        pr.myReview = MyReview(state: "COMMENTED", commitOID: nil, submittedAt: nil)
+        XCTAssertEqual(reminder(pr), usual, "a review without a date")
+        // Written before tracking began: a commit in between is not stored.
+        pr.myReview = MyReview(state: "COMMENTED", commitOID: "a1", submittedAt: pr.firstTrackedAt.addingTimeInterval(-60))
+        pr.events = []
+        XCTAssertEqual(reminder(pr), pr.firstTrackedAt.addingTimeInterval(3600))
+        // The stored events are full and start after what I wrote: an answer may have been dropped.
+        pr.myReview?.submittedAt = after(10)
+        pr.events = (0..<EventEngine.eventCap).map { said(.ciPassed, by: "CI", at: after(20 + Double($0)), bot: true) }
+        XCTAssertNotNil(reminder(pr))
+    }
+
     // MARK: After an automatic review
 
     /// A review rule's run on `pr`, started `at` with `head`.

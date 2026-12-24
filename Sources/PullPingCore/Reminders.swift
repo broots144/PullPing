@@ -9,15 +9,32 @@ public enum Reminders {
     /// What makes me look again after an automatic review, besides a push.
     static let asks: Set<EventKind> = [.reviewRequested, .readyForReview, .reviewDismissed, .comment, .mentioned, .reviewCommented]
 
+    /// What I last wrote on it (a review or a comment), and the first thing since then that makes it my move: a commit, a review
+    /// request (also a draft marked ready, or my review dismissed), the author's comment, review or thread reply. No `answer`: it is
+    /// the author's turn. nil: I wrote nothing, or the stored events don't reach back that far. Not `Attention.bucket`, which the
+    /// lists and counts use: the pull request stays in Needs Me while GitHub still asks for my review.
+    static func lastWord(_ pr: TrackedPR, me: String) -> (at: Date, answer: Date?)? {
+        let words: Set<EventKind> = [.comment, .mentioned, .reviewApproved, .reviewChangesRequested, .reviewCommented]
+        func wrote(_ e: PREvent, _ login: String) -> Bool { words.contains(e.kind) && e.actor.lowercased() == login.lowercased() }
+        let known = pr.events.count < EventEngine.eventCap ? pr.firstTrackedAt : max(pr.firstTrackedAt, pr.events.first?.at ?? .distantPast)
+        guard let mine = (pr.events.filter { wrote($0, me) }.map(\.at) + [pr.myReview?.submittedAt].compactMap { $0 }).max(), mine >= known else { return nil }
+        let asks: Set<EventKind> = [.newCommits, .reviewRequested, .readyForReview, .reviewDismissed]
+        return (mine, pr.events.filter { $0.at >= mine && (asks.contains($0.kind) || (wrote($0, pr.authorLogin) && $0.bot != true)) }.map(\.at).min())
+    }
+
+    /// None while it is the author's turn (`lastWord`; `me`: my login on its account, nil = not known).
     /// The first reminder comes `reminderMinutes` after the request (the request itself already notified). When a review rule's
     /// newest run started at the current head commit and nobody asked again since, the next one comes `reviewedInterval` after it.
-    public static func nextReminder(pr: TrackedPR, settings: AppSettings, now: Date, automations: [Automation] = [], runs: [RunRecord] = []) -> Date? {
+    public static func nextReminder(pr: TrackedPR, settings: AppSettings, now: Date, automations: [Automation] = [], runs: [RunRecord] = [], me: String? = nil) -> Date? {
         guard settings.reminderMinutes > 0, !pr.muted, (pr.snoozedUntil ?? .distantPast) <= now, let reason = reason(pr),
               reason != .teamToReview || settings.needStyle(.teamToReview) != .off else { return nil }
+        let word = me.flatMap { lastWord(pr, me: $0) }
+        if let word, word.answer == nil { return nil }
         let requestedAt = requested(pr, reason)
         let every = Double(settings.reminderMinutes) * 60
         // A re-request after the last reminder restarts the interval: no reminder right behind the new request.
-        var from = max(pr.lastReminderAt ?? requestedAt, requestedAt, pr.firstTrackedAt)
+        // So does the author's answer: it notified by itself.
+        var from = max(pr.lastReminderAt ?? requestedAt, requestedAt, pr.firstTrackedAt, word?.answer ?? .distantPast)
         let rules = Set(automations.filter(Stacks.reviews).map(\.id))
         if !rules.isEmpty, let review = runs.filter({ $0.ok && $0.prID == pr.id && rules.contains($0.automationID) }).max(by: { $0.at < $1.at }) {
             // A bot's comment asks nothing of me.
@@ -40,9 +57,9 @@ public enum Reminders {
 
     /// Due now, judged only on state the last poll refreshed ≤ `freshness` ago: older state can miss an approval made since
     /// (a reminder 5 min after approving). A failed or skipped poll waits for the next good one; nothing is lost.
-    public static func isDue(pr: TrackedPR, settings: AppSettings, polledAt: Date?, now: Date, automations: [Automation] = [], runs: [RunRecord] = []) -> Bool {
+    public static func isDue(pr: TrackedPR, settings: AppSettings, polledAt: Date?, now: Date, automations: [Automation] = [], runs: [RunRecord] = [], me: String? = nil) -> Bool {
         guard let polledAt, now.timeIntervalSince(polledAt) < freshness else { return false }
-        return nextReminder(pr: pr, settings: settings, now: now, automations: automations, runs: runs).map { $0 <= now } ?? false
+        return nextReminder(pr: pr, settings: settings, now: now, automations: automations, runs: runs, me: me).map { $0 <= now } ?? false
     }
 
     /// Not stored in `events`, never unread. The caller sets `lastReminderAt = now`.

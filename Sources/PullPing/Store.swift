@@ -982,7 +982,7 @@ final class Store {
         var due: [PREvent] = [], remind: [String] = []
         for pr in tracked.prs.values where enabledIDs.contains(pr.accountID) {
             if Reminders.isDue(pr: pr, settings: settings, polledAt: tracked.lastPollAt[pr.accountID], now: now,
-                               automations: automationFile.automations, runs: automationFile.runs) {
+                               automations: automationFile.automations, runs: automationFile.runs, me: account(pr.accountID)?.login) {
                 due.append(Reminders.event(for: pr, now: now))
             }
             if let at = pr.remindAt, at <= now { remind.append(pr.id) }
