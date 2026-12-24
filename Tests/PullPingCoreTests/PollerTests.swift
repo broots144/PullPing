@@ -69,7 +69,13 @@ final class PollerTests: XCTestCase {
             var reply = github.reply(request)
             guard FakeTransport.operation(request).name == "Refresh" else { return reply }
             var json = try JSONSerialization.jsonObject(with: reply.body) as! [String: Any]
-            json["errors"] = [["type": "FORBIDDEN", "path": ["nodes", 0, "commits", "nodes", 0, "commit"], "message": "Resource not accessible by integration"]]
+            var data = json["data"] as! [String: Any]
+            var nodes = data["nodes"] as! [[String: Any]]
+            guard let index = nodes.firstIndex(where: { $0["id"] as? String == "PR_1" }) else { return reply }
+            nodes[index]["commits"] = ["nodes": [NSNull()]]
+            data["nodes"] = nodes
+            json["data"] = data
+            json["errors"] = [["type": "FORBIDDEN", "path": ["nodes", index, "commits", "nodes", 0, "commit"], "message": "Resource not accessible by integration"]]
             reply.body = try JSONSerialization.data(withJSONObject: json)
             return reply
         }
@@ -77,6 +83,10 @@ final class PollerTests: XCTestCase {
         let result = try await polled(poller)
         XCTAssertEqual(result.status, .missingPermission("Contents"))
         XCTAssertEqual(Set(store.state.prs.keys), ["PR_1", "PR_2"])
+        let refused = try XCTUnwrap(store.state.prs["PR_1"])
+        XCTAssertEqual(refused.title, "PR 1")
+        XCTAssertEqual(refused.headOID, "aaa1111")
+        XCTAssertEqual(refused.ci, .none)
         let next = await poller.pollAll(accounts: [account], reason: .timer)
         XCTAssertNotNil(next.results[account.id])  // not held back
     }

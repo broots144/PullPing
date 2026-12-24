@@ -35,6 +35,32 @@ final class GitHubClientTests: XCTestCase {
         if case .failed = GitHubClient.status(for: URLError(.badURL)) {} else { XCTFail("badURL should be .failed") }
     }
 
+    func testPermissionWarningAcrossRequests() async throws {
+        let denied = "Resource not accessible by integration"
+        let contents = #"{"type":"FORBIDDEN","message":"\#(denied)","path":["nodes",0,"commits","nodes",0,"commit"]}"#
+        let unnamed = #"{"type":"FORBIDDEN","message":"\#(denied)","path":["nodes",0,"commits","nodes",0,"commit","statusCheckRollup"]}"#
+        let sso = #"{"type":"FORBIDDEN","message":"Resource protected by organization SAML enforcement."}"#
+        let namedWarning = AccountStatus.missingPermission("Contents")
+        let sequences: [[(error: String, warning: AccountStatus)]] = [
+            [(contents, namedWarning), (unnamed, namedWarning)],
+            [(unnamed, .missingPermission("")), (contents, namedWarning), (sso, .ssoRequired)]
+        ]
+
+        for sequence in sequences {
+            var replies = sequence.makeIterator()
+            let transport = FakeTransport { _ in
+                let reply = try XCTUnwrap(replies.next())
+                let body = #"{"data":{"nodes":[null]},"errors":[\#(reply.error)]}"#
+                return (200, [:], Data(body.utf8))
+            }
+            let client = GitHubClient(transport: transport, token: "t")
+            for step in sequence {
+                _ = try await client.refresh(["PR_1"], since: nil)
+                XCTAssertEqual(client.warning, step.warning, step.error)
+            }
+        }
+    }
+
     func testRetriesGatewayErrorOnce() async throws {
         GitHubClient.retryDelay = .zero
         let body = #"{"data":{"viewer":{"login":"me","avatarUrl":"https://example.com/a.png"}}}"#

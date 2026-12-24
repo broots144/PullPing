@@ -24,7 +24,7 @@ public struct Viewer: Sendable, Equatable {
     public var status: AccountStatus
 }
 
-/// One client per poll: it sums the GraphQL cost and keeps the last rate limit, scopes and partial-data warning.
+/// One client per poll: it sums the GraphQL cost and keeps the last rate limit and scopes, plus a partial-data warning.
 /// Throws `AccountStatus`.
 public final class GitHubClient {
     public static let endpoint = URL(string: "https://api.github.com/graphql")!
@@ -84,6 +84,10 @@ public final class GitHubClient {
         if let limit = (try? Self.decoder.decode(GraphQLResponse<RateLimitHolder>.self, from: data))?.data?.rateLimit {
             cost += limit.cost
             rateLimit = limit
+        }
+        if case .missingPermission("") = status,
+           case .missingPermission(let name) = warning, !name.isEmpty {
+            return payload
         }
         if let status { warning = status }
         return payload
