@@ -15,7 +15,11 @@ public enum AutomationMatcher {
         public var automation: Automation
         public var pr: TrackedPR
         public var event: PREvent
-        public init(automation: Automation, pr: TrackedPR, event: PREvent) { (self.automation, self.pr, self.event) = (automation, pr, event) }
+        /// A waiting run whose session is open and idle: a new session asks it (`HandOff`), instead of resuming it.
+        public var handOff: Peer?
+        public init(automation: Automation, pr: TrackedPR, event: PREvent, handOff: Peer? = nil) {
+            (self.automation, self.pr, self.event, self.handOff) = (automation, pr, event, handOff)
+        }
     }
 
     /// Own events (mine, or a new pull request's seeded history) never trigger, except `ownKinds` by me after tracking began.
@@ -34,7 +38,7 @@ public enum AutomationMatcher {
     /// no `!pattern` (`!owner/*` leaves those out). Kinds and actors aside. A linked-session automation fits only pull requests
     /// with a link in `sessions`.
     static func fits(_ a: Automation, _ pr: TrackedPR, sessions: [SessionLink] = []) -> Bool {
-        if a.usesLinkedSession && !sessions.contains(where: { $0.pr.matches(pr.repo, pr.number) }) { return false }
+        if a.usesLinkedSession && !a.startsNewWithoutLink && !sessions.contains(where: { $0.pr.matches(pr.repo, pr.number) }) { return false }
         if let ref = a.pr { return ref.repo.lowercased() == pr.repo.lowercased() && ref.number == pr.number }
         let mine = pr.roles.contains(.author)
         guard a.scope == .any || (a.scope == .mine) == mine else { return false }
@@ -114,48 +118,73 @@ public enum AutomationMatcher {
         return (auto, offers, queued)
     }
 
-    /// How long an automatic run waits for its session to stop running in Ghostex (`WaitingRun`) before it is dropped.
+    /// How long an automatic run waits for its session to be free (`WaitingRun`) before it is dropped.
     public static let waitLimit: TimeInterval = 24 * 3600
 
-    /// Waiting runs (an automatic run that became an offer because its session ran in Ghostex): `start` the ones whose session is
-    /// no longer listed in Ghostex (closed; `running` false), once, re-checked like a new match; `keep` the ones still waiting or inside the cooldown; `dropped`
-    /// with why: too old, the rule may no longer run there, or it already ran on the pull request after the offer (the user
-    /// clicked it, or a later event ran it). One per automation and pull request. Paused or automations off: all wait.
-    /// `running` nil: Ghostex could not be asked (it was listed when the run started waiting), so it keeps waiting.
-    public static func resume(waiting: [WaitingRun], running: (WaitingRun) -> Bool?, prs: [String: TrackedPR], automations: [Automation],
-                              runs: [RunRecord], settingsEnabled: Bool, paused: Bool, accounts: [Account], now: Date, sessions: [SessionLink] = [])
+    /// Waiting runs (an automatic run that became an offer because its session was busy): `start` the ones whose session is free
+    /// now — closed, or open and idle (`Match.handOff`) — re-checked like a new match; `keep` the rest with why; `dropped` with
+    /// why: too old, the rule may no longer run there, it already ran on the pull request after the offer (the user clicked it,
+    /// or a later event ran it), or a run starting now on the same pull request and session covers it. One start per session: the
+    /// others take their turn. One waiting run per automation and pull request. Paused or automations off: all wait.
+    public static func resume(waiting: [WaitingRun], session: (WaitingRun) -> String, state: (String) -> SessionState,
+                              prs: [String: TrackedPR], automations: [Automation], runs: [RunRecord], settingsEnabled: Bool, paused: Bool,
+                              accounts: [Account], now: Date, sessions: [SessionLink] = [])
                               -> (start: [Match], keep: [WaitingRun], dropped: [(WaitingRun, String)]) {
         guard settingsEnabled, !paused else { return ([], waiting, []) }
         var start: [Match] = [], keep: [WaitingRun] = [], dropped: [(WaitingRun, String)] = []
-        for w in waiting {
-            guard now.timeIntervalSince(w.since) < waitLimit else { dropped.append((w, "its session still runs in Ghostex after a day")); continue }
+        var taken = Set<String>(), covered = Set<String>()  // session ids, and "session|pull request", that start now
+        for var w in waiting {
+            guard now.timeIntervalSince(w.since) < waitLimit else { dropped.append((w, "its session was not free for a day")); continue }
             guard let pr = prs[w.event.prID], let account = accounts.first(where: { $0.id == pr.accountID }), account.enabled,
                   !pr.muted, !pr.hidden, (pr.snoozedUntil ?? .distantPast) <= now,
-                  let a = current(w.automationID, in: automations, now: now),
-                  matches(a, pr: pr, event: w.event, me: account.login, sessions: sessions),
-                  blocked(a, prID: pr.id, eventID: w.event.id, runs: runs, now: now, manual: true) == nil else {
-                dropped.append((w, "no longer matches or may not run (rule off, already ran, pull request muted or gone)")); continue
+                  let a = current(w.automationID, in: automations, now: now) else {
+                dropped.append((w, "no longer matches or may not run (rule off, pull request muted or gone)")); continue
             }
+            guard matches(a, pr: pr, event: w.event, me: account.login, sessions: sessions) else {
+                let unlinked = a.usesLinkedSession && !sessions.contains { $0.pr.matches(pr.repo, pr.number) }
+                dropped.append((w, unlinked ? "the pull request has no linked session any more" : "the rule no longer matches it")); continue
+            }
+            if let why = blocked(a, prID: pr.id, eventID: w.event.id, runs: runs, now: now, manual: true) { dropped.append((w, why)); continue }
             let mine = runs.filter { $0.automationID == a.id && $0.prID == pr.id }
             if mine.contains(where: { $0.ok && $0.at >= w.since }) { dropped.append((w, "it ran on this pull request since")); continue }
             if mine.filter({ !$0.ok }).count >= failureCap { dropped.append((w, "failed \(failureCap) times on this pull request")); continue }
-            if running(w) != false || mine.map(\.at).max().map({ now.timeIntervalSince($0) < cooldown }) == true { keep.append(w); continue }
-            start.append(Match(automation: a, pr: pr, event: w.event))
+            if mine.map(\.at).max().map({ now.timeIntervalSince($0) < cooldown }) == true { w.why = WaitReason.cooldown.rawValue; keep.append(w); continue }
+            // Its link was removed: a new session starts, whatever the old one does.
+            if a.startsNewWithoutLink && !sessions.contains(where: { $0.pr.matches(pr.repo, pr.number) }) {
+                start.append(Match(automation: a, pr: pr, event: w.event))
+                continue
+            }
+            let id = session(w)
+            let handOff: Peer?
+            switch state(id) {
+            case .busy(let why): w.why = why.rawValue; keep.append(w); continue
+            case .closed: handOff = nil
+            case .open(let peer): handOff = peer
+            }
+            guard taken.insert(id).inserted else { w.why = WaitReason.turn.rawValue; keep.append(w); continue }
+            covered.insert("\(id)|\(pr.id)")
+            start.append(Match(automation: a, pr: pr, event: w.event, handOff: handOff))
         }
+        for w in keep where covered.contains("\(session(w))|\(w.event.prID)") { dropped.append((w, "a run starting now on this pull request covers it")) }
+        keep.removeAll { covered.contains("\(session($0))|\($0.event.prID)") }
         return (start, keep, dropped)
     }
 }
 
-/// An automatic run that became an offer because its session ran in Ghostex (`Store.handle`), saved in
-/// `AutomationFile.waitingRuns`: it starts once, on the first poll that finds that session stopped (`AutomationMatcher.resume`).
+/// An automatic run that became an offer because its session was busy in Ghostex (`Store.handle`), saved in
+/// `AutomationFile.waitingRuns`: it starts once, on the first poll that finds that session free (`AutomationMatcher.resume`).
 public struct WaitingRun: Codable, Sendable, Equatable {
     public var automationID: UUID
     public var event: PREvent
     public var sessionID: String
     public var since: Date
-    public init(automationID: UUID, event: PREvent, sessionID: String, since: Date) {
-        (self.automationID, self.event, self.sessionID, self.since) = (automationID, event, sessionID, since)
+    /// `WaitReason` of the last look; nil in a file from before it was saved.
+    public var why: String?
+    public init(automationID: UUID, event: PREvent, sessionID: String, since: Date, why: String? = nil) {
+        (self.automationID, self.event, self.sessionID, self.since, self.why) = (automationID, event, sessionID, since, why)
     }
+
+    public var reason: WaitReason { why.flatMap(WaitReason.init) ?? .unknown }
 
     /// Adds `run`, replacing an older one for the same automation and pull request (the newest event waits).
     public static func adding(_ run: WaitingRun, to list: [WaitingRun]) -> [WaitingRun] {

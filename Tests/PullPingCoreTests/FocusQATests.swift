@@ -324,7 +324,7 @@ final class FocusQATests: QACase {
         let w = WaitingRun(automationID: a.id, event: ev, sessionID: "s", since: t0.addingTimeInterval(120))
         func record(_ id: String, ok: Bool) -> RunRecord { RunRecord(automationID: a.id, prID: pr.id, eventID: id, at: t0.addingTimeInterval(130), ok: ok, detail: "") }
         let now = t0.addingTimeInterval(3600)
-        let r = AutomationMatcher.resume(waiting: [w], running: { _ in false }, prs: [pr.id: pr], automations: [a], runs: [record("e", ok: false)],
+        let r = AutomationMatcher.resume(waiting: [w], session: \.sessionID, state: { _ in .closed }, prs: [pr.id: pr], automations: [a], runs: [record("e", ok: false)],
                                          settingsEnabled: true, paused: false, accounts: [acct], now: now)
         XCTAssertEqual(r.start.map(\.event.id), ["e"], "dropped: \(r.dropped.map(\.1))")
         XCTAssertNil(AutomationMatcher.blocked(a, prID: pr.id, eventID: "e", runs: [record("e", ok: false)], now: now, manual: true))

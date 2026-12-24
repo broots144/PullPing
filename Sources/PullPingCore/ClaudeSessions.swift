@@ -50,5 +50,29 @@ public enum ClaudeSessions {
         return dirs
     }
 
+    /// A live entry of Claude Code's session registry (`<config>/sessions/<pid>.json`).
+    public struct Running: Sendable, Equatable {
+        public var name: String?
+        public var socket: String?
+        public var busy: Bool
+        public init(name: String? = nil, socket: String? = nil, busy: Bool = false) { (self.name, self.socket, self.busy) = (name, socket, busy) }
+    }
+
+    /// The processes that have this session open now, in any terminal. A file left by a process that is gone does not count.
+    // shortcut: a stale file whose pid was reused still counts (a busy one makes a run wait out its day); compare `procStart` if seen.
+    public static func running(sessionID: String, env: [String: String], isAlive: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }) -> [Running] {
+        var seen = Set<Int32>(), found: [Running] = []
+        for config in [env["CLAUDE_CONFIG_DIR"] ?? "", (env["HOME"] ?? NSHomeDirectory()) + "/.claude"] where !config.isEmpty {
+            let folder = config + "/sessions"
+            for file in ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted() where file.hasSuffix(".json") {
+                guard let data = FileManager.default.contents(atPath: folder + "/" + file), let entry = try? JSONDecoder().decode(Entry.self, from: data),
+                      entry.sessionId == sessionID, entry.pid > 0, seen.insert(entry.pid).inserted, isAlive(entry.pid) else { continue }
+                found.append(Running(name: entry.name, socket: entry.messagingSocketPath, busy: entry.status == "busy"))
+            }
+        }
+        return found
+    }
+
+    private struct Entry: Decodable { var pid: Int32; var sessionId: String; var name, status, messagingSocketPath: String? }
     private struct Line: Decodable { var cwd: String? }
 }

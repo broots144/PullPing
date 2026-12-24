@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- An automatic run whose linked session is open and idle no longer waits for you to close it. PullPing starts a new session that asks the old one, through the agent's own session messaging, to take the round; with no messaging or no answer in 3 minutes the new one does it and takes over the link. PullPing never types into the old session. A working session still waits.
+- A re-review rule that resumes the linked session (**My review** approved, commented, changes requested, or changes requested or commented) now starts a new session on a pull request with no linked session.
+
 ### Fixed
+- Re-review rules no longer skip a pull request without a word once its session link is removed.
+- One session linked to several pull requests now takes one automatic run per check instead of one per pull request at once.
+- A pop-up says what a waiting run is waiting for, and a review reminder for it has the run's button.
 - If PullPing quits or your Mac shuts down while the Ko-fi card is open, the card waits two weeks before it can come back. It could return after the next merge or approval of a pull request of yours.
 
 ## [0.14.1] - 2026-12-22

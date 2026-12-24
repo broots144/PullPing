@@ -15,6 +15,8 @@ struct PanelAction {
     var menu: (@MainActor () -> NSMenu)? = nil
     /// A note's button symbol; nil = a gear (Open Settings).
     var symbol: String? = nil
+    /// false: a button that does not keep its pop-up open the way an offer to answer does.
+    var keepsOpen = true
 }
 
 /// A run PullPing started, or failed to start, on a pull request: its pop-up (or group row) shows this line instead of its
@@ -50,6 +52,8 @@ struct RunLine: Equatable {
     var snoozedAt: Date?
     /// A run on it started or failed: shown instead of the buttons (`NotificationPanels.setRun`).
     var run: RunLine?
+    /// An automatic run that has not started, and what it waits for: the "Next:" line.
+    var waiting: String?
 
     init(pr: TrackedPR, events: [PREvent], alert: Bool, account: String?, actions: [PanelAction] = []) {
         self.pr = pr; self.events = events; self.alert = alert; self.account = account; self.actions = actions
@@ -137,7 +141,7 @@ final class NotificationPanels {
     static func isItemPanel(_ prID: String, note: Bool) -> Bool { prID != previewID && prID != digestID && !note }
 
     /// An offer to answer: a Run button (Handle with Agent's buttons don't count).
-    static func hasOffer(_ model: PanelModel) -> Bool { model.actions.contains { !handlerIDs.contains($0.id) } }
+    static func hasOffer(_ model: PanelModel) -> Bool { model.actions.contains { $0.keepsOpen && !handlerIDs.contains($0.id) } }
 
     /// A group row that starts open, like its lone panel would be: a note, an offer to answer, or a fix (changes requested,
     /// CI failed, conflicts).
@@ -206,11 +210,13 @@ final class NotificationPanels {
 
     /// `actions`: Run and Handle with Agent buttons, offers first.
     /// `snoozedAt`: a pop-up snoozed from the pop-up coming back (`Store.tick`).
-    func show(pr: TrackedPR, events: [PREvent], alert: Bool, account: String?, autoHide: Int, actions: [PanelAction] = [], snoozedAt: Date? = nil) {
-        if held({ [weak self] in self?.show(pr: pr, events: events, alert: alert, account: account, autoHide: autoHide, actions: actions, snoozedAt: snoozedAt) }) { return }
+    func show(pr: TrackedPR, events: [PREvent], alert: Bool, account: String?, autoHide: Int, actions: [PanelAction] = [], snoozedAt: Date? = nil,
+              waiting: String? = nil) {
+        if held({ [weak self] in self?.show(pr: pr, events: events, alert: alert, account: account, autoHide: autoHide, actions: actions, snoozedAt: snoozedAt, waiting: waiting) }) { return }
         endPreview()
         if let model = model(showing: pr.id) {
             model.pr = pr
+            model.waiting = waiting
             model.snoozedAt = snoozedAt ?? model.snoozedAt
             // A new reminder replaces the old one: "still waiting" once, not a line per interval.
             if events.contains(where: { $0.kind == .reviewReminder }) { model.events.removeAll { $0.kind == .reviewReminder } }
@@ -237,6 +243,7 @@ final class NotificationPanels {
         }
         let model = PanelModel(pr: pr, events: events, alert: alert, account: account, actions: actions)
         model.snoozedAt = snoozedAt
+        model.waiting = waiting
         if let line = runs[pr.id] { Self.apply(line, to: model) }
         place(model, autoHide: autoHide)
     }
@@ -768,7 +775,7 @@ struct NotificationContent: View {
             who: event.map { [$0.actor == "CI" ? nil : $0.actor, Self.ago($0.at, now: now)].compactMap { $0 }.joined(separator: " · ") },
             context: sentence == nil && said != nil ? event.flatMap { PopupText.context($0, isIssue: pr.isIssue) } : nil,
             detail: sentence ?? said ?? event?.line,
-            next: event.flatMap { PopupText.next($0, reason: lead?.reason, pr: pr) },
+            next: (model.run == nil ? model.waiting : nil) ?? event.flatMap { PopupText.next($0, reason: lead?.reason, pr: pr) },
             highlight: model.me.map { "@" + $0 },
             others: others,
             author: pr.roles.contains(.author) ? "you" : pr.authorLogin.nilIfEmpty,

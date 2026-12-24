@@ -243,8 +243,8 @@ public struct ActivityEntry: Codable, Sendable, Equatable {
         return actor.map { $0.isEmpty || $0 == "CI" ? label : "\(label) · \($0)" } ?? label
     }
 
-    /// "banner, phone", "not shown: muted", "OK", "failed: <error>"; a run not started (`ok` nil): why, e.g. "session is running in
-    /// Ghostex: asked instead".
+    /// "banner, phone", "not shown: muted", "OK", "failed: <error>"; a run not started (`ok` nil): why, e.g. "its linked session is
+    /// working: asked instead".
     public var outcome: String {
         guard kind == .event else { return ok == false ? "failed: \(error ?? "")" : ok == nil ? error ?? "" : "OK" }
         let panel = quiet.map { "not shown: \($0.label)" } ?? self.panel?.rawValue ?? "not shown"

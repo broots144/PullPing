@@ -141,7 +141,8 @@ final class StoreFocusQATests: StoreQACase {
             let store = makeStore(targets: [Self.target("ghostex", .ghostex)])
             let r = rule("Resume rule", linked: true)
             store.mutateAutomationFile { $0.setLink(self.link(store)); $0.automations = [r] }
-            store.runsInGhostex = { _ in running }
+            let state: SessionState = running == nil ? .busy(.unknown) : running == true ? .busy(.working) : .closed
+            store.sessionStates = { ids in Dictionary(uniqueKeysWithValues: ids.map { ($0, state) }) }
             let event = PREvent(id: "e", prID: Self.prID, kind: .reviewRequested, actor: "alice", at: Date(), summary: "", url: nil, isOwn: false)
             let match = AutomationMatcher.Match(automation: store.automationFile.automations[0], pr: pr(store), event: event)
             let before = captured.plans.count
@@ -156,6 +157,81 @@ final class StoreFocusQATests: StoreQACase {
         evidence("given-rule.txt", "auto rule on Ghostex resuming linked codex session thread-1; the Ghostex check answers nil, true, false")
         evidence("then-results.txt", lines.joined(separator: "\n"))
         assertNoFailures()
+    }
+
+    /// An open, idle session is never resumed or typed into: a new one gets the hand-off text before the rule's own prompt, and
+    /// the link stays with the old one.
+    func test_S09_anOpenIdleSessionIsAskedByANewOne() async throws {
+        let store = makeStore(targets: [Self.target("ghostex", .ghostex)])
+        var first = rule("First rule", linked: true), second = rule("Second rule", linked: true)
+        (first.agent, second.agent) = (.claude, .claude)
+        first.prompt = "BARE TASK"  // no placeholders: the hand-off text must not depend on one
+        var old = link(store)
+        old.agent = .claude
+        // Resuming a Claude link needs its transcript; a throwaway config dir holds one.
+        let config = sandbox.appendingPathComponent("claude")
+        let transcripts = config.appendingPathComponent("projects/p")
+        try FileManager.default.createDirectory(at: transcripts, withIntermediateDirectories: true)
+        try Data().write(to: transcripts.appendingPathComponent("thread-1.jsonl"))
+        let before = getenv("CLAUDE_CONFIG_DIR").map { String(cString: $0) }
+        setenv("CLAUDE_CONFIG_DIR", config.path, 1)
+        defer { if let before { setenv("CLAUDE_CONFIG_DIR", before, 1) } else { unsetenv("CLAUDE_CONFIG_DIR") } }
+        store.mutateAutomationFile { $0.setLink(old); $0.automations = [first, second] }
+        store.sessionStates = { ids in Dictionary(uniqueKeysWithValues: ids.map { ($0, .open(Peer(name: "old one", socket: "/tmp/x.sock"))) }) }
+        let event = PREvent(id: "e", prID: Self.prID, kind: .reviewRequested, actor: "alice", at: Date(), summary: "", url: nil, isOwn: false)
+        let matches = store.automationFile.automations.map { AutomationMatcher.Match(automation: $0, pr: pr(store), event: event) }
+        var held = 0
+        let plans = await capture(store) { Task { held = await store.startAutomatic(matches).live.count } }
+        XCTAssertEqual(plans.count, 1)
+        let plan = try XCTUnwrap(plans.first)
+        XCTAssertNil(plan.reuseSessionID)
+        XCTAssertNil(plan.focusRunning)
+        XCTAssertNil(plan.draftLine)
+        XCTAssertFalse(plan.script.contains("--resume"))
+        XCTAssertTrue(plan.promptText.hasPrefix("PullPing (hand-off):"))
+        XCTAssertTrue(plan.promptText.hasSuffix("BARE TASK"))
+        for part in ["name \"old one\"", "session id thread-1", "uds:/tmp/x.sock", "3 minutes", "thread-1.jsonl", "do nothing the task below says"] { XCTAssertTrue(plan.promptText.contains(part), part) }
+        XCTAssertEqual(store.automationStore.load().link(for: pr(store).repo, number: pr(store).number)?.sessionID, "thread-1")
+        XCTAssertEqual(held, 0, "the run just started covers the second rule on the same pull request")
+        XCTAssertTrue(store.automationStore.load().waitingRuns.isEmpty)
+        assertNoFailures()
+    }
+
+    func test_S11_aReReviewRuleWithNoLinkStartsANewSessionAndLinksIt() async throws {
+        let store = makeStore(targets: [Self.target("ghostex", .ghostex)])
+        var r = rule("Re-review", linked: true)
+        r.myReview = .commented
+        r.agent = .claude
+        store.mutateAutomationFile { $0.automations = [r] }
+        store.sessionStates = { ids in XCTAssertEqual(ids, [], "no linked session to ask about"); return [:] }
+        XCTAssertNil(store.runBlocked(store.automationFile.automations[0], pr(store)))
+        let event = PREvent(id: "e", prID: Self.prID, kind: .reviewRequested, actor: "alice", at: Date(), summary: "", url: nil, isOwn: false)
+        let match = AutomationMatcher.Match(automation: store.automationFile.automations[0], pr: pr(store), event: event)
+        let plans = await capture(store) { Task { _ = await store.startAutomatic([match]) } }
+        XCTAssertEqual(plans.count, 1)
+        XCTAssertNil(plans.first?.reuseSessionID)
+        XCTAssertFalse(plans.first?.promptText.contains("PullPing (hand-off)") ?? true)
+        let linked = store.automationStore.load().link(for: pr(store).repo, number: pr(store).number)
+        XCTAssertNotNil(linked)
+        XCTAssertEqual(linked?.cwd, plans.first?.cwd)
+        assertNoFailures()
+    }
+
+    func test_S10_aReminderOffersTheWaitingRunAndSaysWhatItWaitsFor() {
+        let store = makeStore(targets: [Self.target("ghostex", .ghostex)])
+        let r = rule("Resume rule", linked: true)
+        let event = PREvent(id: "e", prID: Self.prID, kind: .reviewRequested, actor: "alice", at: Date(), summary: "", url: nil, isOwn: false)
+        store.mutateAutomationFile { file in
+            file.setLink(self.link(store))
+            file.automations = [r]
+            file.waitingRuns = [WaitingRun(automationID: r.id, event: event, sessionID: "thread-1", since: Date(), why: WaitReason.working.rawValue)]
+        }
+        let reminder = Reminders.event(for: pr(store), now: Date())
+        let shown = store.agentButtons(pr(store), events: [reminder], offers: [], live: [], now: Date())
+        XCTAssertEqual(shown.actions.map(\.title), ["Go to Session"])
+        XCTAssertEqual(shown.actions.map(\.keepsOpen), [false])
+        XCTAssertEqual(shown.waiting, "Waiting to run Resume rule: its linked session is working")
+        XCTAssertTrue(store.agentButtons(pr(store), events: [event], offers: [], live: [], now: Date()).actions.isEmpty)
     }
 
     /// Four more ask-mode rules than a pop-up has room for are fine: the builder is called directly, no panel shows.

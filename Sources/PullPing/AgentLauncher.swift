@@ -118,9 +118,20 @@ enum AgentLauncher {
         return ghostex(GhostexSessions.focusRunning(sessionID: sessionID, agent: agent), environment: environment, runner: runner).map(GhostexSessions.focused) == true
     }
 
-    /// Does an automatic run's session run in Ghostex now? Looks only (`ghostex sessions`), never focuses; nil when Ghostex could
-    /// not be asked.
-    static func runsInGhostex(sessionID: String) async -> Bool? { await runningInGhostex(sessionIDs: [sessionID]).map { $0.contains(sessionID) } }
+    /// The state of each of these sessions, from one `ghostex sessions --full` and Claude Code's registry (looks only, never
+    /// focuses or types).
+    static func sessionStates(_ ids: [String]) async -> [String: SessionState] {
+        guard !ids.isEmpty else { return [:] }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let environment = LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment)
+                let listed = ask(GhostexSessions.details, environment: environment, runner: processRunner(runsDir: runsDir), read: GhostexSessions.activity)
+                continuation.resume(returning: Dictionary(ids.map { id in
+                    (id, SessionState.of(id, listed: listed, running: ClaudeSessions.running(sessionID: id, env: environment)))
+                }, uniquingKeysWith: { a, _ in a }))
+            }
+        }
+    }
 
     /// The links' session ids that run in Ghostex now, from one `ghostex sessions` (`SessionCleanup` keeps them); none without Ghostex.
     static func runningInGhostex(_ links: [SessionLink]) async -> Set<String> { await runningInGhostex(sessionIDs: links.map(\.sessionID)) ?? [] }

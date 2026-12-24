@@ -302,7 +302,7 @@ final class AutomationMatcherTests: XCTestCase {
     func resume(_ waiting: [WaitingRun], running: Set<String> = [], prs: [TrackedPR]? = nil, automations: [Automation], runs: [RunRecord] = [],
                 paused: Bool = false, now: Date = t0.addingTimeInterval(3600))
                 -> (start: [AutomationMatcher.Match], keep: [WaitingRun], dropped: [(WaitingRun, String)]) {
-        AutomationMatcher.resume(waiting: waiting, running: { running.contains($0.sessionID) },
+        AutomationMatcher.resume(waiting: waiting, session: \.sessionID, state: { running.contains($0) ? .busy(.working) : .closed },
                                  prs: Dictionary(uniqueKeysWithValues: (prs ?? [pr()]).map { ($0.id, $0) }), automations: automations, runs: runs,
                                  settingsEnabled: true, paused: paused, accounts: [account], now: now)
     }
@@ -312,7 +312,7 @@ final class AutomationMatcherTests: XCTestCase {
         let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
         let still = resume([w], running: ["sess-1"], automations: [a])
         XCTAssertTrue(still.start.isEmpty)
-        XCTAssertEqual(still.keep, [w])
+        XCTAssertEqual(still.keep.map(\.why), ["working"])
         let stopped = resume([w], automations: [a])
         XCTAssertEqual(stopped.start.map(\.event.id), ["IC_1"])
         XCTAssertTrue(stopped.keep.isEmpty)  // one retry: it leaves the list when it starts
@@ -324,10 +324,58 @@ final class AutomationMatcherTests: XCTestCase {
     func testWaitingRunKeepsWhenGhostexCannotBeAsked() {
         let a = rule(mode: .auto)
         let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
-        let result = AutomationMatcher.resume(waiting: [w], running: { _ in nil }, prs: ["PR_1": pr()], automations: [a], runs: [],
+        let result = AutomationMatcher.resume(waiting: [w], session: \.sessionID, state: { _ in .busy(.unknown) }, prs: ["PR_1": pr()], automations: [a], runs: [],
                                               settingsEnabled: true, paused: false, accounts: [account], now: t0.addingTimeInterval(3600))
         XCTAssertTrue(result.start.isEmpty)
-        XCTAssertEqual(result.keep, [w])
+        XCTAssertEqual(result.keep.map(\.why), ["unknown"])
+    }
+
+    func testAnOpenIdleSessionIsHandedOff() {
+        let a = rule(mode: .auto)
+        let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
+        let result = AutomationMatcher.resume(waiting: [w], session: \.sessionID, state: { _ in .open(Peer(name: "old")) }, prs: ["PR_1": pr()],
+                                              automations: [a], runs: [], settingsEnabled: true, paused: false, accounts: [account],
+                                              now: t0.addingTimeInterval(3600))
+        XCTAssertEqual(result.start.map(\.handOff), [Peer(name: "old")])
+        XCTAssertTrue(result.keep.isEmpty)
+    }
+
+    /// One session linked to several pull requests takes one run at a time; a second rule on the same pull request is covered.
+    func testOneStartPerSession() {
+        let a = rule(mode: .auto)
+        var b = rule([.comment], mode: .auto)
+        b.name = "Other"
+        let waits = [WaitingRun(automationID: a.id, event: event("IC_1"), sessionID: "s", since: t0.addingTimeInterval(120)),
+                     WaitingRun(automationID: a.id, event: event("IC_2", prID: "PR_2"), sessionID: "s", since: t0.addingTimeInterval(120)),
+                     WaitingRun(automationID: b.id, event: event("IC_3"), sessionID: "s", since: t0.addingTimeInterval(120))]
+        let result = resume(waits, prs: [pr(), pr("PR_2", number: 13)], automations: [a, b])
+        XCTAssertEqual(result.start.map(\.event.id), ["IC_1"])
+        XCTAssertEqual(result.keep.map(\.event.id), ["IC_2"])
+        XCTAssertEqual(result.keep.map(\.why), ["turn"])
+        XCTAssertEqual(result.dropped.map(\.1), ["a run starting now on this pull request covers it"])
+    }
+
+    /// The cause of silent re-reviews: a rule that resumes the linked session fit nothing once the link was gone.
+    func testAReReviewRuleWithNoLinkedSessionStartsANewOne() {
+        var after = rule([.reviewRequested], mode: .auto), approved = rule([.newCommits], mode: .auto), comments = rule([.newCommits], mode: .auto)
+        (after.sessionID, after.myReview) = (Automation.linkedSession, .notApproved)
+        (approved.sessionID, approved.myReview) = (Automation.linkedSession, .approved)
+        comments.sessionID = Automation.linkedSession  // not a re-review rule: still skipped
+        var commented = pr(mine: false), accepted = pr("PR_2", number: 13, mine: false)
+        commented.myReview = MyReview(state: "COMMENTED", commitOID: "a", submittedAt: t0)
+        accepted.myReview = MyReview(state: "APPROVED", commitOID: "a", submittedAt: t0)
+        let result = plan([event("rr", .reviewRequested), event("head:b", prID: "PR_2", .newCommits)], [commented, accepted], [after, approved, comments])
+        XCTAssertEqual(Set(result.auto.map(\.automation.id)), [after.id, approved.id])
+        // A waiting run whose link was removed starts too, whatever the old session does.
+        let w = WaitingRun(automationID: approved.id, event: event("head:b", prID: "PR_2", .newCommits), sessionID: "gone", since: t0.addingTimeInterval(120))
+        XCTAssertEqual(resume([w], running: ["gone"], prs: [accepted], automations: [approved]).start.count, 1)
+    }
+
+    func testAWaitingRunSaysTheLinkIsGone() {
+        var a = rule(mode: .auto)
+        a.sessionID = Automation.linkedSession
+        let w = WaitingRun(automationID: a.id, event: event(), sessionID: "gone", since: t0.addingTimeInterval(120))
+        XCTAssertEqual(resume([w], automations: [a]).dropped.map(\.1), ["the pull request has no linked session any more"])
     }
 
     func testAStartedWaitingRunClaimsItsPullRequestInThisPollsPlan() {
@@ -361,7 +409,7 @@ final class AutomationMatcherTests: XCTestCase {
         let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
         let earlier = RunRecord(automationID: a.id, prID: "PR_1", eventID: "IC_0", at: t0.addingTimeInterval(100), ok: true, detail: "")
         let now = earlier.at.addingTimeInterval(AutomationMatcher.cooldown - 1)
-        XCTAssertEqual(resume([w], automations: [a], runs: [earlier], now: now).keep, [w])
+        XCTAssertEqual(resume([w], automations: [a], runs: [earlier], now: now).keep.map(\.why), ["cooldown"])
         XCTAssertEqual(resume([w], automations: [a], runs: [earlier], now: now.addingTimeInterval(2)).start.count, 1)
     }
 

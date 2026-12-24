@@ -310,8 +310,7 @@ its line says.
 dictionary (macOS asks once to let PullPing control Ghostty); Ghostex through `ghostex create-session --start` in the Ghostex project that holds the folder, and with Open & Show the new session comes to the front.
 Resuming a session that is already open in Ghostex focuses it with Open & Show (newer Ghostex shows a "switch to session" notice instead) rather than starting a second copy, and sends it one line,
 `PullPing: there is new activity on this pull request. Read <prompt file>, recheck the pull request and act on it.`
-(a busy session queues it); an automatic run never does that, it asks with
-**Go to Session** and waits, then starts once that session is closed. When Ghostex does not answer whether the session is open, PullPing asks it once more and then starts no second copy: a click says that Ghostex did not answer, and an automatic run asks you and waits. Terminal, iTerm2, Ghostty and custom commands can't find the window that holds a session, so a resume
+(a busy session queues it). An automatic run never focuses a session and never types into one. When the linked session is open and not working, PullPing starts a new session that asks it, through the agent's own session messaging (Claude Code's SendMessage), to take this round; with no messaging, or no answer in 3 minutes, the new session does it, reads the old transcript for context and takes over the link. When the session is working, the run asks you (**Go to Session**), the pop-up says what it is waiting for, and it starts once the session is free (dropped after a day). A session linked to several pull requests takes one run per check. When Ghostex does not answer whether the session is open, PullPing asks it once more and then starts no second copy: a click says that Ghostex did not answer, and an automatic run asks you and waits. Terminal, iTerm2, Ghostty and custom commands can't find the window that holds a session, so a resume
 there always opens a new one. Only installed apps are
 offered; an entry whose app is gone shows "(not installed)" and its runs fail with that message. For any other terminal
 (WezTerm, kitty, Alacritty, cmux, …) add an entry with **Custom command** and write the launch line with `{script}`,
@@ -349,7 +348,7 @@ wins (a Ghostex coordinator session can't link itself, only its threads). Claude
 the session's transcript (`~/.claude/projects`, or `$CLAUDE_CONFIG_DIR`), not the agent's current directory; `--cwd`
 overrides it. Codex resumes by id (`--agent codex --session <thread id>`). A rule can resume the linked session too:
 choose **The pull request's linked session** in its editor (`--session linked`); it then runs only on pull requests
-with a link. Links show in **Settings → Automations → Linked Sessions** and in the main window's detail
+with a link. A re-review rule (**My review** set to approved, commented, changes requested, or changes requested or commented) starts a new session where there is no link. Links show in **Settings → Automations → Linked Sessions** and in the main window's detail
 (`pullping session list|show|rm`), and are dropped an hour after the pull request is merged or closed, a day after it
 stops being tracked, and 30 days after they were set. **Clean up session links of finished pull requests** (on by
 default, after 14 days) also drops, once a day, the links of merged or closed pull requests PullPing no longer tracks,

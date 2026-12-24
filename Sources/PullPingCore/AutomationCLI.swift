@@ -112,7 +112,8 @@ public enum AutomationCLI {
           --pr <url | owner/repo#n>           hooks only; required on add
           --session <id> | linked             hooks: resume this session (Claude Code: $CLAUDE_CODE_SESSION_ID; Codex: the
                                               thread id) and link it to the pull request. linked (rules too): the pull
-                                              request's linked session (pullping session), skipped where there is none.
+                                              request's linked session (pullping session), skipped where there is none
+                                              (a rule with --my-review other than none starts a new session there).
                                               Without it a new session starts; edit: "" = new session
           --expires <days>                    hooks only, 1 to 365; default 14
           --enable | --disable                default enabled

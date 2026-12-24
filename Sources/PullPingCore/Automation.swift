@@ -352,6 +352,9 @@ extension Automation {
     /// `sessionID` value meaning "the pull request's linked session" (rules and hooks).
     public static let linkedSession = "linked"
     public var usesLinkedSession: Bool { sessionID == Automation.linkedSession }
+    /// A linked-session rule that waits for my own earlier review (a re-review rule) still has work on a pull request with no
+    /// linked session: it starts a new one there.
+    public var startsNewWithoutLink: Bool { usesLinkedSession && myReview != nil && myReview != .notReviewed }
     /// The handler keeps one id: Recent Runs and `pullping runs` stay stable across edits.
     public static let handlerID = UUID(uuidString: "00000000-0000-4000-8000-00000000AC71")!
     /// The panel's Resume Session button (New Session uses `handlerID`).
@@ -632,7 +635,11 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         a.customCommand = t.customCommand
         let note = missing ? " (Open With target \(picked ?? a.target ?? "") is gone; used \(t.name))" : ""
         guard a.usesLinkedSession else { return (a, nil, note, t) }
-        guard let link = link(for: repo, number: number) else { throw LaunchError.noLinkedSession }
+        guard let link = link(for: repo, number: number) else {
+            guard a.startsNewWithoutLink else { throw LaunchError.noLinkedSession }
+            a.sessionID = nil
+            return (a, nil, note, t)
+        }
         if link.agent != a.agent { a.agentCommand = "" }
         a.agent = link.agent
         a.sessionID = link.sessionID
