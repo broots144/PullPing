@@ -21,8 +21,8 @@ final class GitHubClientTests: XCTestCase {
                        .missingPermission("Contents"))
         XCTAssertEqual(GitHubClient.status(response(200), errors: [GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by personal access token")], hasData: true),
                        .missingPermission(""))
-        // CI is below the commit, but Contents does not cover it. A named permission wins over an unnamed one.
-        let ci = GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by personal access token", path: ["nodes", "commits", "nodes", "commit", "statusCheckRollup"])
+        // CI is not code access, so Contents does not cover it. A named permission wins over an unnamed one.
+        let ci = GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by personal access token", path: ["nodes", "statusCheckRollup"])
         let commit = GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by personal access token", path: ["nodes", "commits", "nodes", "commit"])
         XCTAssertEqual(GitHubClient.status(response(200), errors: [ci], hasData: true), .missingPermission(""))
         XCTAssertEqual(GitHubClient.status(response(200), errors: [ci, commit], hasData: true), .missingPermission("Contents"))
@@ -38,7 +38,7 @@ final class GitHubClientTests: XCTestCase {
     func testPermissionWarningAcrossRequests() async throws {
         let denied = "Resource not accessible by integration"
         let contents = #"{"type":"FORBIDDEN","message":"\#(denied)","path":["nodes",0,"commits","nodes",0,"commit"]}"#
-        let unnamed = #"{"type":"FORBIDDEN","message":"\#(denied)","path":["nodes",0,"commits","nodes",0,"commit","statusCheckRollup"]}"#
+        let unnamed = #"{"type":"FORBIDDEN","message":"\#(denied)","path":["nodes",0,"statusCheckRollup"]}"#
         let sso = #"{"type":"FORBIDDEN","message":"Resource protected by organization SAML enforcement."}"#
         let namedWarning = AccountStatus.missingPermission("Contents")
         let sequences: [[(error: String, warning: AccountStatus)]] = [

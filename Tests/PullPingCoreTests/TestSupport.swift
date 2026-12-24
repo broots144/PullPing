@@ -120,7 +120,7 @@ func prNode(_ id: String, number: Int, author: String = "dana", updatedAt: Date,
       "updatedAt": "\#(iso(updatedAt))", "headRefOid": "\#(head)", "baseRefName": "main", "body": "", "reviewDecision": null, "mergeStateStatus": "\#(mergeState)",
       "author": { "login": "\#(author)" }, "repository": { "nameWithOwner": "octo-org/widgets" },
       "assignees": { "nodes": [] }, "reviewRequests": { "nodes": [\#(reviewRequests)] }, "latestReviews": { "nodes": [] },
-      "commits": { "nodes": [ { "commit": { "oid": "\#(head)", "author": { "user": { "login": "\#(author)" } }, "statusCheckRollup": \#(rollup) } } ] },
+      "commits": { "nodes": [ { "commit": { "oid": "\#(head)", "author": { "user": { "login": "\#(author)" } } } } ] }, "statusCheckRollup": \#(rollup),
       "timelineItems": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [\#(timeline)] } }
     """#
 }

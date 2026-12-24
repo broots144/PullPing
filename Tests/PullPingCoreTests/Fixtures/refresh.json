@@ -19,14 +19,14 @@
           { "author": { "login": "bob" }, "state": "CHANGES_REQUESTED", "submittedAt": "2026-10-29T09:20:00Z", "url": "https://github.com/octo-org/widgets/pull/1#pullrequestreview-2" }
         ] },
         "commits": { "nodes": [ { "commit": {
-          "oid": "abc1234def5678", "committedDate": "2026-10-29T08:00:00Z", "author": { "user": { "login": "dana" }, "name": "Dana" },
-          "statusCheckRollup": { "state": "FAILURE", "contexts": { "nodes": [
-            { "__typename": "CheckRun", "name": "build", "conclusion": "SUCCESS", "status": "COMPLETED", "detailsUrl": "https://github.com/octo-org/widgets/actions/runs/1" },
-            { "__typename": "CheckRun", "name": "lint", "conclusion": null, "status": "IN_PROGRESS", "detailsUrl": null },
-            { "__typename": "CheckRun", "name": "docs", "conclusion": "SKIPPED", "status": "COMPLETED", "detailsUrl": null },
-            { "__typename": "StatusContext", "context": "ci/legacy", "state": "ERROR", "targetUrl": "https://ci.example.com/1" }
-          ] } }
+          "oid": "abc1234def5678", "committedDate": "2026-10-29T08:00:00Z", "author": { "user": { "login": "dana" }, "name": "Dana" }
         } } ] },
+        "statusCheckRollup": { "state": "FAILURE", "contexts": { "nodes": [
+          { "__typename": "CheckRun", "name": "build", "conclusion": "SUCCESS", "status": "COMPLETED", "detailsUrl": "https://github.com/octo-org/widgets/actions/runs/1" },
+          { "__typename": "CheckRun", "name": "lint", "conclusion": null, "status": "IN_PROGRESS", "detailsUrl": null },
+          { "__typename": "CheckRun", "name": "docs", "conclusion": "SKIPPED", "status": "COMPLETED", "detailsUrl": null },
+          { "__typename": "StatusContext", "context": "ci/legacy", "state": "ERROR", "targetUrl": "https://ci.example.com/1" }
+        ] } },
         "timelineItems": {
           "pageInfo": { "hasNextPage": false, "endCursor": "t-1" },
           "nodes": [

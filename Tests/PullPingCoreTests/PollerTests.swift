@@ -86,7 +86,7 @@ final class PollerTests: XCTestCase {
         let refused = try XCTUnwrap(store.state.prs["PR_1"])
         XCTAssertEqual(refused.title, "PR 1")
         XCTAssertEqual(refused.headOID, "aaa1111")
-        XCTAssertEqual(refused.ci, .none)
+        XCTAssertEqual(refused.ci, .pending)  // on the pull request, not the refused commit
         let next = await poller.pollAll(accounts: [account], reason: .timer)
         XCTAssertNotNil(next.results[account.id])  // not held back
     }

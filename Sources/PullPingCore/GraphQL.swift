@@ -38,10 +38,10 @@ enum GraphQL {
           latestReviews(first: 20) { nodes { author { login } state submittedAt url commit { oid } } }
           latestOpinionatedReviews(first: 20) { nodes { author { login } state submittedAt commit { oid } } }
           viewerLatestReview { author { login } state submittedAt commit { oid } }
-          commits(last: 1) { nodes { commit { oid committedDate author { user { login } name }
-            statusCheckRollup { state contexts(first: 30) { nodes { __typename
-              ... on CheckRun { name conclusion status detailsUrl }
-              ... on StatusContext { context state targetUrl } } } } } } }
+          commits(last: 1) { nodes { commit { oid committedDate author { user { login } name } } } }
+          statusCheckRollup { state contexts(first: 30) { nodes { __typename
+            ... on CheckRun { name conclusion status detailsUrl }
+            ... on StatusContext { context state targetUrl } } } }
           timelineItems(first: 50, since: $since, after: $after, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, REVIEW_DISMISSED_EVENT, RENAMED_TITLE_EVENT, LABELED_EVENT, UNLABELED_EVENT]) {
             pageInfo { hasNextPage endCursor }
             nodes { __typename
@@ -194,11 +194,10 @@ struct RawPR: Decodable {
     struct CommitNode: Decodable { var commit: Commit }
     struct Commit: Decodable {
         struct Author: Decodable { var user: Login?; var name: String? }
-        struct Rollup: Decodable { var state: String; var contexts: Nodes<Context> }
         var oid: String
         var author: Author?
-        var statusCheckRollup: Rollup?
     }
+    struct Rollup: Decodable { var state: String; var contexts: Nodes<Context> }
     struct Context: Decodable {
         var __typename: String
         var name: String?, conclusion: String?, detailsUrl: String?  // CheckRun
@@ -262,6 +261,8 @@ struct RawPR: Decodable {
     var isInMergeQueue: Bool?
     var autoMergeRequest: AutoMergeRequest?
     var commits: Nodes<CommitNode>?
+    /// Read from the pull request, not its commit: commits on private repositories need Contents: Read.
+    var statusCheckRollup: Rollup?
     var timelineItems: Timeline
     // Issue only.
     var issueState: String?

@@ -46,6 +46,28 @@ final class GraphQLDecodingTests: XCTestCase {
         XCTAssertNil(client.warning)
     }
 
+    /// A read-only GitHub App without Contents is refused the commit of a private repository. CI is on the pull request, so it still shows.
+    func testCIWithoutAccessToTheCommit() async throws {
+        let node = prNode("PR_1", number: 1, updatedAt: t0, ci: "FAILURE")
+            .replacingOccurrences(of: #""contexts": { "nodes": [] }"#, with: #""contexts": { "nodes": [ { "__typename": "CheckRun", "name": "build", "conclusion": "FAILURE" } ] }"#)
+        var pr = try JSONSerialization.jsonObject(with: Data(node.utf8)) as! [String: Any]
+        pr["commits"] = ["nodes": [NSNull()]]
+        let reply: [String: Any] = ["data": ["nodes": [pr]], "errors": [["type": "FORBIDDEN", "path": ["nodes", 0, "commits", "nodes", 0, "commit"], "message": "Resource not accessible by integration"]]]
+        let (client, _) = client(["Refresh": try JSONSerialization.data(withJSONObject: reply)])
+        let snapshots = try await client.refresh(["PR_1"], since: nil)
+        let s = try XCTUnwrap(snapshots.first)
+        XCTAssertEqual(s.ci, .failure)
+        XCTAssertEqual(s.checks.map(\.name), ["build"])
+        XCTAssertNil(s.headAuthorLogin)
+        XCTAssertEqual(client.warning, .missingPermission("Contents"))
+    }
+
+    /// Below the commit, GitHub refuses CI to a token without Contents.
+    func testRefreshReadsCIFromThePullRequest() {
+        XCTAssertTrue(GraphQL.refresh.contains("commits(last: 1) { nodes { commit { oid committedDate author { user { login } name } } } }\n"))
+        XCTAssertTrue(GraphQL.refresh.contains("statusCheckRollup {"))
+    }
+
     func testRefreshDecodesAllUnionCasesAndUsesPartialData() async throws {
         let (client, transport) = client(["Refresh": fixture("refresh")])
         let since = Date(timeIntervalSince1970: 1_800_000_000)

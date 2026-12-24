@@ -50,8 +50,8 @@ extension GitHubClient {
         s.defaultBranch = raw.repository.defaultBranchRef?.name
         let commit = raw.commits?.items.first?.commit
         s.headAuthorLogin = commit?.author?.user?.login ?? commit?.author?.name
-        s.ci = CIState(rollup: commit?.statusCheckRollup?.state)
-        s.checks = commit?.statusCheckRollup?.contexts.items.map { c in
+        s.ci = CIState(rollup: raw.statusCheckRollup?.state)
+        s.checks = raw.statusCheckRollup?.contexts.items.map { c in
             c.__typename == "CheckRun"
                 ? CheckSummary(name: c.name ?? "", state: CIState(conclusion: c.conclusion), url: c.detailsUrl.flatMap(URL.init(string:)))
                 : CheckSummary(name: c.context ?? "", state: CIState(rollup: c.state), url: c.targetUrl.flatMap(URL.init(string:)))

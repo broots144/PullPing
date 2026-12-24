@@ -130,11 +130,9 @@ public final class GitHubClient {
     }
 
     /// The permission a "Resource not accessible" error points at, "" when the path does not say.
-    /// Commits (`commits`, `commit`) on private repositories need Contents: Read. CI (`statusCheckRollup`) is below them but
-    /// needs other permissions, and the error does not say which.
+    /// Commits (`commits`, `commit`) on private repositories need Contents: Read.
     static func permission(_ error: GraphQLError) -> String {
         let path = error.path ?? []
-        if path.contains("statusCheckRollup") { return "" }
         if path.contains("commits") || path.contains("commit") { return "Contents" }
         return ""
     }
