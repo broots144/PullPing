@@ -137,6 +137,26 @@ final class StacksTests: XCTestCase {
         XCTAssertTrue(held.isEmpty)
     }
 
+    /// A run the cooldown holds, whose pull request then gets another one on top: only the stack's run happens.
+    func testAHeldRunJoinsTheStackItsPullRequestBecamePartOf() {
+        let prs = stack(2), sessions = links(prs)
+        let ran = RunRecord(automationID: approved.id, prID: "s1", eventID: "old", at: t0, ok: true, detail: "")
+        func plan(_ events: [PREvent], _ prs: [TrackedPR], queue: [QueuedRun], at now: Date) -> (auto: [AutomationMatcher.Match], queued: [QueuedRun]) {
+            let result = AutomationMatcher.plan(events: events, prs: byID(prs), automations: [after, approved], runs: [ran], settingsEnabled: true, paused: false,
+                                                accounts: [account], now: now, sessions: sessions, queue: queue, stacked: Set(Stacks.keys(byID(prs)).keys))
+            return (result.auto, result.queued)
+        }
+        let alone = plan(push([prs[0]], at: t0.addingTimeInterval(300)), [prs[0]], queue: [], at: t0.addingTimeInterval(300))
+        XCTAssertTrue(alone.auto.isEmpty)
+        XCTAssertEqual(alone.queued.map(\.event.prID), ["s1"])
+        let joined = plan(push([prs[1]], at: t0.addingTimeInterval(400)), prs, queue: alone.queued, at: t0.addingTimeInterval(400))
+        XCTAssertTrue(joined.queued.isEmpty)
+        XCTAssertEqual(Set(joined.auto.map(\.pr.id)), ["s1", "s2"], "both go to the stack's queue (`Store.handle`)")
+        let held = joined.auto.map { WaitingRun(automationID: $0.automation.id, event: $0.event, sessionID: "", since: t0.addingTimeInterval(400)) }
+        XCTAssertTrue(release(held, prs, runs: [ran], sessions: sessions, at: t0.addingTimeInterval(590)).start.isEmpty, "the cooldown counts there too")
+        XCTAssertEqual(release(held, prs, runs: [ran], sessions: sessions, at: t0.addingTimeInterval(601)).start.map(\.also.count), [1])
+    }
+
     func testABusySessionHoldsTheStackAndAnIdleOneIsHandedOff() {
         let prs = stack(3), sessions = links(prs)
         let held = poll(push(prs, at: t0), prs, held: [], runs: [], sessions: sessions, at: t0).held

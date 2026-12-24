@@ -531,7 +531,8 @@ An automation lets an event on GitHub start a process on your Mac, so PullPing k
   your account (your own merge, close, reopen or draft change can, so "when I merge it" works). A commit made under
   another git identity, or cherry-picked, looks like someone else's push, so once an automation has started an agent on
   a pull request, new commits there only offer it again. An automation never starts twice for the same event (a failed start does not count), never
-  automatically again on the same pull request within 10 minutes or after 3 failed starts there, at most its number of
+  automatically again on the same pull request within 10 minutes (what happens there in that time starts one run on the
+  first check after it, unless a run already covered that commit) or after 3 failed starts there, at most its number of
   successful runs per pull request, and at most 3 automatic starts per check (setting `autoRunsPerPoll`); the rest
   queue and start on the next checks.
 - **Agents' automations show.** Automations written by agents are marked CLI in Settings, and the first time one is

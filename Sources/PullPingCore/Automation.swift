@@ -481,7 +481,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     public var scenarioPrompts: [String: String] = [:]
     /// Settings → Automations → Background Runs (`pullping background`): off by default.
     public var background = BackgroundSettings()
-    /// Automatic runs past the per-poll budget, started on later polls (`AutomationMatcher.plan`).
+    /// Automatic runs past the per-poll budget or inside the cooldown, started on later polls (`AutomationMatcher.plan`).
     @KeepsUnknown public var queuedRuns: [QueuedRun] = []
     /// Automatic runs whose session ran in Ghostex, started once it stops (`AutomationMatcher.resume`).
     @KeepsUnknown public var waitingRuns: [WaitingRun] = []

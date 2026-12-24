@@ -464,7 +464,13 @@ final class Store {
                                           sessions: automationFile.sessions, background: automationFile.background.enabled,
                                           queue: automationFile.queuedRuns, budget: settings.autoRunsPerPoll, started: resumed, stacked: stacks)
         let wasQueued = Set(automationFile.queuedRuns.map { "\($0.event.prID)|\($0.event.id)" })
-        saveQueue(plan.queued, started: plan.auto)
+        saveQueue(plan.queued, logged: plan.auto + plan.limited + plan.skipped.map { $0.0 })
+        record(plan.skipped.map { m, why in
+            var entry = ActivityEntry(run: m.automation, pr: m.pr, account: account(m.pr.accountID)?.login ?? "", event: m.event.kind, error: nil, at: Date())
+            entry.ok = nil
+            entry.error = "not started: \(why)"
+            return entry
+        })
         record(plan.limited.map { m in
             var entry = ActivityEntry(run: m.automation, pr: m.pr, account: account(m.pr.accountID)?.login ?? "", event: m.event.kind, error: nil, at: Date())
             entry.ok = nil
@@ -625,17 +631,21 @@ final class Store {
     }
 
     /// Saves the run queue before any launch (a queued run that starts now leaves it, so it can't start twice) and logs
-    /// each run that joins the queue, and each that leaves it without starting.
-    private func saveQueue(_ queue: [QueuedRun], started: [AutomationMatcher.Match]) {
+    /// each run that joins the queue, and each that leaves it without starting. `logged`: the ones that started or have their
+    /// own line.
+    private func saveQueue(_ queue: [QueuedRun], logged: [AutomationMatcher.Match]) {
         let old = automationFile.queuedRuns
         guard queue != old else { return }
         automationStore.mutate { $0.queuedRuns = queue }
         automationFile.queuedRuns = queue
         func key(_ q: QueuedRun) -> String { "\(q.automationID)|\(q.event.prID)|\(q.event.id)" }
-        let (was, now) = (Set(old.map(key)), Set(queue.map(key)))
-        let ran = Set(started.map { key(QueuedRun(automationID: $0.automation.id, event: $0.event)) })
-        let joined = queue.filter { !was.contains(key($0)) }.map { ($0, "queued: over \(max(1, settings.autoRunsPerPoll)) automatic runs this poll (setting autoRunsPerPoll); starts on a later poll") }
-        let left = old.filter { !now.contains(key($0)) && !ran.contains(key($0)) }.map { ($0, "queued run dropped: no longer matches or may not run (rule off, already ran, pull request muted or gone)") }
+        // A newer event replaced it: still one run, not a dropped one.
+        func replaced(_ q: QueuedRun) -> Bool { queue.contains { $0.automationID == q.automationID && $0.event.prID == q.event.prID } }
+        let ran = Set(logged.map { key(QueuedRun(automationID: $0.automation.id, event: $0.event)) })
+        let new = queue.filter { q in !old.contains { key($0) == key(q) && ($0.until == nil) == (q.until == nil) } }
+        let joined = new.map { q in (q, q.until.map { "waits until \($0.formatted(date: .omitted, time: .shortened)): this rule ran here less than \(Int(AutomationMatcher.cooldown / 60)) minutes ago" }
+            ?? "queued: over \(max(1, settings.autoRunsPerPoll)) automatic runs this poll (setting autoRunsPerPoll); starts on a later poll") }
+        let left = old.filter { !replaced($0) && !ran.contains(key($0)) }.map { ($0, "queued run dropped: no longer matches or may not run (rule off, already ran, pull request muted or gone)") }
         record((joined + left).compactMap { q, text in
             guard let pr = tracked.prs[q.event.prID], let a = automationFile.automations.first(where: { $0.id == q.automationID }) else { return nil }
             var entry = ActivityEntry(run: a, pr: pr, account: account(pr.accountID)?.login ?? "", event: q.event.kind, error: nil, at: Date())

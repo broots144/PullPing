@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Review reminders slow down to one a day for a pull request whose current head commit one of your review rules already started an agent on, stack runs included. A review that found nothing new posts nothing, so the request stayed and the reminder came back every hour. New commits, a new review request or a new comment bring back the usual interval, and the pull request stays in every list and count.
 
 ### Fixed
+- A push, review request or comment within 10 minutes of a rule's last run on the same pull request no longer gets lost. The run waits and starts once, on the first check after the 10 minutes, for the newest commit; several events in that time become one run. Activity says until when it waits. It is dropped, with a line in Activity, if the pull request was closed, merged or muted, the rule no longer matches, or a run already covered that commit. Your own comments and reviews never queue a run.
 - An automatic run stopped by its rule's runs per pull request no longer goes unnoticed: Activity has a line for each, and one notification per pull request and rule says the limit was reached, with **Run Anyway** and **Open Settings**.
 - Runs per pull request no longer starts over on an open pull request once 500 newer runs have pushed its runs out of the history.
 - Re-review rules no longer skip a pull request without a word once its session link is removed.

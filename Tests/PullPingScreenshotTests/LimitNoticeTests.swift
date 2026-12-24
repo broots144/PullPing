@@ -39,6 +39,42 @@ final class LimitNoticeTests: StoreQACase {
         XCTAssertEqual(notices.count, 1, "no second notice after Run Anyway")
     }
 
+    /// A push minutes after a run: one Activity line that says until when it waits, then one run, once.
+    func testARunHeldByTheCooldownSaysSoAndStartsOnce() async {
+        let a = rule("Review"), ran = Date(timeIntervalSinceNow: -300)
+        let store = makeStore { file in
+            file.automations = [a]
+            file.runs = [RunRecord(automationID: a.id, prID: Self.prID, eventID: "old", at: ran, ok: true, detail: "", head: "a1")]
+        }
+        store.mutate { $0.prs[Self.prID]?.headOID = "b2" }
+        store.settings.needStyles[.toReview] = .off
+        func lines() async -> [String] {
+            store.activityLog.flush()
+            try? await Task.sleep(for: .milliseconds(50))  // the log hands its entries back on the main queue
+            return store.activity.compactMap(\.error).filter { $0.contains("waits until") || $0.contains("dropped") || $0.contains("not started") }
+        }
+        let nothing = PollReport(results: [:], events: [], startedAt: Date(), finishedAt: Date(), offline: false)
+        await store.handle(report(store, "rr1"))
+        await store.handle(report(store, "rr2"))
+        await store.handle(nothing)
+        let until = ran.addingTimeInterval(AutomationMatcher.cooldown).formatted(date: .omitted, time: .shortened)
+        let line = "waits until \(until): this rule ran here less than 10 minutes ago"
+        let held = await lines()
+        XCTAssertEqual(held, [line, line], "one per event, none dropped")
+        XCTAssertEqual(store.automationStore.load().queuedRuns.map(\.event.id), ["rr2"])
+        XCTAssertEqual(captured.plans.count, 0)
+
+        store.mutateAutomationFile { $0.runs[0].at = Date(timeIntervalSinceNow: -660) }
+        let plans = await capture(store) { Task { await store.handle(nothing) } }
+        XCTAssertEqual(plans.count, 1)
+        await store.handle(nothing)
+        XCTAssertEqual(captured.plans.count, 1)
+        XCTAssertTrue(store.automationStore.load().queuedRuns.isEmpty)
+        let after = await lines()
+        XCTAssertEqual(after.count, 2, "no dropped line for the one that started")
+        assertNoFailures()
+    }
+
     func testAStackRunRecordsEachPullRequestsHead() async {
         let a = rule("Review")
         let store = makeStore { $0.automations = [a] }

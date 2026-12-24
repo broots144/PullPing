@@ -35,7 +35,8 @@ final class AutomationMatcherTests: XCTestCase {
     func plan(_ events: [PREvent], _ prs: [TrackedPR], _ automations: [Automation], runs: [RunRecord] = [],
               enabled: Bool = true, paused: Bool = false, accounts: [Account]? = nil, now: Date = t0.addingTimeInterval(120),
               queue: [QueuedRun] = [], budget: Int = AutomationMatcher.autoBudget)
-              -> (auto: [AutomationMatcher.Match], offers: [AutomationMatcher.Match], queued: [QueuedRun], limited: [AutomationMatcher.Match]) {
+              -> (auto: [AutomationMatcher.Match], offers: [AutomationMatcher.Match], queued: [QueuedRun], limited: [AutomationMatcher.Match],
+                  skipped: [(AutomationMatcher.Match, String)]) {
         AutomationMatcher.plan(events: events, prs: Dictionary(uniqueKeysWithValues: prs.map { ($0.id, $0) }), automations: automations, runs: runs,
                                settingsEnabled: enabled, paused: paused, accounts: accounts ?? [account], now: now, queue: queue, budget: budget)
     }
@@ -315,6 +316,135 @@ final class AutomationMatcherTests: XCTestCase {
         let off = plan([], [pr()], [a], queue: queue)
         XCTAssertTrue(off.auto.isEmpty && off.queued.isEmpty)
         XCTAssertTrue(plan([], [], [rule(mode: .auto)], queue: queue).queued.isEmpty, "gone pull request")
+    }
+
+    // MARK: Runs held by the cooldown (`QueuedRun.until`)
+
+    /// A review rule that ran at `t0` on head "a1", and the pull request, now at `head`.
+    func reviewedAt(_ head: String) -> (rule: Automation, pr: TrackedPR, ran: RunRecord) {
+        let a = rule([.newCommits, .reviewRequested, .comment], mode: .auto)
+        var p = pr(mine: false)
+        p.headOID = head
+        return (a, p, RunRecord(automationID: a.id, prID: p.id, eventID: "head:a1", at: t0, ok: true, detail: "", head: "a1"))
+    }
+    func minutes(_ n: Double) -> Date { t0.addingTimeInterval(n * 60) }
+
+    func testAPushInsideTheCooldownWaitsAndStartsOnceAfterARestart() throws {
+        let (a, p, ran) = reviewedAt("b2")
+        let push = event("head:b2", .newCommits, at: minutes(5))
+        let held = plan([push], [p], [a], runs: [ran], now: minutes(5))
+        XCTAssertTrue(held.auto.isEmpty && held.offers.isEmpty && held.skipped.isEmpty)
+        XCTAssertEqual(held.queued, [QueuedRun(automationID: a.id, event: push, until: minutes(10))])
+        var file = AutomationFile()
+        file.queuedRuns = held.queued
+        let queue = try JSONDecoder().decode(AutomationFile.self, from: JSONEncoder().encode(file)).queuedRuns
+        XCTAssertEqual(plan([], [p], [a], runs: [ran], now: minutes(9.9), queue: queue).queued, queue)
+        // Hours late (the Mac slept): once.
+        let woke = plan([], [p], [a], runs: [ran], now: minutes(300), queue: queue)
+        XCTAssertEqual(woke.auto.map(\.event.id), ["head:b2"])
+        XCTAssertTrue(woke.queued.isEmpty)
+    }
+
+    func testSeveralEventsInTheCooldownBecomeOneRunForTheNewest() {
+        var (a, p, ran) = reviewedAt("b2")
+        a.maxRunsPerPR = 10
+        let first = plan([event("head:b2", .newCommits, at: minutes(3)), event("IC_1", at: minutes(2))], [p], [a], runs: [ran], now: minutes(3))
+        XCTAssertEqual(first.queued.map(\.event.id), ["head:b2"])
+        p.headOID = "c3"
+        let second = plan([event("head:c3", .newCommits, at: minutes(6))], [p], [a], runs: [ran], now: minutes(6), queue: first.queued)
+        XCTAssertEqual(second.queued.map(\.event.id), ["head:c3"])
+        // One more push on the poll that starts it: still one run, on the head of that moment.
+        p.headOID = "d4"
+        let start = plan([event("head:d4", .newCommits, at: minutes(11))], [p], [a], runs: [ran], now: minutes(11), queue: second.queued)
+        XCTAssertEqual(start.auto.map(\.pr.headOID), ["d4"])
+        XCTAssertTrue(start.queued.isEmpty)
+    }
+
+    func testAHeldRunIsDroppedOnceItIsNotNeeded() {
+        let (a, p, ran) = reviewedAt("b2")
+        let queue = [QueuedRun(automationID: a.id, event: event("head:b2", .newCommits, at: minutes(5)), until: minutes(10))]
+        func later(_ change: (inout TrackedPR) -> Void = { _ in }, rule: Automation? = nil, runs: [RunRecord] = [])
+            -> (started: Int, why: [String]) {
+            var p = p
+            change(&p)
+            let result = plan([], [p], [rule ?? a], runs: [ran] + runs, now: minutes(11), queue: queue)
+            XCTAssertTrue(result.queued.isEmpty)
+            return (result.auto.count, result.skipped.map(\.1))
+        }
+        XCTAssertEqual(later().started, 1)
+        for state in [PRState.closed, .merged] {
+            let gone = later({ $0.state = state })
+            XCTAssertEqual(gone.started, 0)
+            XCTAssertEqual(gone.why, ["the pull request was closed or merged"])
+        }
+        XCTAssertEqual(later({ $0.muted = true }).started, 0)
+        var approved = a, off = a
+        approved.myReview = .notApproved
+        off.enabled = false
+        XCTAssertEqual(later({ $0.myReview = MyReview(state: "APPROVED", commitOID: "a1", submittedAt: t0) }, rule: approved).started, 0)
+        XCTAssertEqual(later(rule: off).started, 0)
+        // Run by hand on the same head, a minute after the push: neither run again nor made to wait 10 more minutes.
+        let manual = RunRecord(automationID: a.id, prID: p.id, eventID: "manual:x", at: minutes(6), ok: true, detail: "", head: "b2")
+        XCTAssertEqual(later(runs: [manual]).why, ["a run already covered this commit"])
+        // On an older head, or a failed one: the push still needs its run.
+        for (head, ok) in [("a1", true), ("b2", false)] {
+            let other = RunRecord(automationID: a.id, prID: p.id, eventID: "manual:y", at: t0, ok: ok, detail: "", head: head)
+            XCTAssertEqual(later(runs: [other]).started, 1, "\(head) ok=\(ok)")
+        }
+    }
+
+    /// The usual pair: a push starts the run, the review request for the same commit arrives on the next check. A comment is not
+    /// about a commit: the run that started before it did not see it.
+    func testAReviewRequestForTheCommitJustReviewedIsNotHeldACommentIs() {
+        let (a, p, ran) = reviewedAt("a1")
+        let request = plan([event("rr", .reviewRequested, at: minutes(3))], [p], [a], runs: [ran], now: minutes(3))
+        XCTAssertTrue(request.queued.isEmpty && request.auto.isEmpty)
+        XCTAssertEqual(request.skipped.map(\.1), ["a run already covered this commit"])
+        let seen = plan([event("IC_1", at: t0.addingTimeInterval(-5))], [p], [a], runs: [ran], now: minutes(3))
+        XCTAssertEqual(seen.skipped.map(\.1), ["a run already covered it"], "written before the run started")
+        XCTAssertEqual(plan([event("IC_2", at: minutes(2))], [p], [a], runs: [ran], now: minutes(3)).queued.map(\.event.id), ["IC_2"])
+    }
+
+    /// The review a run posts must not queue the next run: neither from this account nor from another one of mine.
+    func testMyOwnCommentOrReviewNeverHoldsARun() {
+        var (a, p, ran) = reviewedAt("a1")
+        a.kinds = [.comment, .mentioned, .reviewCommented, .reviewChangesRequested, .reviewApproved, .readyForReview]
+        p.roles = [.author]
+        for kind in [EventKind.comment, .reviewCommented, .reviewChangesRequested, .reviewApproved, .readyForReview] {
+            let own = plan([event("own", kind, by: me, at: minutes(4), own: true)], [p], [a], runs: [ran], now: minutes(4))
+            XCTAssertTrue(own.queued.isEmpty && own.auto.isEmpty && own.offers.isEmpty, "\(kind)")
+        }
+        let second = Account(id: UUID(), login: "Me-At-Work")
+        let other = plan([event("IC_9", by: "me-at-work", at: minutes(4))], [p], [a], runs: [ran], accounts: [account, second], now: minutes(4))
+        XCTAssertTrue(other.queued.isEmpty && other.auto.isEmpty)
+        XCTAssertEqual(other.skipped.map(\.1), ["your own change within 10 minutes of a run"])
+    }
+
+    func testHeldRunsKeepTheBudgetAndTheRunsPerPullRequest() {
+        var a = rule(mode: .auto)
+        let prs = (1...3).map { pr("PR_\($0)", number: $0) }
+        let ran = prs.map { RunRecord(automationID: a.id, prID: $0.id, eventID: "old", at: t0, ok: true, detail: "") }
+        let held = plan((1...3).map { event("IC_\($0)", prID: "PR_\($0)", at: minutes(5)) }, prs, [a], runs: ran, now: minutes(5), budget: 2)
+        XCTAssertEqual(held.queued.count, 3)
+        let due = plan([], prs, [a], runs: ran, now: minutes(11), queue: held.queued, budget: 2)
+        XCTAssertEqual([due.auto.count, due.queued.count], [2, 1])
+        let closed = prs.map { var p = $0; p.state = .closed; return p }
+        XCTAssertEqual(plan([], closed, [a], runs: ran, now: minutes(12), queue: due.queued, budget: 2).skipped.count, 1, "over the budget, still dropped once closed")
+        a.maxRunsPerPR = 1
+        let full = plan([], prs, [a], runs: ran, now: minutes(11), queue: held.queued, budget: 2)
+        XCTAssertTrue(full.auto.isEmpty && full.queued.isEmpty)
+        XCTAssertEqual(full.limited.count, 3, "the limit's notice")
+    }
+
+    func testAnAskRuleAndThreeFailuresHoldNothing() {
+        let (a, p, ran) = reviewedAt("b2")
+        let push = event("head:b2", .newCommits, at: minutes(5))
+        var ask = a
+        ask.mode = .ask
+        let offered = plan([push], [p], [ask], runs: [ran], now: minutes(5))
+        XCTAssertEqual([offered.offers.count, offered.queued.count], [1, 0])
+        let failed = (1...3).map { RunRecord(automationID: a.id, prID: p.id, eventID: "f\($0)", at: t0, ok: false, detail: "") }
+        XCTAssertTrue(plan([push], [p], [a], runs: failed, now: minutes(5)).queued.isEmpty)
     }
 
     func testAutoRunsPerPollSetting() {
