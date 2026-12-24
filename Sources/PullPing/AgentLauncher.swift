@@ -22,7 +22,8 @@ enum AgentLauncher {
 
     /// `error` nil = launched (or, resuming in Ghostex, the running session focused); else the exit status and stderr tail, or
     /// the timeout. `note` goes after the launcher's name in the run detail: " (focused running session)", " (not focused)".
-    static func launch(_ plan: LaunchPlan) async -> (error: String?, note: String) {
+    /// `ref`: the session Ghostex opened for it.
+    static func launch(_ plan: LaunchPlan) async -> (error: String?, note: String, ref: String?) {
         let result = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: run(plan, runsDir: runsDir, runner: processRunner(runsDir: runsDir))) }
         }
@@ -34,7 +35,13 @@ enum AgentLauncher {
         return result
     }
 
-    static func run(_ plan: LaunchPlan, runsDir: URL, runner: Runner) -> (error: String?, note: String) {
+    static func run(_ plan: LaunchPlan, runsDir: URL, runner: Runner) -> (error: String?, note: String, ref: String?) {
+        var ref: String?
+        let result = run(plan, runsDir: runsDir, runner: runner, ref: &ref)
+        return (result.error, result.note, ref)
+    }
+
+    private static func run(_ plan: LaunchPlan, runsDir: URL, runner: Runner, ref: inout String?) -> (error: String?, note: String) {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: runsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -78,8 +85,9 @@ enum AgentLauncher {
         // Ghostex starts the new session off-screen: Open & Show brings it forward by the ref create-session printed (a miss is
         // no failure); Open Without Showing leaves it there.
         guard plan.needsGhostexProject else { return (nil, "") }
+        ref = GhostexSessions.globalRef(result.stdout)
         guard plan.focus == .show else { return (nil, GhostexSessions.notShownNote) }
-        let focus = GhostexSessions.globalRef(result.stdout).flatMap { GhostexSessions.focusCreated(globalRef: $0, plan: plan) }
+        let focus = ref.flatMap { GhostexSessions.focusCreated(globalRef: $0, plan: plan) }
         return (nil, focus.flatMap { ghostex($0, environment: environment, runner: runner) } != nil ? "" : " (not focused)")
     }
 
@@ -133,6 +141,39 @@ enum AgentLauncher {
         }
     }
 
+    /// Looks at the sessions PullPing opened (`SessionClose`) and closes the finished ones. nil = Ghostex gave no answer. `linked`: pull
+    /// request id → its linked agent session.
+    static func closeFinished(_ opened: [OpenedSession], linked: [String: String]) async -> [SessionClose.Verdict]? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: closeFinished(opened, linked: linked, environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment),
+                                                             runner: processRunner(runsDir: runsDir), now: Date()))
+            }
+        }
+    }
+
+    static func closeFinished(_ opened: [OpenedSession], linked: [String: String], environment: [String: String], runner: Runner, now: Date) -> [SessionClose.Verdict]? {
+        guard let rows = ask(GhostexSessions.details, environment: environment, runner: runner, read: SessionClose.rows) else { return nil }
+        func look(_ one: OpenedSession) -> SessionClose.Verdict {
+            SessionClose.verdict(one, rows: rows, agents: { ClaudeSessions.running(sessionID: $0, env: environment) }, since: { row in
+                row.transcript.flatMap { FileManager.default.contents(atPath: $0) }.flatMap { SessionClose.since(one.at, jsonl: $0, now: now) }
+            }, box: { row in
+                ghostex(["read-text", row.ref, "--visible"], environment: environment, runner: runner).flatMap { SessionClose.inputBox(String(decoding: $0, as: UTF8.self)) }
+            }, linked: linked[one.prID], now: now)
+        }
+        return opened.map { one in
+            // Twice, the screen last each time: the first look may have taken seconds, and closing can't be undone for a draft.
+            for _ in 0..<2 {
+                let verdict = look(one)
+                guard verdict == .close else { return verdict }
+            }
+            let answer = runner(GhostexSessions.shell(["agents", "close", one.ref]), nil, environment, true)
+            if answer.status == 0, SessionClose.closed(answer.stdout) { return .close }
+            log.error("ghostex did not close a finished session: \(answer.stderr.suffix(200), privacy: .public)")
+            return .wait("Ghostex did not close it")
+        }
+    }
+
     /// The links' session ids that run in Ghostex now, from one `ghostex sessions` (`SessionCleanup` keeps them); none without Ghostex.
     static func runningInGhostex(_ links: [SessionLink]) async -> Set<String> { await runningInGhostex(sessionIDs: links.map(\.sessionID)) ?? [] }
 
@@ -145,6 +186,14 @@ enum AgentLauncher {
                                  runner: processRunner(runsDir: runsDir), read: GhostexSessions.agentSessionIDs)
                 continuation.resume(returning: listed?.intersection(sessionIDs))
             }
+        }
+    }
+
+    /// Brings a Ghostex session forward (a notice's Go to Session).
+    static func show(ref: String) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = ghostex(GhostexSessions.focus(globalRef: ref), environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment),
+                        runner: processRunner(runsDir: runsDir))
         }
     }
 

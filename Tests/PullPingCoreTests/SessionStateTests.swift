@@ -41,7 +41,8 @@ final class SessionStateTests: XCTestCase {
                 .write(to: config.appendingPathComponent("sessions/\(pid).json"), atomically: true, encoding: .utf8)
         }
         let found = ClaudeSessions.running(sessionID: "s", env: ["CLAUDE_CONFIG_DIR": config.path, "HOME": config.path], isAlive: { $0 != 2 })
-        XCTAssertEqual(found, [.init(name: "n", socket: "/tmp/1.sock", busy: true)])
+        XCTAssertEqual(found.map { [$0.name, $0.socket, $0.status] }, [["n", "/tmp/1.sock", "busy"]])
+        XCTAssertEqual(found.map(\.busy), [true])
     }
 
     func testHandOffTextWithoutATranscriptAndWithAHostileName() {

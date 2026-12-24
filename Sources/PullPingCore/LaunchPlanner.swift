@@ -177,7 +177,7 @@ public enum LaunchPlanner {
                             home: String, newSessionID: String? = nil, folders: RepoFolders = RepoFolders(), index: RepoIndex? = nil,
                             hints: [String] = [], installed: (Launcher) -> Bool = { _ in true }, target: LaunchTarget? = nil,
                             prompt: Bool = true, scenario: Scenario = .general, task: String? = nil, resumeNote: String? = nil,
-                            focus: OpenFocus = .show) throws -> LaunchPlan {
+                            focus: OpenFocus = .show, closes: Bool = false) throws -> LaunchPlan {
         let launcher = target?.launcher ?? a.launcher, customCommand = target?.customCommand ?? a.customCommand
         guard isValidRepo(pr.repo) else { throw LaunchError.badRepository(pr.repo) }
         guard installed(launcher) else { throw LaunchError.notInstalled(launcher.title) }
@@ -215,14 +215,22 @@ public enum LaunchPlanner {
         let title = PromptTemplate.clean("PullPing: \(pr.repo) #\(pr.number)", max: 200)
         let promptPath = prompt ? runsDir.appendingPathComponent("\(runID).prompt.md").path : ""
         let scriptPath = runsDir.appendingPathComponent("\(runID).command").path
-        let command = agentCommand(a, session: session, newSession: newSession, promptPath: promptPath)
+        let command = agentCommand(a, session: session, newSession: newSession, promptPath: promptPath, unattended: closes && a.closesWhenDone)
+        // `closes`: no shell stays behind a finished agent (in Ghostex the session's own shell would). One that failed, or ended at
+        // once, keeps it, so what it printed stays readable.
+        let end = closes ? """
+            code=$?
+            if [ $code -ne 0 ] || [ $SECONDS -lt 20 ]; then exec /bin/zsh -il; fi
+            [ -z "$GHOSTEX_GLOBAL_SESSION_REF" ] || ghostex kill "$GHOSTEX_GLOBAL_SESSION_REF"
+            exit 0
+            """ : "exec /bin/zsh -il"
         // -il: interactive login shell, so the user's PATH, functions and aliases apply; the exec keeps the window open.
         let script = """
             #!/bin/zsh -il
             # PullPing automation "\(PromptTemplate.clean(a.name, max: 200))" — \(pr.repo) #\(pr.number) — \(values["event"]!)
             cd \(shellQuote(cwd)) || exit 1
             \(command)
-            exec /bin/zsh -il
+            \(end)
 
             """
         let q = shellQuote
@@ -272,10 +280,12 @@ public enum LaunchPlanner {
 
     /// Interactive sessions: the user watches and steers. The command override replaces the leading word; no permission flags ever.
     /// `promptPath` empty: no prompt argument (Resume Without Prompt).
-    static func agentCommand(_ a: Automation, session: String?, newSession: String?, promptPath: String) -> String {
+    /// `unattended`: nobody is there to answer, so Claude Code gets no tool to ask with (codex: nothing changes). One argument with `=`:
+    /// the option takes a list, and as two it would swallow a prompt that follows it, also after a wrapper reorders them.
+    static func agentCommand(_ a: Automation, session: String?, newSession: String?, promptPath: String, unattended: Bool = false) -> String {
         let override = a.agentCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         // `\claude` skips shell aliases (e.g. one adding a permission-bypass flag) but keeps functions; the override is the user's own.
-        let exe = override.isEmpty ? "\\" + a.agent.rawValue : override
+        let exe = (override.isEmpty ? "\\" + a.agent.rawValue : override) + (unattended && a.agent == .claude ? " --disallowedTools=AskUserQuestion" : "")
         let prompt = promptPath.isEmpty ? "" : " \"$(< \(shellQuote(promptPath)))\""
         if let newSession { return "\(exe) --session-id \(shellQuote(newSession))\(prompt)" }
         guard let session else { return "\(exe)\(prompt)" }

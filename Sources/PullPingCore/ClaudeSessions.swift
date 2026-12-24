@@ -55,6 +55,10 @@ public enum ClaudeSessions {
         public var name: String?
         public var socket: String?
         public var busy: Bool
+        /// "idle", "busy", "waiting" (on the user: `waitingFor`) or "shell" (a background command still runs), since `statusAt`.
+        public var status: String?
+        public var statusAt: Date?
+        public var waitingFor: String?
         public init(name: String? = nil, socket: String? = nil, busy: Bool = false) { (self.name, self.socket, self.busy) = (name, socket, busy) }
     }
 
@@ -67,12 +71,15 @@ public enum ClaudeSessions {
             for file in ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted() where file.hasSuffix(".json") {
                 guard let data = FileManager.default.contents(atPath: folder + "/" + file), let entry = try? JSONDecoder().decode(Entry.self, from: data),
                       entry.sessionId == sessionID, entry.pid > 0, seen.insert(entry.pid).inserted, isAlive(entry.pid) else { continue }
-                found.append(Running(name: entry.name, socket: entry.messagingSocketPath, busy: entry.status == "busy"))
+                var one = Running(name: entry.name, socket: entry.messagingSocketPath, busy: entry.status == "busy")
+                (one.status, one.waitingFor) = (entry.status, entry.waitingFor)
+                one.statusAt = entry.statusUpdatedAt.map { Date(timeIntervalSince1970: $0 / 1000) }
+                found.append(one)
             }
         }
         return found
     }
 
-    private struct Entry: Decodable { var pid: Int32; var sessionId: String; var name, status, messagingSocketPath: String? }
+    private struct Entry: Decodable { var pid: Int32; var sessionId: String; var name, status, messagingSocketPath, waitingFor: String?; var statusUpdatedAt: Double? }
     private struct Line: Decodable { var cwd: String? }
 }

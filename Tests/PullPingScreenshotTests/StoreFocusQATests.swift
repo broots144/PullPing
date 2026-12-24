@@ -24,7 +24,7 @@ class StoreQACase: QACase {
         try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         let store = Fixtures.sampleStore()
         let log = captured
-        store.launcher = { plan in log.plans.append(plan); return (nil, Self.note) }
+        store.launcher = { plan in log.plans.append(plan); return (nil, Self.note, nil) }
         store.installed = { _ in true }
         store.failureSink = { [weak self] title, message in self?.failures.append("\(title): \(message)") }
         store.mutateAutomationFile { file in

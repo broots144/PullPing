@@ -413,7 +413,7 @@ final class AutomationCLITests: XCTestCase {
             "agent": { ["--agent", $0.agent.rawValue] }, "agentCommand": { ["--command", $0.agentCommand] },
             "target": { ["--target", $0.target ?? "default"] },
             "maxRunsPerPR": { ["--repeat", "\($0.maxRunsPerPR)"] }, "enabled": { [$0.enabled ? "--enable" : "--disable"] },
-            "by": { ["--by", $0.by] },
+            "by": { ["--by", $0.by] }, "closeWhenDone": { [$0.closesWhenDone ? "--close-when-done" : "--no-close-when-done"] },
         ]
         let hookFlags = ["pr", "sessionID", "expiresAt"]  // --pr, --session, --expires
         let setByPullPing: Set = ["id", "createdAt", "source", "autoNoticeAt", "launcher", "customCommand"]  // the last two mirror the target

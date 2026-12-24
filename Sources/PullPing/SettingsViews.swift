@@ -1350,6 +1350,7 @@ struct RuleEditorSheet: View {
                         .pickerStyle(.radioGroup)
                         if rule.mode == .auto && rule.background == nil {
                             FocusPicker(title: "Opens", focus: $rule.focus, fallback: store.automationFile.autoFocus)
+                            Toggle("Close the session when done", isOn: $rule.closesWhenDone)
                         }
                     } footer: {
                         if rule.mode == .auto && edited.actors.isEmpty {
@@ -1357,6 +1358,7 @@ struct RuleEditorSheet: View {
                         }
                         if rule.mode == .auto && rule.background == nil {
                             Text("Opens: Open Without Showing starts the session without bringing its app forward. A linked session's own choice wins (Linked Sessions). A custom command opens as its line says.").formFooter()
+                            Text("Close when done tells the agent to close its session, and ends it in Ghostex once Claude Code has been idle for 10 minutes with no question, background work, draft or prompt of yours in it. It can be resumed. Nobody watches these runs, so Claude Code can't ask you questions in them: what needs you goes in its final report. Elsewhere the agent stops and you close the window.").formFooter()
                         }
                     }
                 }

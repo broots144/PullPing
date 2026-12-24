@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Close the session when done**, per rule, for automatic runs (off by default; in the rule editor and `--close-when-done`). The agent is told to close its own session and to put what needs you in its final report (Claude Code starts without its question tool in these runs), and in Ghostex PullPing closes it once Claude Code has been idle for 10 minutes, with no question, background work, draft or prompt of yours in it. A session that still waits on you (a permission prompt, a question in its last message) stays open and gives one notification with **Go to Session**. Sessions you opened, or a run you clicked, are never closed. A closed session can be resumed.
+
 ### Changed
+- A session that only asks another one to take a round now closes when it is done.
 - A push to a stack of pull requests (one's base branch is another's head) now starts one automatic run for the whole stack instead of one per pull request. It waits until the pushes have been quiet for 3 minutes (15 minutes at most), covers every pull request that moved, and links them all to the session that does it.
 - An automatic run whose linked session is open and idle no longer waits for you to close it. PullPing starts a new session that asks the old one, through the agent's own session messaging, to take the round; with no messaging or no answer in 3 minutes the new one does it and takes over the link. PullPing never types into the old session. A working session still waits.
 - A re-review rule that resumes the linked session (**My review** approved, commented, changes requested, or changes requested or commented) now starts a new session on a pull request with no linked session.

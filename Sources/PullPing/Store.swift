@@ -204,12 +204,16 @@ final class Store {
     @ObservationIgnored private var launching: Set<String> = []
     /// Test seams (QA harness H2/H3): the launcher and the installed-apps check a run uses, and where a failed run's note goes
     /// instead of a beep and a panel. Production leaves the defaults.
-    @ObservationIgnored var launcher: (LaunchPlan) async -> (error: String?, note: String) = { await AgentLauncher.launch($0) }
+    @ObservationIgnored var launcher: (LaunchPlan) async -> (error: String?, note: String, ref: String?) = { await AgentLauncher.launch($0) }
     @ObservationIgnored var installed: (Launcher) -> Bool = { $0.isInstalled }
     @ObservationIgnored private var releasing = false
     /// Sessions a run just started on: Ghostex and the agent don't show it at once, so the next look must not start another.
     @ObservationIgnored private var justStarted: [String: Date] = [:]
     @ObservationIgnored var sessionStates: ([String]) async -> [String: SessionState] = { await AgentLauncher.sessionStates($0) }
+    @ObservationIgnored var sessionCloser: ([OpenedSession], [String: String]) async -> [SessionClose.Verdict]? = { await AgentLauncher.closeFinished($0, linked: $1) }
+    /// The last look at the sessions to close, and whether one is running.
+    @ObservationIgnored private var closeLookAt = Date.distantPast
+    @ObservationIgnored private var closing = false
     @ObservationIgnored var failureSink: ((String, String) -> Void)?
     /// Tests: the limit notice's title, text and buttons instead of a note panel.
     @ObservationIgnored var limitSink: ((String, String, [PanelAction]) -> Void)?
@@ -613,6 +617,56 @@ final class Store {
         }
     }
 
+    /// Closes the sessions PullPing opened whose agent is done (`SessionClose`), and says once when one waits on the user or its
+    /// agent stopped.
+    func closeSessions(now: Date = Date()) async {
+        let opened = automationFile.openedSessions
+        guard !opened.isEmpty, !closing else { return }
+        (closing, closeLookAt) = (true, now)
+        defer { closing = false }
+        let linked = Dictionary(opened.compactMap { o in tracked.prs[o.prID].flatMap { link(for: $0) }.map { (o.prID, $0.sessionID) } }, uniquingKeysWith: { a, _ in a })
+        guard let verdicts = await sessionCloser(opened, linked) else { return }
+        var kept: [OpenedSession] = [], entries: [ActivityEntry] = []
+        for (one, verdict) in zip(opened, verdicts) {
+            var one = one
+            let pr = tracked.prs[one.prID], rule = automationFile.automations.first { $0.id == one.automationID }
+            func log(_ text: String) {
+                guard let pr, let rule else { return }
+                var entry = ActivityEntry(run: rule, pr: pr, account: account(pr.accountID)?.login ?? "", event: nil, error: nil, at: Date())
+                (entry.ok, entry.error) = (nil, text)
+                entries.append(entry)
+            }
+            func tell(_ title: String, _ text: String) {
+                guard !one.noticed else { return }
+                one.noticed = true
+                log(text)
+                guard settings.notificationsEnabled, let pr else { return }
+                let ref = one.ref
+                let action = PanelAction(id: one.automationID, title: "Go to Session", run: { AgentLauncher.show(ref: ref) }, symbol: "terminal")
+                let text = "\(pr.repo) #\(pr.number): \(text)."
+                if let limitSink { limitSink(title, text, [action]) } else { NotificationPanels.shared.show(note: text, title: title, id: UUID(), actions: [action]) }
+            }
+            let name = rule?.name ?? "An automatic run"
+            switch verdict {
+            case .gone: continue
+            case .close: log("session closed: its agent was done"); continue
+            case .leave(let why):
+                if !one.handOff { log("session left open: \(why)") }
+                continue
+            case .asks(let what): tell("\(name) waits for you", "its session waits on you (\(what)) and stays open")
+            case .stopped: tell("\(name) stopped", "its agent is not running any more; its window shows why")
+            case .wait: break
+            }
+            one.noAgentSince = verdict == .wait(SessionClose.noAgent) ? one.noAgentSince ?? now : verdict == .stopped ? one.noAgentSince : nil
+            kept.append(one)
+        }
+        automationStore.mutate { file in
+            file.openedSessions = file.openedSessions.filter { o in !opened.contains { $0.ref == o.ref } } + kept
+        }
+        automationFile.openedSessions = automationStore.load().openedSessions
+        record(entries)
+    }
+
     /// Starts a poll's automatic runs: the linked session resumed when it is closed, a new one that asks it (`HandOff`) when it is
     /// open and idle.
     /// The rest wait and are logged: `live` (the session is busy, or `taken`: one run per session per poll) and `unsure` (Ghostex
@@ -978,6 +1032,7 @@ final class Store {
         reload()
         pumpBackground()  // runs queued from the command line, and its cancels
         if persist, !automationFile.stackRuns.isEmpty { Task { await releaseStacks() } }
+        if persist, !automationFile.openedSessions.isEmpty, pruneAt.timeIntervalSince(closeLookAt) >= 60 { Task { await closeSessions() } }
         if persist { UsageData.sendIfDue(installDate: SupportPrompt.installDate, settings: usageSettings()) }
         var due: [PREvent] = [], remind: [String] = []
         for pr in tracked.prs.values where enabledIDs.contains(pr.accountID) {
@@ -1534,7 +1589,7 @@ final class Store {
         }
         launching.insert(key)
         let scenario = scenario ?? Scenario.derive(events: event.map { [$0] } ?? [], pr: pr)
-        let record = { [weak self] (a: Automation, error: String?, link: SessionLink?, note: String) in
+        let record = { [weak self] (a: Automation, error: String?, link: SessionLink?, note: String, opened: OpenedSession?) in
             guard let self else { return }
             let name = AutomationCLI.runName(a, scenario: scenario, prompt: prompt)
             self.automationStore.mutate {
@@ -1546,6 +1601,7 @@ final class Store {
                                              detail: error ?? "one run for the stack with #\(pr.number)", label: "\(name) · \(m.pr.repo) #\(m.pr.number)",
                                              head: m.pr.headOID))
                 }
+                if error == nil, let opened { $0.openedSessions.append(opened) }
                 if error == nil, let link {
                     $0.setLink(link)
                     for m in also {
@@ -1578,11 +1634,14 @@ final class Store {
             // Where the pull request's code is: its linked session's folder, else a found session's (`RepoLocator` hints).
             let candidate = found[pr.id]?.candidate
             let hints = [file.link(for: pr.repo, number: pr.number)?.cwd, candidate?.workDir, candidate?.launchDir].compactMap { $0 }
+            // Asking the linked session is all a hand-off session is for, so it closes whatever its rule says.
+            let closes = auto && (a.closesWhenDone || asked != nil)
             var plan = try LaunchPlanner.plan(a, pr: pr, event: event, account: login, runID: UUID().uuidString,
                                               runsDir: AgentLauncher.runsDir, home: NSHomeDirectory(), newSessionID: newID,
                                               folders: file.repoFolders, index: index, hints: hints, installed: installed, target: opens,
                                               prompt: prompt, scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote,
-                                              focus: focus ?? file.focus(for: a, repo: pr.repo, number: pr.number))
+                                              focus: focus ?? file.focus(for: a, repo: pr.repo, number: pr.number), closes: closes)
+            if auto, a.closesWhenDone { plan.promptText = [SessionClose.unattended, plan.promptText, SessionClose.instruction(opens.launcher)].joined(separator: "\n\n") }
             if auto { plan.focusRunning = nil }  // never focused: `handle` turned a busy one into an ask already
             let pulls = ([pr] + also.map(\.pr)).map { (url: $0.url.absoluteString, head: $0.headOID) }
             var before = asked.map { [$0.text(pulls: pulls)] } ?? []
@@ -1594,11 +1653,15 @@ final class Store {
             NotificationPanels.shared.setRun(prID: pr.id, RunLine(phase: .starting, text: "Starting \(AutomationCLI.runName(a, scenario: scenario, prompt: prompt))…"))
             Task {
                 let launched = await launcher(plan)
-                record(a, launched.error, link, note + launched.note)
+                // Only Claude Code says when it is idle, asks or has work left.
+                let opened = closes && a.agent == .claude ? launched.ref.map {
+                    OpenedSession(ref: $0, automationID: a.id, prID: pr.id, at: t, handOff: !a.closesWhenDone)
+                } : nil
+                record(a, launched.error, link, note + launched.note, opened)
             }
         } catch {
             AgentLauncher.log.error("run not planned: \(error.localizedDescription, privacy: .public)")
-            record(automation, error.localizedDescription, nil, "")
+            record(automation, error.localizedDescription, nil, "", nil)
         }
     }
 

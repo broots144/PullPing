@@ -32,9 +32,10 @@ enum RunCLI {
                                               prompt: request.prompt, scenario: request.scenario, task: request.task, resumeNote: request.resumeNote,
                                               focus: request.focus)
             if request.dryRun { return (AutomationCLI.dryRun(plan, json: request.json, request: request), "", 0) }
-            let launched = request.focused ? AgentLauncher.draft(plan) : await AgentLauncher.launch(plan)
-            request.note += launched.note
-            return finish(launched.error, cwd: plan.cwd)
+            let error: String?, note: String
+            if request.focused { (error, note) = AgentLauncher.draft(plan) } else { (error, note, _) = await AgentLauncher.launch(plan) }
+            request.note += note
+            return finish(error, cwd: plan.cwd)
         } catch {
             if request.dryRun { return ("", "pullping: \(error.localizedDescription)", 1) }
             return finish(error.localizedDescription)

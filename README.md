@@ -251,6 +251,13 @@ your version; it never turns on automatic runs or the search through your agent 
   A push while your first review of a pull request still runs waits for it: once the review is posted, one re-review runs on
   the newest commit by the rule whose **My review** fits, unless the review covers it. If the review's session was free for
   3 minutes and nothing was posted, the first review's rule runs again, once. The wait ends after a day.
+  **Close the session when done** (automatic runs; `--close-when-done`) keeps finished sessions from piling up: the agent is
+  told to close its session itself and can't ask you questions (nobody watches these runs: Claude Code starts without its
+  question tool, and what needs you goes in its final report), and in Ghostex PullPing closes one it opened once Claude Code has been idle for 10
+  minutes. It stays open once the agent asked you something (one notification says so), and while it has background work or a wake-up of its own,
+  while text is in its input box, while you look at it or have it pinned, once you typed a prompt in it, and whenever PullPing
+  can't read one of these. When the agent ends by itself, no shell is left behind, unless it failed. In other terminals, and
+  with Codex, the agent only gets the instruction. A closed session keeps its conversation and can be resumed.
   **Try with Latest Pull Request** runs it right away so you can check the prompt.
 - **Agent hooks**, added from the command line for one pull request or issue, usually by the agent that opened it:
   "resume this session when the pull request is approved or commented on". A hook runs once and is then removed;
@@ -317,7 +324,7 @@ its line says.
 dictionary (macOS asks once to let PullPing control Ghostty); Ghostex through `ghostex create-session --start` in the Ghostex project that holds the folder, and with Open & Show the new session comes to the front.
 Resuming a session that is already open in Ghostex focuses it with Open & Show (newer Ghostex shows a "switch to session" notice instead) rather than starting a second copy, and sends it one line,
 `PullPing: there is new activity on this pull request. Read <prompt file>, recheck the pull request and act on it.`
-(a busy session queues it). An automatic run never focuses a session and never types into one. When the linked session is open and not working, PullPing starts a new session that asks it, through the agent's own session messaging (Claude Code's SendMessage), to take this round; with no messaging, or no answer in 3 minutes, the new session does it, reads the old transcript for context and takes over the link. When the session is working, the run asks you (**Go to Session**), the pop-up says what it is waiting for, and it starts once the session is free (dropped after a day). A session linked to several pull requests takes one run per check. When Ghostex does not answer whether the session is open, PullPing asks it once more and then starts no second copy: a click says that Ghostex did not answer, and an automatic run asks you and waits. Terminal, iTerm2, Ghostty and custom commands can't find the window that holds a session, so a resume
+(a busy session queues it). An automatic run never focuses a session and never types into one. When the linked session is open and not working, PullPing starts a new session that asks it, through the agent's own session messaging (Claude Code's SendMessage), to take this round; with no messaging, or no answer in 3 minutes, the new session does it, reads the old transcript for context and takes over the link. A new session that only passed the round on closes, whatever its rule says. When the session is working, the run asks you (**Go to Session**), the pop-up says what it is waiting for, and it starts once the session is free (dropped after a day). A session linked to several pull requests takes one run per check. When Ghostex does not answer whether the session is open, PullPing asks it once more and then starts no second copy: a click says that Ghostex did not answer, and an automatic run asks you and waits. Terminal, iTerm2, Ghostty and custom commands can't find the window that holds a session, so a resume
 there always opens a new one. Only installed apps are
 offered; an entry whose app is gone shows "(not installed)" and its runs fail with that message. For any other terminal
 (WezTerm, kitty, Alacritty, cmux, …) add an entry with **Custom command** and write the launch line with `{script}`,

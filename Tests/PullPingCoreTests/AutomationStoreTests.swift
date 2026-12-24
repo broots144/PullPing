@@ -32,6 +32,7 @@ final class AutomationStoreTests: XCTestCase {
         a.source = "cli"
         a.by = "0f3c-session"
         a.autoNoticeAt = t0.addingTimeInterval(60)
+        a.closeWhenDone = true
         return a
     }
 

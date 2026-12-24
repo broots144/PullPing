@@ -126,6 +126,12 @@ public enum AutomationCLI {
                                               or open it without showing (keep: its app does not come forward); default: the
                                               linked session's choice, else pullping automations focus. A click picks it
                                               on its button. A custom command target always opens as its line says
+          --close-when-done | --no-close-when-done
+                                              automatic runs: tell the agent to close its session when it has finished, and
+                                              in Ghostex close it once Claude Code has been idle for 10 minutes with no
+                                              question, background work, draft or prompt of yours in it; it can be resumed.
+                                              Claude Code can't ask questions in these runs (it starts without that
+                                              tool): what needs you goes in its final report. Default: stays open
           --json                              print the saved automation as JSON
 
         Prompt placeholders: {pr_url} {pr_number} {repo} {repo_owner} {repo_name} {repo_dir} {repo_root} {main_dir}
@@ -471,7 +477,7 @@ public enum AutomationCLI {
     private static let writeOptions: Set<String> = ["name", "on", "prompt", "prompt-file", "cwd", "scope", "repos", "actors", "my-review", "agent", "command",
                                                     "launcher", "custom-command", "repeat", "pr", "session", "expires", "by", "target", "background",
                                                     "focus"]
-    private static let writeFlags: Set<String> = ["ask", "auto", "enable", "disable", "json"]
+    private static let writeFlags: Set<String> = ["ask", "auto", "enable", "disable", "close-when-done", "no-close-when-done", "json"]
 
     /// `args` without the program name: `["rule", "add", …]`, `["runs"]` or `["--help"]`. `run` is `prepareRun` (the app launches).
     /// An unreadable file or a failed save is one stderr line and exit 1 whatever the command printed, also with `--quiet`.
@@ -749,7 +755,7 @@ public enum AutomationCLI {
         if !hook, let session = values["session"], !["", Automation.linkedSession].contains(session) {
             throw Usage(message: "--session on a rule can only be linked (the pull request's linked session): a rule covers many pull requests")
         }
-        for (one, two) in [("ask", "auto"), ("enable", "disable")] where flags.contains(one) && flags.contains(two) {
+        for (one, two) in [("ask", "auto"), ("enable", "disable"), ("close-when-done", "no-close-when-done")] where flags.contains(one) && flags.contains(two) {
             throw Usage(message: "use --\(one) or --\(two), not both")
         }
         if let name = values["name"] { a.name = PromptTemplate.clean(name, max: 200) }
@@ -806,6 +812,8 @@ public enum AutomationCLI {
         if let raw = values["focus"] { a.focus = try focusChoice(raw, allowDefault: true) }
         if flags.contains("enable") { a.enabled = true }
         if flags.contains("disable") { a.enabled = false }
+        if flags.contains("close-when-done") { a.closesWhenDone = true }
+        if flags.contains("no-close-when-done") { a.closesWhenDone = false }
         func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         if blank(a.name) { throw Usage(message: "the name is empty") }
         if blank(a.prompt) { throw Usage(message: "the prompt is empty") }
@@ -918,7 +926,7 @@ public enum AutomationCLI {
             ("my review", a.myReview?.rawValue ?? "any"), ("mode", a.mode.rawValue), ("agent", a.agent.rawValue), ("command", a.agentCommand), ("target", a.target ?? "default"),
             ("launcher", a.launcher.rawValue), ("custom command", a.customCommand), ("cwd", a.workingDirectory), ("runs per PR", "\(a.maxRunsPerPR)"),
             ("pr", a.pr.map { "\($0.repo)#\($0.number)" } ?? ""), ("session", a.sessionID ?? ""), ("expires", a.expiresAt?.ISO8601Format() ?? ""),
-            ("focus", focus), ("source", a.source), ("by", a.by), ("created", a.createdAt.ISO8601Format()),
+            ("focus", focus), ("close", a.closesWhenDone ? "when done" : "no"), ("source", a.source), ("by", a.by), ("created", a.createdAt.ISO8601Format()),
         ]
         let rows = fields + (a.background.map { [("background", $0.rawValue)] } ?? []) + extra
         return (table(rows) + ["prompt:"] + a.prompt.split(separator: "\n", omittingEmptySubsequences: false).map { "  " + $0 }).joined(separator: "\n")

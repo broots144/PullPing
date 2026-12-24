@@ -299,6 +299,10 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
     /// Rules and hooks: whether their automatic runs show the session they open (`AutomationFile.focus`); nil = Settings'
     /// default (`AutomationFile.autoFocus`). Clicks pick it on the button.
     public var focus: OpenFocus?
+    /// Automatic runs in a terminal: the session is closed once its agent is done (`SessionClose`, in Ghostex), and no shell stays
+    /// behind when the agent ends. nil = no, so files only grow on rules that say so.
+    public var closeWhenDone: Bool?
+    public var closesWhenDone: Bool { get { closeWhenDone == true } set { closeWhenDone = newValue ? true : nil } }
 
     public var isHook: Bool { pr != nil }
     /// A rule's background action; hooks are never background runs.
@@ -342,6 +346,7 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
         source = value(.source, source)
         by = value(.by, by)
         autoNoticeAt = value(.autoNoticeAt, autoNoticeAt)
+        closeWhenDone = value(.closeWhenDone, closeWhenDone)
         background = value(.background, background)
         focus = value(.focus, focus)
     }
@@ -494,6 +499,8 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     public var limitNotices: [String: Int] = [:]
     /// "rule id|pull request id" and "reason|error" → when the user was told that starts fail there (`noteFailure`).
     public var failureNotices: [String: Date] = [:]
+    /// Sessions PullPing opened for automatic runs and closes when their agent is done (`SessionClose`).
+    public var openedSessions: [OpenedSession] = []
 
     public init() {}
 
@@ -532,6 +539,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         autoFocus = value(.autoFocus, autoFocus)
         limitNotices = value(.limitNotices, limitNotices)
         failureNotices = value(.failureNotices, failureNotices)
+        openedSessions = value(.openedSessions, openedSessions)
         // Valid, unique ids, at most 5; none (a 0.6.x file, or nothing usable) = derived from the apps in use, same on every load.
         var ids = Set<String>()
         let decoded = value(.targets, [LaunchTarget]()).filter { LaunchTarget.isValidID($0.id) && ids.insert($0.id).inserted }
