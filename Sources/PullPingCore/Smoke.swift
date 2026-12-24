@@ -27,7 +27,7 @@ public enum SmokeRunner {
         print("refresh: batches=\(s.batches) prs=\(s.refreshed) cost=\(s.refreshCost) remaining=\(s.rateLimit.map { "\($0.remaining)" } ?? "?") resetAt=\(s.rateLimit?.resetAt.ISO8601Format() ?? "?")")
         switch result.status {
         case .ok: break
-        case .ssoRequired, .missingScope: print("status: \(result.status) (partial data)")
+        case .ssoRequired, .missingScope, .missingPermission: print("status: \(result.status) (partial data)")
         default: return fail(result.status)
         }
 
@@ -49,7 +49,7 @@ public enum SmokeRunner {
     private static func fail(_ status: AccountStatus) -> Int32 {
         print("status: \(status)")
         switch status {
-        case .badToken, .missingScope, .ssoRequired: return 2
+        case .badToken, .missingScope, .missingPermission, .ssoRequired: return 2
         case .offline: return 3
         default: return 1
         }

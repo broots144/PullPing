@@ -174,6 +174,7 @@ extension AccountStatus {
         case .syncing: "Syncing"
         case .badToken: "Token rejected"
         case .missingScope(let scope): "Missing \(scope) scope"
+        case .missingPermission(let permission): permission.isEmpty ? "Missing permission" : "Missing \(permission) permission"
         case .ssoRequired: "Needs SSO"
         case .rateLimited(let resetAt): "Rate limited until \(resetAt.formatted(date: .omitted, time: .shortened))"
         case .offline: "Offline"
