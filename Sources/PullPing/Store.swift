@@ -458,13 +458,22 @@ final class Store {
         for (id, result) in report.results { statuses[id] = result.status }
         reload()
         let resumed = await resumeWaiting()
+        // Pushes that wait for a first review: is that review's session still working?
+        let first = Dictionary(automationFile.queuedRuns.filter { $0.firstReview != nil }.compactMap { q in
+            tracked.prs[q.event.prID].flatMap { link(for: $0) }.map { (q.event.prID, $0.sessionID) }
+        }, uniquingKeysWith: { a, _ in a })
+        let reviewing = first.isEmpty ? [:] : await states(Array(Set(first.values)))
+        let idle = first.filter { _, id in
+            switch reviewing[id] { case .closed, .open: true; case .busy, nil: false }
+        }
         let stacks = Set(Stacks.keys(tracked.prs).keys)
         let plan = AutomationMatcher.plan(events: report.events, prs: tracked.prs, automations: automationFile.automations, runs: automationFile.runs,
                                           settingsEnabled: automationFile.enabled, paused: isPaused, accounts: accounts, now: now,
                                           sessions: automationFile.sessions, background: automationFile.background.enabled,
-                                          queue: automationFile.queuedRuns, budget: settings.autoRunsPerPoll, started: resumed, stacked: stacks)
+                                          queue: automationFile.queuedRuns, budget: settings.autoRunsPerPoll, started: resumed, stacked: stacks,
+                                          idle: Set(idle.keys))
         let wasQueued = Set(automationFile.queuedRuns.map { "\($0.event.prID)|\($0.event.id)" })
-        saveQueue(plan.queued, logged: plan.auto + plan.limited + plan.skipped.map { $0.0 })
+        saveQueue(plan.queued, logged: plan.auto + plan.offers + plan.limited + plan.failed + plan.skipped.map { $0.0 })
         record(plan.skipped.map { m, why in
             var entry = ActivityEntry(run: m.automation, pr: m.pr, account: account(m.pr.accountID)?.login ?? "", event: m.event.kind, error: nil, at: Date())
             entry.ok = nil
@@ -478,6 +487,13 @@ final class Store {
             return entry
         })
         noticeLimit(plan.limited)
+        record(plan.failed.map { m in
+            var entry = ActivityEntry(run: m.automation, pr: m.pr, account: account(m.pr.accountID)?.login ?? "", event: m.event.kind, error: nil, at: Date())
+            entry.ok = nil
+            entry.error = "not started: \(AutomationMatcher.failureCap) starts failed here, the last with: \(lastError(m)). A new commit gets new tries"
+            return entry
+        })
+        noticeFailed(plan.failed)
         // An automatic run never focuses a session, and never types into one the user may be typing in: one that is busy in
         // Ghostex becomes an offer with Go to Session.
         // It waits (`waitingRuns`) and starts once that session is free.
@@ -512,16 +528,38 @@ final class Store {
         automationFile.limitNotices = automationStore.load().limitNotices
         for m in new {
             let a = m.automation
-            let title = "\(a.name) reached its limit"
-            let text = "\(m.pr.repo) #\(m.pr.number): \(limitWords(m)). Raise Runs per \(a.itemNoun) in Settings → Automations."
-            let actions = [
-                PanelAction(id: a.id, title: "Run Anyway", run: { [weak self] in
-                    self?.run(a, prID: m.pr.id, event: m.event, pastLimit: true)
-                }, symbol: "play.fill"),
-                PanelAction(id: Automation.backgroundID, title: "Open Settings", run: { SettingsWindow.shared.show(tab: "Automations") }),
-            ]
-            if let limitSink { limitSink(title, text, actions) } else { NotificationPanels.shared.show(note: text, title: title, id: UUID(), actions: actions) }
+            notice(m, title: "\(a.name) reached its limit",
+                   text: "\(m.pr.repo) #\(m.pr.number): \(limitWords(m)). Raise Runs per \(a.itemNoun) in Settings → Automations.", pastLimit: true)
         }
+    }
+
+    private func lastError(_ m: AutomationMatcher.Match) -> String {
+        automationFile.runs.last { $0.automationID == m.automation.id && $0.prID == m.pr.id && !$0.ok }?.detail ?? "unknown error"
+    }
+
+    /// Automatic runs stopped by failed starts: one notice per rule and pull request, and one for an error that hits several
+    /// (`AutomationFile.noteFailure`).
+    private func noticeFailed(_ stopped: [AutomationMatcher.Match]) {
+        guard settings.notificationsEnabled, !stopped.isEmpty else { return }
+        let now = Date()
+        let new = automationStore.mutate { file in stopped.filter { file.noteFailure($0.automation, prID: $0.pr.id, error: lastError($0), now: now) } }
+        automationFile.failureNotices = automationStore.load().failureNotices
+        for m in new {
+            notice(m, title: "\(m.automation.name) can't start",
+                   text: "\(m.pr.repo) #\(m.pr.number): \(AutomationMatcher.failureCap) starts failed, the last with: \(lastError(m)). It tries again after the next commit. The same error on other pull requests is only listed in Activity.",
+                   pastLimit: false)
+        }
+    }
+
+    private func notice(_ m: AutomationMatcher.Match, title: String, text: String, pastLimit: Bool) {
+        let a = m.automation
+        let actions = [
+            PanelAction(id: a.id, title: "Run Anyway", run: { [weak self] in
+                self?.run(a, prID: m.pr.id, event: m.event, pastLimit: pastLimit)
+            }, symbol: "play.fill"),
+            PanelAction(id: Automation.backgroundID, title: "Open Settings", run: { SettingsWindow.shared.show(tab: "Automations") }),
+        ]
+        if let limitSink { limitSink(title, text, actions) } else { NotificationPanels.shared.show(note: text, title: title, id: UUID(), actions: actions) }
     }
 
     /// `sessionStates`, with the sessions a run went to moments ago taken.
@@ -569,6 +607,7 @@ final class Store {
             return entry
         })
         noticeLimit(AutomationMatcher.limited(result.dropped, prs: tracked.prs, automations: automationFile.automations))
+        noticeFailed(AutomationMatcher.failed(result.dropped, prs: tracked.prs, automations: automationFile.automations))
         for match in result.start {
             run(match.automation, prID: match.pr.id, event: match.event, auto: true, handOff: match.handOff, also: match.also)
         }
@@ -640,12 +679,16 @@ final class Store {
         automationFile.queuedRuns = queue
         func key(_ q: QueuedRun) -> String { "\(q.automationID)|\(q.event.prID)|\(q.event.id)" }
         // A newer event replaced it: still one run, not a dropped one.
-        func replaced(_ q: QueuedRun) -> Bool { queue.contains { $0.automationID == q.automationID && $0.event.prID == q.event.prID } }
+        func replaced(_ q: QueuedRun) -> Bool { queue.contains { $0.automationID == q.automationID && $0.event.prID == q.event.prID && ($0.firstReview == nil) == (q.firstReview == nil) } }
+        // A push that waited for a first review goes on under the rule that fits then.
+        func goesOn(_ q: QueuedRun) -> Bool {
+            q.firstReview != nil && (queue.map(\.event) + logged.map(\.event)).contains { $0.prID == q.event.prID && $0.id == q.event.id }
+        }
         let ran = Set(logged.map { key(QueuedRun(automationID: $0.automation.id, event: $0.event)) })
-        let new = queue.filter { q in !old.contains { key($0) == key(q) && ($0.until == nil) == (q.until == nil) } }
-        let joined = new.map { q in (q, q.until.map { "waits until \($0.formatted(date: .omitted, time: .shortened)): this rule ran here less than \(Int(AutomationMatcher.cooldown / 60)) minutes ago" }
+        let new = queue.filter { q in !old.contains { key($0) == key(q) && ($0.until == nil) == (q.until == nil) && ($0.firstReview == nil) == (q.firstReview == nil) } }
+        let joined = new.map { q in (q, q.firstReview != nil ? "waits for the first review here to end, a day at most" : q.until.map { "waits until \($0.formatted(date: .omitted, time: .shortened)): this rule ran here less than \(Int(AutomationMatcher.cooldown / 60)) minutes ago" }
             ?? "queued: over \(max(1, settings.autoRunsPerPoll)) automatic runs this poll (setting autoRunsPerPoll); starts on a later poll") }
-        let left = old.filter { !replaced($0) && !ran.contains(key($0)) }.map { ($0, "queued run dropped: no longer matches or may not run (rule off, already ran, pull request muted or gone)") }
+        let left = old.filter { !replaced($0) && !goesOn($0) && !ran.contains(key($0)) }.map { ($0, "queued run dropped: no longer matches or may not run (rule off, already ran, pull request muted or gone)") }
         record((joined + left).compactMap { q, text in
             guard let pr = tracked.prs[q.event.prID], let a = automationFile.automations.first(where: { $0.id == q.automationID }) else { return nil }
             var entry = ActivityEntry(run: a, pr: pr, account: account(pr.accountID)?.login ?? "", event: q.event.kind, error: nil, at: Date())
@@ -700,6 +743,7 @@ final class Store {
             return entry
         })
         noticeLimit(AutomationMatcher.limited(result.dropped, prs: tracked.prs, automations: automationFile.automations))
+        noticeFailed(AutomationMatcher.failed(result.dropped, prs: tracked.prs, automations: automationFile.automations))
         for match in result.start { run(match.automation, prID: match.pr.id, event: match.event, auto: true, handOff: match.handOff) }
         return result.start
     }

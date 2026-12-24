@@ -69,8 +69,8 @@ public enum Stacks {
                 dropped.append((w, "no longer matches or may not run (rule off, pull request muted or gone)")); continue
             }
             if let why = AutomationMatcher.blocked(a, prID: pr.id, eventID: w.event.id, runs: runs, now: now, manual: true) { dropped.append((w, why)); continue }
-            if runs.filter({ $0.automationID == a.id && $0.prID == pr.id && !$0.ok }).count >= AutomationMatcher.failureCap {
-                dropped.append((w, "failed \(AutomationMatcher.failureCap) times on this pull request")); continue
+            if AutomationMatcher.exhausted(runs.filter { $0.automationID == a.id && $0.prID == pr.id }, head: pr.headOID) {
+                dropped.append((w, AutomationMatcher.failureReason)); continue
             }
             live.append((w, AutomationMatcher.Match(automation: a, pr: pr, event: w.event)))
         }

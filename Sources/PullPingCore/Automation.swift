@@ -481,7 +481,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     public var scenarioPrompts: [String: String] = [:]
     /// Settings → Automations → Background Runs (`pullping background`): off by default.
     public var background = BackgroundSettings()
-    /// Automatic runs past the per-poll budget or inside the cooldown, started on later polls (`AutomationMatcher.plan`).
+    /// Automatic runs past the per-poll budget, inside the cooldown or during a first review, started on later polls (`AutomationMatcher.plan`).
     @KeepsUnknown public var queuedRuns: [QueuedRun] = []
     /// Automatic runs whose session ran in Ghostex, started once it stops (`AutomationMatcher.resume`).
     @KeepsUnknown public var waitingRuns: [WaitingRun] = []
@@ -492,12 +492,24 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     public var autoFocus = OpenFocus.keep
     /// "rule id|pull request id" → the runs per pull request the user was told it reached (`noteLimit`).
     public var limitNotices: [String: Int] = [:]
+    /// "rule id|pull request id" and "reason|error" → when the user was told that starts fail there (`noteFailure`).
+    public var failureNotices: [String: Date] = [:]
 
     public init() {}
 
     /// Whether to tell the user that `a` reached its runs on this pull request: once, and again only after the limit changed.
     public mutating func noteLimit(_ a: Automation, prID: String) -> Bool {
         limitNotices.updateValue(a.maxRunsPerPR, forKey: "\(a.id)|\(prID)") != a.maxRunsPerPR
+    }
+
+    /// Whether to tell the user that `a` no longer starts on this pull request: once there, and once for the same error wherever
+    /// it happens. A run that started since (there; anywhere for the error) makes it news again.
+    public mutating func noteFailure(_ a: Automation, prID: String, error: String, now: Date) -> Bool {
+        let (here, reason) = ("\(a.id)|\(prID)", "reason|\(error)")
+        if let at = failureNotices[here], !runs.contains(where: { $0.ok && $0.at > at && $0.automationID == a.id && $0.prID == prID }) { return false }
+        if let at = failureNotices[reason], !runs.contains(where: { $0.ok && $0.at > at }) { return false }
+        (failureNotices[here], failureNotices[reason]) = (now, now)
+        return true
     }
 
     public init(from decoder: Decoder) throws {
@@ -519,6 +531,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         _stackRuns = value(.stackRuns, _stackRuns)
         autoFocus = value(.autoFocus, autoFocus)
         limitNotices = value(.limitNotices, limitNotices)
+        failureNotices = value(.failureNotices, failureNotices)
         // Valid, unique ids, at most 5; none (a 0.6.x file, or nothing usable) = derived from the apps in use, same on every load.
         var ids = Set<String>()
         let decoded = value(.targets, [LaunchTarget]()).filter { LaunchTarget.isValidID($0.id) && ids.insert($0.id).inserted }
@@ -733,6 +746,7 @@ public final class AutomationStore: @unchecked Sendable {
         let old = file.runs.count - AutomationFile.runCap
         if old > 0 { file.runs = file.runs.enumerated().filter { $0.offset >= old || ($0.element.ok && open.contains($0.element.prID)) }.map(\.element) }
         file.limitNotices = file.limitNotices.filter { key, _ in open.contains(String(key.drop { $0 != "|" }.dropFirst())) }
+        file.failureNotices = file.failureNotices.filter { now.timeIntervalSince($0.value) < SessionLink.maxAge }
         file.sessions.removeAll { now.timeIntervalSince($0.setAt) > SessionLink.maxAge }
     }
 

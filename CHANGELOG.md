@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - A push, review request or comment within 10 minutes of a rule's last run on the same pull request no longer gets lost. The run waits and starts once, on the first check after the 10 minutes, for the newest commit; several events in that time become one run. Activity says until when it waits. It is dropped, with a line in Activity, if the pull request was closed, merged or muted, the rule no longer matches, or a run already covered that commit. Your own comments and reviews never queue a run.
+- A push while the first review of a pull request still runs no longer goes unnoticed. It waits until that review is posted or its session has been free for 3 minutes (a day at most), then one re-review starts for the newest commit, unless the posted review covers it. If no review was posted, the first review's rule runs again, once. Activity says that it waits and how it ended.
+- A rule whose starts failed 3 times on a pull request no longer stops there without a word, and no longer for good: Activity has a line, one notification shows the last error with **Run Anyway** and **Open Settings** (one for all pull requests that fail with the same error), and a new commit gets three new tries.
 - An automatic run stopped by its rule's runs per pull request no longer goes unnoticed: Activity has a line for each, and one notification per pull request and rule says the limit was reached, with **Run Anyway** and **Open Settings**.
 - Runs per pull request no longer starts over on an open pull request once 500 newer runs have pushed its runs out of the history.
 - Re-review rules no longer skip a pull request without a word once its session link is removed.

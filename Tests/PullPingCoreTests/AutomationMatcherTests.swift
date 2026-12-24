@@ -36,7 +36,7 @@ final class AutomationMatcherTests: XCTestCase {
               enabled: Bool = true, paused: Bool = false, accounts: [Account]? = nil, now: Date = t0.addingTimeInterval(120),
               queue: [QueuedRun] = [], budget: Int = AutomationMatcher.autoBudget)
               -> (auto: [AutomationMatcher.Match], offers: [AutomationMatcher.Match], queued: [QueuedRun], limited: [AutomationMatcher.Match],
-                  skipped: [(AutomationMatcher.Match, String)]) {
+                  skipped: [(AutomationMatcher.Match, String)], failed: [AutomationMatcher.Match]) {
         AutomationMatcher.plan(events: events, prs: Dictionary(uniqueKeysWithValues: prs.map { ($0.id, $0) }), automations: automations, runs: runs,
                                settingsEnabled: enabled, paused: paused, accounts: accounts ?? [account], now: now, queue: queue, budget: budget)
     }
@@ -443,7 +443,7 @@ final class AutomationMatcherTests: XCTestCase {
         ask.mode = .ask
         let offered = plan([push], [p], [ask], runs: [ran], now: minutes(5))
         XCTAssertEqual([offered.offers.count, offered.queued.count], [1, 0])
-        let failed = (1...3).map { RunRecord(automationID: a.id, prID: p.id, eventID: "f\($0)", at: t0, ok: false, detail: "") }
+        let failed = (1...3).map { RunRecord(automationID: a.id, prID: p.id, eventID: "f\($0)", at: t0, ok: false, detail: "", head: "b2") }
         XCTAssertTrue(plan([push], [p], [a], runs: failed, now: minutes(5)).queued.isEmpty)
     }
 

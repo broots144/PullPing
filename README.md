@@ -248,6 +248,9 @@ your version; it never turns on automatic runs or the search through your agent 
   (1 to 50). When that limit stops an automatic run, a notification says so once per pull request and rule, with
   **Run Anyway** (one more run); every stopped run has a line in Activity. Raise the limit in the rule's settings or with
   `pullping rule edit <id> --repeat <n>`.
+  A push while your first review of a pull request still runs waits for it: once the review is posted, one re-review runs on
+  the newest commit by the rule whose **My review** fits, unless the review covers it. If the review's session was free for
+  3 minutes and nothing was posted, the first review's rule runs again, once. The wait ends after a day.
   **Try with Latest Pull Request** runs it right away so you can check the prompt.
 - **Agent hooks**, added from the command line for one pull request or issue, usually by the agent that opened it:
   "resume this session when the pull request is approved or commented on". A hook runs once and is then removed;
@@ -532,7 +535,8 @@ An automation lets an event on GitHub start a process on your Mac, so PullPing k
   another git identity, or cherry-picked, looks like someone else's push, so once an automation has started an agent on
   a pull request, new commits there only offer it again. An automation never starts twice for the same event (a failed start does not count), never
   automatically again on the same pull request within 10 minutes (what happens there in that time starts one run on the
-  first check after it, unless a run already covered that commit) or after 3 failed starts there, at most its number of
+  first check after it, unless a run already covered that commit) or after 3 failed starts there until a new commit (one notification says so, with
+  the last error), at most its number of
   successful runs per pull request, and at most 3 automatic starts per check (setting `autoRunsPerPoll`); the rest
   queue and start on the next checks.
 - **Agents' automations show.** Automations written by agents are marked CLI in Settings, and the first time one is

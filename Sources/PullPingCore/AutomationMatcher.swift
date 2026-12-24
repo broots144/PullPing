@@ -6,7 +6,8 @@ public enum AutomationMatcher {
     public static let cooldown: TimeInterval = 10 * 60
     /// Default auto launches per poll report (setting `autoRunsPerPoll`); further auto matches queue for a later poll.
     public static let autoBudget = 3
-    /// Failed launches per automation and pull request after which it no longer starts there on its own (Run still works).
+    /// Failed launches per automation and pull request after which it no longer starts there on its own until a new commit
+    /// (`exhausted`; Run still works).
     public static let failureCap = 3
     /// My own events that may still trigger (when they happened after tracking began): "when I merge it, …".
     static let ownKinds: Set<EventKind> = [.merged, .closed, .reopened, .readyForReview, .convertedToDraft]
@@ -62,14 +63,27 @@ public enum AutomationMatcher {
     }
 
     /// Why this run may not start, or nil. `manual` (Run menu, Run button, Try) skips the cooldown and the failure cap, never the duplicate check.
-    public static func blocked(_ a: Automation, prID: String, eventID: String, runs: [RunRecord], now: Date, manual: Bool = false) -> String? {
+    public static func blocked(_ a: Automation, prID: String, eventID: String, runs: [RunRecord], now: Date, manual: Bool = false, head: String = "") -> String? {
         let mine = runs.filter { $0.automationID == a.id && $0.prID == prID }
         // A failed run does not use up its event (a waiting run must still start); a manual id stays blocked: the same-second double-run guard.
         if mine.contains(where: { $0.eventID == eventID && ($0.ok || eventID.hasPrefix("manual:")) }) { return "Already ran for this event" }
         if mine.filter(\.ok).count >= a.maxRunsPerPR { return limitReason(a) }
-        if !manual, mine.filter({ !$0.ok }).count >= failureCap { return "Failed \(failureCap) times on this pull request" }
+        if !manual, exhausted(mine, head: head) { return failureReason }
         if !manual, let last = mine.map(\.at).max(), now.timeIntervalSince(last) < cooldown { return cooldownReason }
         return nil
+    }
+
+    static let failureReason = "Failed \(failureCap) times on this pull request"
+
+    /// `failureCap` failed starts among one automation's runs on a pull request, the last one at this head commit. A later commit
+    /// starts a fresh set: the cause is often gone by then (the app was not running, the account was paused).
+    static func exhausted(_ mine: [RunRecord], head: String) -> Bool {
+        var count = 0, last = ""
+        for run in mine where !run.ok && run.status?.isActive != true {
+            if count >= failureCap, run.head ?? "" != last { count = 0 }
+            (count, last) = (count + 1, run.head ?? "")
+        }
+        return count >= failureCap && last == head
     }
 
     static let cooldownReason = "Ran less than \(Int(cooldown / 60)) minutes ago"
@@ -102,6 +116,14 @@ public enum AutomationMatcher {
         }
     }
 
+    /// The dropped waiting or stack runs that the failed starts stopped, for their notice.
+    public static func failed(_ dropped: [(WaitingRun, String)], prs: [String: TrackedPR], automations: [Automation]) -> [Match] {
+        dropped.compactMap { w, why in
+            guard why == failureReason, let pr = prs[w.event.prID], let a = automations.first(where: { $0.id == w.automationID }) else { return nil }
+            return Match(automation: a, pr: pr, event: w.event)
+        }
+    }
+
     /// The automation as saved now, if it may still run. Offers and automatic runs launch this, not the copy they captured,
     /// so turning a rule off, removing it or a hook expiring reaches a panel that is still open.
     public static func current(_ id: UUID, in automations: [Automation], now: Date) -> Automation? {
@@ -113,27 +135,50 @@ public enum AutomationMatcher {
     /// longer fits (rule off, already ran, pull request muted…) leaves the queue. Paused or automations off: the queue stays.
     /// An auto match inside the cooldown queues too (`QueuedRun.until`), one per automation and pull request with its newest
     /// event, and leaves the queue once the pull request closed or a run covers it (`skipped`, with why).
+    /// So does a push during the first review (`FirstReview`), one per pull request; `idle`: the pull requests whose linked session
+    /// is free now. A stack's pushes wait for all of its first reviews, to stay one run.
     /// Offers skip the cooldown (the user decides) but not the other caps. Background rules match only with `background`
     /// (Background Runs on), on pull requests and issues their action allows, a review rule once per head commit, a triage rule
     /// once per issue. `limited`: a rule's automatic runs that would have started but for its runs per pull request (a hook that
-    /// used up its runs is removed instead).
+    /// used up its runs is removed instead). `failed`: the ones stopped by `failureCap` failed starts.
     public static func plan(events: [PREvent], prs: [String: TrackedPR], automations: [Automation], runs: [RunRecord],
                             settingsEnabled: Bool, paused: Bool, accounts: [Account], now: Date, sessions: [SessionLink] = [],
                             background: Bool = false, queue: [QueuedRun] = [], budget: Int = autoBudget, started: [Match] = [],
-                            stacked: Set<String> = [])
-                            -> (auto: [Match], offers: [Match], queued: [QueuedRun], limited: [Match], skipped: [(Match, String)]) {
-        guard settingsEnabled, !paused else { return ([], [], queue, [], []) }
+                            stacked: Set<String> = [], idle: Set<String> = [])
+                            -> (auto: [Match], offers: [Match], queued: [QueuedRun], limited: [Match], skipped: [(Match, String)], failed: [Match]) {
+        guard settingsEnabled, !paused else { return ([], [], queue, [], [], []) }
         let budget = max(1, budget)
         // `started`: waiting runs `resume` started this poll; their automation and pull request take no second run now.
         var auto: [Match] = [], offers: [Match] = [], queued: [QueuedRun] = [], limited: [Match] = [], counted = 0, claimed = Set(started.map { "\($0.automation.id)|\($0.pr.id)" })
-        var skipped: [(Match, String)] = []
+        var skipped: [(Match, String)] = [], failed: [Match] = []
         let mine = Set(accounts.map { $0.login.lowercased() })
+        func live(_ prID: String) -> (pr: TrackedPR, account: Account)? {
+            guard let pr = prs[prID], let account = accounts.first(where: { $0.id == pr.accountID }), account.enabled,
+                  !pr.muted, !pr.hidden, (pr.snoozedUntil ?? .distantPast) <= now else { return nil }
+            return (pr, account)
+        }
         // Queued runs first (in queue order), each for its own automation only, so an ask rule is never offered twice.
-        let earlier: [(PREvent, [Automation], Date?)] = queue.map { q in (q.event, automations.filter { $0.id == q.automationID }, q.until) }
+        var earlier: [(PREvent, [Automation], Date?)] = queue.filter { $0.firstReview == nil }
+            .map { q in (q.event, automations.filter { $0.id == q.automationID }, q.until) }
+        var ends: [(QueuedRun, TrackedPR, FirstReview.End)] = []
+        for q in queue where q.firstReview != nil {
+            guard let (pr, account) = live(q.event.prID) else { continue }
+            ends.append((q, pr, FirstReview.end(q, pr: pr, idle: idle.contains(pr.id), automations: automations, runs: runs, now: now, me: account.login, sessions: sessions)))
+        }
+        let stacks = ends.isEmpty ? [:] : Stacks.keys(prs)
+        let unfinished = Set(ends.compactMap { _, pr, end in if case .wait = end { stacks[pr.id] } else { nil } })
+        for (q, pr, end) in ends {
+            switch end {
+            case .wait(let q): queued.append(q)
+            case .drop(let why):
+                if let a = automations.first(where: { $0.id == q.automationID }) { skipped.append((Match(automation: a, pr: pr, event: q.event), why)) }
+            case .run(let event, let a):
+                if let key = stacks[pr.id], unfinished.contains(key) { queued.append(q) } else { earlier.append((event, [a], nil)) }
+            }
+        }
         let fresh: [(PREvent, [Automation], Date?)] = events.sorted(by: { $0.at > $1.at }).map { ($0, automations, nil) }
         for (event, candidates, until) in earlier + fresh {
-            guard let pr = prs[event.prID], let account = accounts.first(where: { $0.id == pr.accountID }), account.enabled,
-                  !pr.muted, !pr.hidden, (pr.snoozedUntil ?? .distantPast) <= now else { continue }
+            guard let (pr, account) = live(event.prID) else { continue }
             for a in candidates where matches(a, pr: pr, event: event, me: account.login, sessions: sessions) && (a.expiresAt ?? .distantFuture) > now {
                 if let action = a.backgroundAction {
                     guard background, BackgroundQueue.eligible(action, pr: pr) == nil,
@@ -149,7 +194,7 @@ public enum AutomationMatcher {
                 let manual = !isAuto || (stacked.contains(pr.id) && Stacks.holds(a, event))
                 let match = Match(automation: a, pr: pr, event: event)
                 // Only the cooldown stops it now; the runs per pull request count when it starts.
-                let cooling = blocked(unlimited(a), prID: pr.id, eventID: event.id, runs: runs, now: now, manual: manual) == cooldownReason
+                let cooling = blocked(unlimited(a), prID: pr.id, eventID: event.id, runs: runs, now: now, manual: manual, head: pr.headOID) == cooldownReason
                 if until != nil || cooling, let why = notHeld(a, pr: pr, event: event, runs: runs, mine: mine) {
                     skipped.append((match, why))
                     continue
@@ -157,15 +202,18 @@ public enum AutomationMatcher {
                 if cooling {
                     let last = runs.filter { $0.automationID == a.id && $0.prID == pr.id }.map(\.at).max() ?? now
                     let run = QueuedRun(automationID: a.id, event: event, until: last.addingTimeInterval(cooldown))
-                    if let i = queued.firstIndex(where: { $0.automationID == a.id && $0.event.prID == pr.id }) {
+                    if let i = queued.firstIndex(where: { $0.automationID == a.id && $0.event.prID == pr.id && $0.firstReview == nil }) {
                         if event.at > queued[i].event.at { queued[i] = run }
                     } else { queued.append(run) }
                     continue
                 }
-                if blocked(a, prID: pr.id, eventID: event.id, runs: runs, now: now, manual: manual) != nil {
-                    if isAuto, !a.isHook, blocked(unlimited(a), prID: pr.id, eventID: event.id, runs: runs, now: now, manual: manual) == nil {
+                if let why = blocked(a, prID: pr.id, eventID: event.id, runs: runs, now: now, manual: manual, head: pr.headOID) {
+                    if isAuto, !a.isHook, blocked(unlimited(a), prID: pr.id, eventID: event.id, runs: runs, now: now, manual: manual, head: pr.headOID) == nil {
                         claimed.insert("\(a.id)|\(pr.id)")
                         limited.append(match)
+                    } else if why == failureReason {
+                        claimed.insert("\(a.id)|\(pr.id)")
+                        failed.append(match)
                     }
                     continue
                 }
@@ -177,7 +225,20 @@ public enum AutomationMatcher {
                 }
             }
         }
-        return (auto, offers, queued, limited, skipped)
+        for (event, _, _) in fresh where event.kind == .newCommits {
+            guard let (pr, account) = live(event.prID), let first = FirstReview.run(on: pr, automations: automations, runs: runs, now: now),
+                  first.head != pr.headOID, !claimed.contains("\(first.automationID)|\(pr.id)"), let rule = automations.first(where: { $0.id == first.automationID }),
+                  !FirstReview.reReviews(automations, pr: pr, push: event, me: account.login, sessions: sessions).isEmpty,
+                  // A rule that takes any push has it already.
+                  !automations.contains(where: { $0.mode == .auto && Stacks.reviews($0) && matches($0, pr: pr, event: event, me: account.login, sessions: sessions) })
+            else { continue }
+            if let why = FirstReview.unfit(pr) {
+                skipped.append((Match(automation: rule, pr: pr, event: event), why))
+            } else if let i = queued.firstIndex(where: { $0.event.prID == pr.id && $0.firstReview != nil }) {
+                if event.at > queued[i].event.at { queued[i].event = event }
+            } else { queued.append(QueuedRun(automationID: rule.id, event: event, firstReview: first.at)) }
+        }
+        return (auto, offers, queued, limited, skipped, failed)
     }
 
     /// How long an automatic run waits for its session to be free (`WaitingRun`) before it is dropped.
@@ -209,7 +270,7 @@ public enum AutomationMatcher {
             let mine = runs.filter { $0.automationID == a.id && $0.prID == pr.id }
             if mine.contains(where: { $0.ok && $0.at >= w.since }) { dropped.append((w, "it ran on this pull request since")); continue }
             if let why = blocked(a, prID: pr.id, eventID: w.event.id, runs: runs, now: now, manual: true) { dropped.append((w, why)); continue }
-            if mine.filter({ !$0.ok }).count >= failureCap { dropped.append((w, "failed \(failureCap) times on this pull request")); continue }
+            if exhausted(mine, head: pr.headOID) { dropped.append((w, failureReason)); continue }
             if mine.map(\.at).max().map({ now.timeIntervalSince($0) < cooldown }) == true { w.why = WaitReason.cooldown.rawValue; keep.append(w); continue }
             // Its link was removed: a new session starts, whatever the old one does.
             if a.startsNewWithoutLink && !sessions.contains(where: { $0.pr.matches(pr.repo, pr.number) }) {
@@ -254,11 +315,17 @@ public struct WaitingRun: Codable, Sendable, Equatable {
     }
 }
 
-/// An automatic run held back by the per-poll budget or the cooldown (`AutomationMatcher.plan`), saved in `AutomationFile.queuedRuns`.
+/// An automatic run held back by the per-poll budget, the cooldown or a first review (`AutomationMatcher.plan`), saved in `AutomationFile.queuedRuns`.
 public struct QueuedRun: Codable, Sendable, Equatable {
     public var automationID: UUID
     public var event: PREvent
     /// When the cooldown that held it ends; nil = only ever over the budget.
     public var until: Date?
-    public init(automationID: UUID, event: PREvent, until: Date? = nil) { (self.automationID, self.event, self.until) = (automationID, event, until) }
+    /// When the first review this push waits for started (`FirstReview`; `automationID` is that review's rule); nil = no such wait.
+    public var firstReview: Date?
+    /// Since when that review's session was free at every look.
+    public var idleSince: Date?
+    public init(automationID: UUID, event: PREvent, until: Date? = nil, firstReview: Date? = nil) {
+        (self.automationID, self.event, self.until, self.firstReview) = (automationID, event, until, firstReview)
+    }
 }
