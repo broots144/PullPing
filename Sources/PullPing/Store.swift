@@ -206,6 +206,9 @@ final class Store {
     /// instead of a beep and a panel. Production leaves the defaults.
     @ObservationIgnored var launcher: (LaunchPlan) async -> (error: String?, note: String) = { await AgentLauncher.launch($0) }
     @ObservationIgnored var installed: (Launcher) -> Bool = { $0.isInstalled }
+    @ObservationIgnored private var releasing = false
+    /// Sessions a run just started on: Ghostex and the agent don't show it at once, so the next look must not start another.
+    @ObservationIgnored private var justStarted: [String: Date] = [:]
     @ObservationIgnored var sessionStates: ([String]) async -> [String: SessionState] = { await AgentLauncher.sessionStates($0) }
     @ObservationIgnored var failureSink: ((String, String) -> Void)?
     /// Linked pull requests seen tracked since launch: one that leaves tracking loses its link a day later (`tick`).
@@ -453,16 +456,20 @@ final class Store {
         for (id, result) in report.results { statuses[id] = result.status }
         reload()
         let resumed = await resumeWaiting()
+        let stacks = Set(Stacks.keys(tracked.prs).keys)
         let plan = AutomationMatcher.plan(events: report.events, prs: tracked.prs, automations: automationFile.automations, runs: automationFile.runs,
                                           settingsEnabled: automationFile.enabled, paused: isPaused, accounts: accounts, now: now,
                                           sessions: automationFile.sessions, background: automationFile.background.enabled,
-                                          queue: automationFile.queuedRuns, budget: settings.autoRunsPerPoll, started: resumed)
+                                          queue: automationFile.queuedRuns, budget: settings.autoRunsPerPoll, started: resumed, stacked: stacks)
         let wasQueued = Set(automationFile.queuedRuns.map { "\($0.event.prID)|\($0.event.id)" })
         saveQueue(plan.queued, started: plan.auto)
         // An automatic run never focuses a session, and never types into one the user may be typing in: one that is busy in
         // Ghostex becomes an offer with Go to Session.
         // It waits (`waitingRuns`) and starts once that session is free.
-        let (live, unsure) = await startAutomatic(plan.auto, taken: Set(resumed.compactMap(ghostexSession)))
+        let stacked = plan.auto.filter { stacks.contains($0.pr.id) && Stacks.holds($0.automation, $0.event) }
+        hold(stacked)
+        let (live, unsure) = await startAutomatic(plan.auto.filter { !stacked.contains($0) }, taken: Set(resumed.compactMap(ghostexSession)))
+        await releaseStacks()
         // Before the new events: a panel about a review that already happened goes first.
         NotificationPanels.shared.dropStaleReviews(tracked.prs)
         // A new pull request's seeded history stays out of panels and the activity log. Own events go on: `show` logs them
@@ -477,6 +484,55 @@ final class Store {
              replayed: Set(replay.map { "\($0.prID)|\($0.id)" }))
     }
 
+    /// `sessionStates`, with the sessions a run went to moments ago taken.
+    private func states(_ ids: [String]) async -> [String: SessionState] {
+        var states = await sessionStates(ids)
+        for (id, at) in justStarted where Date().timeIntervalSince(at) < 120 { states[id] = .busy(.turn) }
+        return states
+    }
+
+    /// Puts a stack's runs aside until it goes quiet. Saved before anything starts, so a restart keeps them.
+    func hold(_ matches: [AutomationMatcher.Match], at now: Date = Date()) {
+        guard !matches.isEmpty else { return }
+        automationStore.mutate { file in
+            for m in matches { file.stackRuns = Stacks.adding(WaitingRun(automationID: m.automation.id, event: m.event, sessionID: "", since: now,
+                                                                         why: WaitReason.stack.rawValue), to: file.stackRuns) }
+        }
+        automationFile.stackRuns = automationStore.load().stackRuns
+    }
+
+    /// Starts one run for each held stack that went quiet and whose session is free (`Stacks.release`).
+    func releaseStacks(now: Date = Date()) async {
+        let held = automationFile.stackRuns
+        guard !held.isEmpty, !releasing else { return }
+        releasing = true
+        defer { releasing = false }
+        let states = await states(Array(Set(held.compactMap { w in tracked.prs[w.event.prID].flatMap { link(for: $0)?.sessionID } })))
+        let result = Stacks.release(held: held, state: { states[$0] ?? .busy(.unknown) }, prs: tracked.prs, automations: automationFile.automations,
+                                    runs: automationFile.runs, settingsEnabled: automationFile.enabled, paused: isPaused, accounts: accounts,
+                                    now: now, sessions: automationFile.sessions, count: settings.autoRunsPerPoll)
+        let kept = Dictionary(result.keep.map { ("\($0.automationID)|\($0.event.prID)|\($0.event.id)", $0.why) }, uniquingKeysWith: { a, _ in a })
+        let done = Set(held.map { "\($0.automationID)|\($0.event.prID)|\($0.event.id)" }).subtracting(kept.keys)
+        automationStore.mutate { file in
+            file.stackRuns.removeAll { done.contains("\($0.automationID)|\($0.event.prID)|\($0.event.id)") }
+            for i in file.stackRuns.indices {
+                let w = file.stackRuns[i]
+                if let why = kept["\(w.automationID)|\(w.event.prID)|\(w.event.id)"] { file.stackRuns[i].why = why }
+            }
+        }
+        automationFile.stackRuns = automationStore.load().stackRuns
+        record(result.dropped.compactMap { w, why in
+            guard let pr = tracked.prs[w.event.prID], let a = automationFile.automations.first(where: { $0.id == w.automationID }) else { return nil }
+            var entry = ActivityEntry(run: a, pr: pr, account: account(pr.accountID)?.login ?? "", event: w.event.kind, error: nil, at: Date())
+            entry.ok = nil
+            entry.error = "stack run dropped: \(why)"
+            return entry
+        })
+        for match in result.start {
+            run(match.automation, prID: match.pr.id, event: match.event, auto: true, handOff: match.handOff, also: match.also)
+        }
+    }
+
     /// Starts a poll's automatic runs: the linked session resumed when it is closed, a new one that asks it (`HandOff`) when it is
     /// open and idle.
     /// The rest wait and are logged: `live` (the session is busy, or `taken`: one run per session per poll) and `unsure` (Ghostex
@@ -486,7 +542,7 @@ final class Store {
         var live: [AutomationMatcher.Match] = [], unsure: [AutomationMatcher.Match] = [], waits: [WaitingRun] = []
         var log: [(match: AutomationMatcher.Match, why: WaitReason)] = []
         var taken = taken, started: [(session: String, prID: String)] = [], covered: [AutomationMatcher.Match] = []
-        let states = await sessionStates(Array(Set(matches.compactMap(ghostexSession))))
+        let states = await states(Array(Set(matches.compactMap(ghostexSession))))
         for match in matches {
             guard let id = ghostexSession(match) else {
                 run(match.automation, prID: match.pr.id, event: match.event, auto: true)
@@ -557,13 +613,26 @@ final class Store {
     /// Starts each waiting run whose session is free in Ghostex (one `ghostex sessions`), once; logs the ones dropped. Returns
     /// the runs it started, so this poll's plan gives their automation and pull request no second run.
     private func resumeWaiting() async -> [AutomationMatcher.Match] {
+        // A waiting run on a stacked pull request joins its stack's run instead of starting on its own.
+        let stacks = Stacks.keys(tracked.prs)
+        let joining = automationFile.waitingRuns.filter { w in
+            stacks[w.event.prID] != nil && automationFile.automations.contains { $0.id == w.automationID && Stacks.holds($0, w.event) }
+        }
+        if !joining.isEmpty {
+            automationStore.mutate { file in
+                file.waitingRuns.removeAll { joining.contains($0) }
+                for w in joining { file.stackRuns = Stacks.adding(w, to: file.stackRuns) }
+            }
+            let file = automationStore.load()
+            (automationFile.waitingRuns, automationFile.stackRuns) = (file.waitingRuns, file.stackRuns)
+        }
         let waiting = automationFile.waitingRuns
         guard !waiting.isEmpty else { return [] }
         func session(_ w: WaitingRun) -> String {
             guard let a = automationFile.automations.first(where: { $0.id == w.automationID }), let pr = tracked.prs[w.event.prID] else { return w.sessionID }
             return ghostexSession(AutomationMatcher.Match(automation: a, pr: pr, event: w.event)) ?? w.sessionID
         }
-        let states = await sessionStates(Array(Set(waiting.map(session))))
+        let states = await states(Array(Set(waiting.map(session))))
         let result = AutomationMatcher.resume(waiting: waiting, session: session, state: { states[$0] ?? .busy(.unknown) }, prs: tracked.prs,
                                               automations: automationFile.automations, runs: automationFile.runs,
                                               settingsEnabled: automationFile.enabled, paused: isPaused, accounts: accounts, now: Date(),
@@ -649,7 +718,7 @@ final class Store {
         }
     }
 
-    private func mutate(_ body: (inout TrackedState) -> Void) {
+    func mutate(_ body: (inout TrackedState) -> Void) {
         state.update(body)
         reload()
     }
@@ -701,10 +770,11 @@ final class Store {
     /// A reminder has no rule match of its own, so it offers the waiting run's button, without keeping the pop-up open.
     func agentButtons(_ pr: TrackedPR, events: [PREvent], offers: [AutomationMatcher.Match], live: [AutomationMatcher.Match], now: Date)
         -> (actions: [PanelAction], waiting: String?) {
-        let waits = automationFile.waitingRuns.filter { $0.event.prID == pr.id }.compactMap { w in
+        let waits = (automationFile.waitingRuns + automationFile.stackRuns).filter { $0.event.prID == pr.id }.compactMap { w in
             AutomationMatcher.current(w.automationID, in: automationFile.automations, now: now).map { (rule: $0, wait: w) }
         }
-        let reminded = events.contains { $0.kind == .reviewReminder } ? waits.filter { w in !offers.contains { $0.automation.id == w.rule.id } } : []
+        let reminded = events.contains { $0.kind == .reviewReminder }
+            ? waits.filter { w in w.wait.reason != .stack && !offers.contains { $0.automation.id == w.rule.id } } : []
         let again = reminded.map { AutomationMatcher.Match(automation: $0.rule, pr: pr, event: $0.wait.event) }
         let againLive = zip(reminded, again).filter { $0.0.wait.reason != .unknown }.map(\.1)
         let handled = handler.handlerEvent(in: events).map { handlerActions(pr, event: $0, scenario: Scenario.derive(events: events, pr: pr)) } ?? []
@@ -817,6 +887,7 @@ final class Store {
         applyRequests()
         reload()
         pumpBackground()  // runs queued from the command line, and its cancels
+        if persist, !automationFile.stackRuns.isEmpty { Task { await releaseStacks() } }
         if persist { UsageData.sendIfDue(installDate: SupportPrompt.installDate, settings: usageSettings()) }
         var due: [PREvent] = [], remind: [String] = []
         for pr in tracked.prs.values where enabledIDs.contains(pr.accountID) {
@@ -1325,7 +1396,8 @@ final class Store {
     /// Event runs (Run buttons, automatic) launch the automation as saved now, and not at all once it is off, removed or expired.
     /// `auto`: started on its own (never focuses or types into a running session); it shows its session as its settings say
     /// (`AutomationFile.focus`). A click: `focus`, Open & Show unless the button says otherwise.
-    func run(_ automation: Automation, prID: String, event: PREvent?, auto: Bool = false, focus: OpenFocus = .show, handOff: Peer? = nil) {
+    func run(_ automation: Automation, prID: String, event: PREvent?, auto: Bool = false, focus: OpenFocus = .show, handOff: Peer? = nil,
+             also: [AutomationMatcher.Match] = []) {
         let t = Date()
         guard let pr = tracked.prs[prID], let account = account(pr.accountID) else { return }
         let file = automationStore.load()
@@ -1350,7 +1422,7 @@ final class Store {
         // A background rule ends in a draft: no terminal, no target, session or prompt of its own.
         if let action = automation.backgroundAction { return startBackground(action, prID: prID, event: event, rule: automation, auto: auto) }
         launch(automation, pr: pr, login: account.login, event: event, eventID: eventID, key: key, file: file, at: t, auto: auto,
-               focus: auto ? nil : focus, handOff: handOff)
+               focus: auto ? nil : focus, handOff: handOff, also: also)
     }
 
     /// Resolves a linked session and the target, plans, launches and records one run. A new Claude session starts with an id
@@ -1358,7 +1430,8 @@ final class Store {
     /// `focus` nil: what the run's session, rule or Settings say (`AutomationFile.focus`, automatic runs).
     private func launch(_ automation: Automation, pr: TrackedPR, login: String, event: PREvent?, eventID: String, key: String,
                         file: AutomationFile, at t: Date, auto: Bool = false, target: String? = nil, prompt: Bool = true, scenario: Scenario? = nil,
-                        focus: OpenFocus? = .show, handOff: Peer? = nil) {
+                        focus: OpenFocus? = .show, handOff: Peer? = nil,
+                        also: [AutomationMatcher.Match] = []) {
         if launching.contains(key) { return }
         if automation.usesLinkedSession && !automation.startsNewWithoutLink && file.link(for: pr.repo, number: pr.number) == nil {
             AgentLauncher.log.info("run skipped: \(LaunchError.noLinkedSession.localizedDescription, privacy: .public)")
@@ -1374,7 +1447,19 @@ final class Store {
             self.automationStore.mutate {
                 $0.runs.append(RunRecord(automationID: a.id, prID: pr.id, eventID: eventID, at: t, ok: error == nil, detail: error ?? a.launcher.title + note,
                                          label: "\(name) · \(pr.repo) #\(pr.number)"))
-                if error == nil, let link { $0.setLink(link) }
+                // A stack's run counts against every pull request it covers, and links each to its session.
+                for m in also {
+                    $0.runs.append(RunRecord(automationID: m.automation.id, prID: m.pr.id, eventID: m.event.id, at: t, ok: error == nil,
+                                             detail: error ?? "one run for the stack with #\(pr.number)", label: "\(name) · \(m.pr.repo) #\(m.pr.number)"))
+                }
+                if error == nil, let link {
+                    $0.setLink(link)
+                    for m in also {
+                        var other = link
+                        other.pr = PRRef(repo: m.pr.repo, number: m.pr.number)
+                        $0.setLink(other)
+                    }
+                }
             }
             self.record([ActivityEntry(run: a, pr: pr, account: login, event: event?.kind, error: error, at: t, scenario: scenario, prompt: prompt)])
             if let error { self.runFailed("Couldn't start \(name)", "\(pr.repo) #\(pr.number): \(error)", id: a.id, prID: pr.id, reason: error) } else {
@@ -1387,6 +1472,7 @@ final class Store {
             let index = index(file.repoFolders)
             var (a, relinked, note, opens) = try file.resolved(automation, target: target, repo: pr.repo, number: pr.number, headRef: pr.headRef,
                                                                env: ProcessInfo.processInfo.environment, index: index)
+            if auto, let id = a.sessionID { justStarted[id] = Date() }
             if let relinked { automationStore.mutate { $0.setLink(relinked) } }
             // A hand-off starts a new session in the linked one's folder; the link stays until that session takes over.
             let asked = handOff.flatMap { peer in
@@ -1404,8 +1490,13 @@ final class Store {
                                               prompt: prompt, scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote,
                                               focus: focus ?? file.focus(for: a, repo: pr.repo, number: pr.number))
             if auto { plan.focusRunning = nil }  // never focused: `handle` turned a busy one into an ask already
-            if let asked { plan.promptText = asked.text(url: pr.url.absoluteString, head: pr.headOID) + "\n\n" + plan.promptText }
-            let link = (asked == nil ? newID : nil).map { SessionLink(pr: PRRef(repo: pr.repo, number: pr.number), agent: .claude, sessionID: $0, cwd: plan.cwd, setAt: t, source: "app", by: "") }
+            let pulls = ([pr] + also.map(\.pr)).map { (url: $0.url.absoluteString, head: $0.headOID) }
+            var before = asked.map { [$0.text(pulls: pulls)] } ?? []
+            if !also.isEmpty { before.append(HandOff.stackText(pulls)) }
+            if !before.isEmpty { plan.promptText = (before + [plan.promptText]).joined(separator: "\n\n") }
+            // A hand-off's new session links itself only if it takes over. A stack's resumed session is linked to all it covers.
+            let linkID = asked != nil ? nil : newID ?? (also.isEmpty ? nil : a.sessionID)
+            let link = linkID.map { SessionLink(pr: PRRef(repo: pr.repo, number: pr.number), agent: a.agent, sessionID: $0, cwd: plan.cwd, setAt: t, source: "app", by: "") }
             NotificationPanels.shared.setRun(prID: pr.id, RunLine(phase: .starting, text: "Starting \(AutomationCLI.runName(a, scenario: scenario, prompt: prompt))…"))
             Task {
                 let launched = await launcher(plan)

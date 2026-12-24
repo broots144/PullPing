@@ -17,6 +17,8 @@ public enum AutomationMatcher {
         public var event: PREvent
         /// A waiting run whose session is open and idle: a new session asks it (`HandOff`), instead of resuming it.
         public var handOff: Peer?
+        /// The other pull requests of its stack that this one run covers (`Stacks.release`).
+        public var also: [Match] = []
         public init(automation: Automation, pr: TrackedPR, event: PREvent, handOff: Peer? = nil) {
             (self.automation, self.pr, self.event, self.handOff) = (automation, pr, event, handOff)
         }
@@ -84,12 +86,13 @@ public enum AutomationMatcher {
     /// once per issue.
     public static func plan(events: [PREvent], prs: [String: TrackedPR], automations: [Automation], runs: [RunRecord],
                             settingsEnabled: Bool, paused: Bool, accounts: [Account], now: Date, sessions: [SessionLink] = [],
-                            background: Bool = false, queue: [QueuedRun] = [], budget: Int = autoBudget, started: [Match] = [])
+                            background: Bool = false, queue: [QueuedRun] = [], budget: Int = autoBudget, started: [Match] = [],
+                            stacked: Set<String> = [])
                             -> (auto: [Match], offers: [Match], queued: [QueuedRun]) {
         guard settingsEnabled, !paused else { return ([], [], queue) }
         let budget = max(1, budget)
         // `started`: waiting runs `resume` started this poll; their automation and pull request take no second run now.
-        var auto: [Match] = [], offers: [Match] = [], queued: [QueuedRun] = [], claimed = Set(started.map { "\($0.automation.id)|\($0.pr.id)" })
+        var auto: [Match] = [], offers: [Match] = [], queued: [QueuedRun] = [], counted = 0, claimed = Set(started.map { "\($0.automation.id)|\($0.pr.id)" })
         // Queued runs first (in queue order), each for its own automation only, so an ask rule is never offered twice.
         let earlier = queue.map { q in (q.event, automations.filter { $0.id == q.automationID }) }
         let fresh = events.sorted(by: { $0.at > $1.at }).map { ($0, automations) }
@@ -107,10 +110,14 @@ public enum AutomationMatcher {
                 let agentPush = event.kind == .newCommits && pr.roles.contains(.author) && runs.contains { $0.automationID == a.id && $0.prID == pr.id && $0.ok }
                 let isAuto = a.mode == .auto && !agentPush
                 guard !claimed.contains("\(a.id)|\(pr.id)"),
-                      blocked(a, prID: pr.id, eventID: event.id, runs: runs, now: now, manual: !isAuto) == nil else { continue }
+                      // A held stack run waits the cooldown out in `Stacks.release` instead of losing its push here.
+                      blocked(a, prID: pr.id, eventID: event.id, runs: runs, now: now,
+                              manual: !isAuto || (stacked.contains(pr.id) && Stacks.holds(a, event))) == nil else { continue }
                 claimed.insert("\(a.id)|\(pr.id)")
                 let match = Match(automation: a, pr: pr, event: event)
-                if !isAuto { offers.append(match) } else if auto.count < budget { auto.append(match) } else {
+                // A stack's runs become one later (`Stacks`), so they take nothing from the budget here.
+                if !isAuto { offers.append(match) } else if stacked.contains(pr.id) && Stacks.holds(a, event) { auto.append(match) }
+                else if counted < budget { auto.append(match); counted += 1 } else {
                     queued.append(QueuedRun(automationID: a.id, event: event))
                 }
             }

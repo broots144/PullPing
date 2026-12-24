@@ -145,6 +145,8 @@ public enum EventEngine {
         pr.checks = s.checks
         pr.headOID = s.headOID
         pr.headRef = s.headRef
+        pr.baseRef = s.baseRef
+        pr.defaultBranch = s.defaultBranch
         pr.reviewers = s.reviewers
         pr.requestedTeams = s.requestedTeams
         pr.assignees = s.assignees

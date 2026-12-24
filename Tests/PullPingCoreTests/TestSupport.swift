@@ -117,7 +117,7 @@ func prNode(_ id: String, number: Int, author: String = "dana", updatedAt: Date,
     return #"""
     { "id": "\#(id)", "number": \#(number), "title": "PR \#(number)", "url": "https://github.com/octo-org/widgets/pull/\#(number)",
       "isDraft": false, "state": "\#(state)", "merged": \#(state == "MERGED"), "mergedAt": null, "closedAt": \#(state == "OPEN" ? "null" : "\"\(iso(updatedAt))\""),
-      "updatedAt": "\#(iso(updatedAt))", "headRefOid": "\#(head)", "body": "", "reviewDecision": null, "mergeStateStatus": "\#(mergeState)",
+      "updatedAt": "\#(iso(updatedAt))", "headRefOid": "\#(head)", "baseRefName": "main", "body": "", "reviewDecision": null, "mergeStateStatus": "\#(mergeState)",
       "author": { "login": "\#(author)" }, "repository": { "nameWithOwner": "octo-org/widgets" },
       "assignees": { "nodes": [] }, "reviewRequests": { "nodes": [\#(reviewRequests)] }, "latestReviews": { "nodes": [] },
       "commits": { "nodes": [ { "commit": { "oid": "\#(head)", "author": { "user": { "login": "\#(author)" } }, "statusCheckRollup": \#(rollup) } } ] },

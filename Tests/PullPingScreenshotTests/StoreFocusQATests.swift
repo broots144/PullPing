@@ -197,6 +197,96 @@ final class StoreFocusQATests: StoreQACase {
         assertNoFailures()
     }
 
+    /// A held stack starts one run that counts against, and links, every pull request it covers.
+    func test_S12_aStackStartsOneRunForAllItsPullRequests() async throws {
+        let store = makeStore(targets: [Self.target("ghostex", .ghostex)])
+        var r = rule("Re-review", linked: true)
+        (r.myReview, r.agent) = (.commented, .claude)
+        r.kinds = [.newCommits]
+        var lower = pr(store)
+        (lower.headRef, lower.baseRef, lower.defaultBranch, lower.headOID) = ("part-1", "main", "main", "aaaa")
+        lower.myReview = MyReview(state: "COMMENTED", commitOID: "0", submittedAt: Date())
+        var upper = TrackedPR(id: "PR_UP", accountID: lower.accountID, firstTrackedAt: lower.firstTrackedAt)
+        (upper.repo, upper.number, upper.url, upper.authorLogin, upper.roles) = (lower.repo, 99, lower.url.appendingPathComponent("up"), lower.authorLogin, lower.roles)
+        (upper.headRef, upper.baseRef, upper.defaultBranch, upper.headOID, upper.myReview) = ("part-2", "part-1", "main", "bbbb", lower.myReview)
+        store.mutate { $0.prs[lower.id] = lower; $0.prs[upper.id] = upper }
+        store.mutateAutomationFile { $0.automations = [r] }
+        store.sessionStates = { _ in [:] }
+        let pushed = Date().addingTimeInterval(-600)
+        let matches = [lower, upper].map { p in
+            AutomationMatcher.Match(automation: store.automationFile.automations[0], pr: p,
+                                    event: PREvent(id: "head:\(p.headOID)", prID: p.id, kind: .newCommits, actor: "alice", at: pushed, summary: "", url: nil, isOwn: false))
+        }
+        store.hold(matches)
+        XCTAssertEqual(store.automationStore.load().stackRuns.count, 2)
+        let plans = await capture(store, runs: 2) { Task { await store.releaseStacks() } }
+        XCTAssertEqual(plans.count, 1)
+        let prompt = try XCTUnwrap(plans.first).promptText
+        XCTAssertTrue(prompt.hasPrefix("PullPing (stack):"))
+        for part in ["covers 2 pull requests", "(head aaaa)", "(head bbbb)"] { XCTAssertTrue(prompt.contains(part), part) }
+        let file = store.automationStore.load()
+        XCTAssertTrue(file.stackRuns.isEmpty)
+        XCTAssertEqual(Set(file.runs.map(\.prID)), [lower.id, upper.id])
+        let session = try XCTUnwrap(file.link(for: lower.repo, number: lower.number)?.sessionID)
+        XCTAssertEqual(file.link(for: upper.repo, number: upper.number)?.sessionID, session)
+        assertNoFailures()
+    }
+
+    /// The night this is for: a stack already linked to one session, open and idle, or closed.
+    func test_S13_aLinkedStackAsksItsOpenSessionOnceAndResumesAClosedOneOnce() async throws {
+        let config = sandbox.appendingPathComponent("claude")
+        try FileManager.default.createDirectory(at: config.appendingPathComponent("projects/p"), withIntermediateDirectories: true)
+        try Data().write(to: config.appendingPathComponent("projects/p/thread-1.jsonl"))
+        let before = getenv("CLAUDE_CONFIG_DIR").map { String(cString: $0) }
+        setenv("CLAUDE_CONFIG_DIR", config.path, 1)
+        defer { if let before { setenv("CLAUDE_CONFIG_DIR", before, 1) } else { unsetenv("CLAUDE_CONFIG_DIR") } }
+        for open in [true, false] {
+            let store = makeStore(targets: [Self.target("ghostex", .ghostex)])
+            var r = rule("Re-review", linked: true)
+            (r.myReview, r.agent, r.kinds) = (.commented, .claude, [.newCommits])
+            var lower = pr(store)
+            (lower.headRef, lower.baseRef, lower.defaultBranch, lower.headOID) = ("part-1", "main", "main", "aaaa")
+            lower.myReview = MyReview(state: "COMMENTED", commitOID: "0", submittedAt: Date())
+            var upper = TrackedPR(id: "PR_UP", accountID: lower.accountID, firstTrackedAt: lower.firstTrackedAt)
+            (upper.repo, upper.number, upper.url, upper.authorLogin, upper.roles) = (lower.repo, 99, lower.url.appendingPathComponent("up"), lower.authorLogin, lower.roles)
+            (upper.headRef, upper.baseRef, upper.defaultBranch, upper.headOID, upper.myReview) = ("part-2", "part-1", "main", "bbbb", lower.myReview)
+            XCTAssertEqual(try JSONDecoder().decode(TrackedPR.self, from: JSONEncoder().encode(upper)).baseRef, "part-1")
+            store.mutate { $0.prs[lower.id] = lower; $0.prs[upper.id] = upper }
+            var links = [link(store), link(store)]
+            links[1].pr = PRRef(repo: upper.repo, number: upper.number)
+            links = links.map { var l = $0; l.agent = .claude; return l }
+            store.mutateAutomationFile { file in file.automations = [r]; for l in links { file.setLink(l) } }
+            store.sessionStates = { ids in Dictionary(uniqueKeysWithValues: ids.map { ($0, open ? .open(Peer(name: "old one")) : .closed) }) }
+            let pushed = Date().addingTimeInterval(-600)
+            let matches = [lower, upper].map { p in
+                AutomationMatcher.Match(automation: store.automationFile.automations[0], pr: p,
+                                        event: PREvent(id: "head:\(p.headOID)", prID: p.id, kind: .newCommits, actor: "alice", at: pushed, summary: "", url: nil, isOwn: false))
+            }
+            store.hold(matches)
+            let plans = await capture(store, runs: 2) { Task { await store.releaseStacks() } }
+            XCTAssertEqual(plans.count, 1, "open=\(open)")
+            let plan = try XCTUnwrap(plans.first)
+            let ids = [lower, upper].map { store.automationStore.load().link(for: $0.repo, number: $0.number)?.sessionID }
+            XCTAssertEqual(ids, ["thread-1", "thread-1"], "open=\(open)")
+            if open {
+                XCTAssertTrue(plan.promptText.hasPrefix("PullPing (hand-off):"))
+                XCTAssertTrue(plan.promptText.contains("PullPing (stack):"))
+                XCTAssertTrue(plan.promptText.contains("--session thread-1"))
+                XCTAssertNil(plan.reuseSessionID)
+            } else {
+                XCTAssertTrue(plan.promptText.hasPrefix("PullPing (stack):"))
+                XCTAssertTrue(plan.script.contains("--resume"))
+            }
+            // Seconds later nothing shows the session as running yet: a second run still must not start on it.
+            store.hold([AutomationMatcher.Match(automation: store.automationFile.automations[0], pr: upper,
+                                                event: PREvent(id: "head:new", prID: upper.id, kind: .newCommits, actor: "alice", at: pushed, summary: "", url: nil, isOwn: false))])
+            let count = captured.plans.count
+            await store.releaseStacks()
+            XCTAssertEqual(captured.plans.count, count)
+        }
+        assertNoFailures()
+    }
+
     func test_S11_aReReviewRuleWithNoLinkStartsANewSessionAndLinksIt() async throws {
         let store = makeStore(targets: [Self.target("ghostex", .ghostex)])
         var r = rule("Re-review", linked: true)

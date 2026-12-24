@@ -306,6 +306,8 @@ when a run resumes it. Ghostex keeps the new session off-screen (a session alrea
 without being focused); Terminal and iTerm2 open with `open -g`, Ghostty without `activate` (the app does not come forward, but if it is already in front, its new window takes the keyboard); a custom command opens as
 its line says.
 
+**Stacked pull requests.** When pull requests are stacked (one's base branch is another's head branch, same repository and author), a push moves all of them. Automatic runs of rules on new commits or review requests are then held until the pushes have been quiet for 3 minutes, or 15 minutes after the first, and start as **one** run that lists every pull request that moved, bottom first. It uses the rule of the lowest pull request on the session most of them are linked to, and links them all to the session that does the work. Another rule's run on one of those pull requests is part of it, not a second run. A branch that is the repository's default does not chain pull requests. Buttons you click are not grouped.
+
 **Where it opens.** Terminal and iTerm2 open the run's script file; Ghostty gets a new window through its AppleScript
 dictionary (macOS asks once to let PullPing control Ghostty); Ghostex through `ghostex create-session --start` in the Ghostex project that holds the folder, and with Open & Show the new session comes to the front.
 Resuming a session that is already open in Ghostex focuses it with Open & Show (newer Ghostex shows a "switch to session" notice instead) rather than starting a second copy, and sends it one line,

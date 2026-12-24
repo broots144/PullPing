@@ -483,6 +483,8 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     @KeepsUnknown public var queuedRuns: [QueuedRun] = []
     /// Automatic runs whose session ran in Ghostex, started once it stops (`AutomationMatcher.resume`).
     @KeepsUnknown public var waitingRuns: [WaitingRun] = []
+    /// Automatic runs on stacked pull requests, waiting for the stack to go quiet (`Stacks`).
+    @KeepsUnknown public var stackRuns: [WaitingRun] = []
     /// Settings → Automations → Automatic Runs Open (`pullping automations focus`): whether a run that starts on its own shows
     /// its session, for rules and hooks without their own choice. Keep by default: a run nobody clicked shouldn't take the front.
     public var autoFocus = OpenFocus.keep
@@ -505,6 +507,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         background = value(.background, background)
         _queuedRuns = value(.queuedRuns, _queuedRuns)
         _waitingRuns = value(.waitingRuns, _waitingRuns)
+        _stackRuns = value(.stackRuns, _stackRuns)
         autoFocus = value(.autoFocus, autoFocus)
         // Valid, unique ids, at most 5; none (a 0.6.x file, or nothing usable) = derived from the apps in use, same on every load.
         var ids = Set<String>()

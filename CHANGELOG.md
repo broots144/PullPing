@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- A push to a stack of pull requests (one's base branch is another's head) now starts one automatic run for the whole stack instead of one per pull request. It waits until the pushes have been quiet for 3 minutes (15 minutes at most), covers every pull request that moved, and links them all to the session that does it.
 - An automatic run whose linked session is open and idle no longer waits for you to close it. PullPing starts a new session that asks the old one, through the agent's own session messaging, to take the round; with no messaging or no answer in 3 minutes the new one does it and takes over the link. PullPing never types into the old session. A working session still waits.
 - A re-review rule that resumes the linked session (**My review** approved, commented, changes requested, or changes requested or commented) now starts a new session on a pull request with no linked session.
 

@@ -115,6 +115,8 @@ public struct PRSnapshot: Codable, Sendable, Equatable {
     public var headOID = ""
     /// The head branch (`{branch}`); nil for issues.
     public var headRef: String?
+    public var baseRef: String?
+    public var defaultBranch: String?
     public var headAuthorLogin: String?
     public var reviewers: [ReviewSummary] = []
     public var requestedTeams: [String] = []
@@ -153,6 +155,9 @@ public struct TrackedPR: Identifiable, Codable, Sendable, Equatable {
     public var headOID = ""
     /// The head branch (`{branch}`, session discovery); nil for issues and until the first refresh after 0.5.0.
     public var headRef: String?
+    /// The base branch and the repository's default one (`Stacks`); nil until the first refresh that reads them.
+    public var baseRef: String?
+    public var defaultBranch: String?
     public var reviewers: [ReviewSummary] = []
     public var requestedTeams: [String] = []
     public var assignees: [String] = []

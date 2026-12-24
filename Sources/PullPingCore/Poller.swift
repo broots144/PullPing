@@ -225,7 +225,7 @@ public actor Poller {
                 return old.updatedAt != stamp.updatedAt || old.state != stamp.state || (old.state == .open && old.ci == .pending)
                     || (stamp.inRequested != old.roles.contains(.teamReviewRequested) && !old.roles.contains(.reviewRequested))
                     || (old.state == .open && old.roles.contains(.author) && old.mergeState == "UNKNOWN")
-                    || (old.state == .open && !old.isIssue && old.autoMerge == nil)
+                    || (old.state == .open && !old.isIssue && (old.autoMerge == nil || old.baseRef == nil))
             }.map(\.id).sorted()
             var fresh = changed.filter { before.prs[$0] == nil }
             // New watched issues I am not part of: the newest 100 per poll (a first sync can find 500, and one failed batch

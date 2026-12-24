@@ -29,10 +29,10 @@ enum GraphQL {
       nodes(ids: $ids) {
         __typename
         ... on PullRequest {
-          id number title url isDraft state merged mergedAt closedAt updatedAt headRefOid headRefName body
+          id number title url isDraft state merged mergedAt closedAt updatedAt headRefOid headRefName baseRefName body
           reviewDecision mergeStateStatus isInMergeQueue autoMergeRequest { enabledAt }
           author { __typename login avatarUrl }
-          repository { nameWithOwner url isPrivate }
+          repository { nameWithOwner url isPrivate defaultBranchRef { name } }
           assignees(first: 10) { nodes { login } }
           reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug name } } } }
           latestReviews(first: 20) { nodes { author { login } state submittedAt url commit { oid } } }
@@ -160,7 +160,11 @@ struct PageData: Decodable { var search: SearchResult }
 struct NodesData<T: Decodable>: Decodable { var nodes: [T?] }
 
 struct RawPR: Decodable {
-    struct Repo: Decodable { var nameWithOwner: String }
+    struct Repo: Decodable {
+        struct Branch: Decodable { var name: String }
+        var nameWithOwner: String
+        var defaultBranchRef: Branch?
+    }
     struct Requested: Decodable {
         struct Reviewer: Decodable { var login: String?; var slug: String? }
         var requestedReviewer: Reviewer?
@@ -226,6 +230,7 @@ struct RawPR: Decodable {
     var updatedAt: Date
     var headRefOid: String?
     var headRefName: String?
+    var baseRefName: String?
     var body: String
     var reviewDecision: String?
     var mergeStateStatus: String?

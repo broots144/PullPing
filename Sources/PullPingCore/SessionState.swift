@@ -2,13 +2,14 @@ import Foundation
 
 /// Why an automatic run has not started in its linked session yet (`WaitingRun.why`).
 public enum WaitReason: String, Sendable, CaseIterable {
-    case working, turn, cooldown, unknown
+    case working, turn, cooldown, stack, unknown
 
     public var words: String {
         switch self {
         case .working: "its linked session is working"
         case .turn: "another run is going to its session first"
         case .cooldown: "it ran on this pull request a few minutes ago"
+        case .stack: "waiting for the pushes to its stack to go quiet"
         case .unknown: "Ghostex did not say whether its session is free"
         }
     }

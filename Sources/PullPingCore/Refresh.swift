@@ -46,6 +46,8 @@ extension GitHubClient {
         s.createdAt = raw.createdAt
         s.headOID = raw.headRefOid ?? ""
         s.headRef = raw.headRefName
+        s.baseRef = raw.baseRefName
+        s.defaultBranch = raw.repository.defaultBranchRef?.name
         let commit = raw.commits?.items.first?.commit
         s.headAuthorLogin = commit?.author?.user?.login ?? commit?.author?.name
         s.ci = CIState(rollup: commit?.statusCheckRollup?.state)
