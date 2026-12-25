@@ -3,6 +3,9 @@ import Foundation
 /// A push while the first review of its pull request still runs starts nothing by itself: a re-review rule needs a review to follow.
 /// It waits in `AutomationFile.queuedRuns` (`QueuedRun.firstReview`) and the rules are checked when the wait ends. Pure.
 enum FirstReview {
+    /// How long after the first review started, or after the last heads-up, it counts as ended without a review.
+    static let patience: TimeInterval = 30 * 60
+
     enum End {
         case wait(QueuedRun)
         case drop(String)
@@ -31,9 +34,8 @@ enum FirstReview {
         }
     }
 
-    /// Whether the wait is over. `idle`: its linked session is closed, or open and not working. That must hold for `Stacks.quiet`,
-    /// so a review posted as the session stopped is seen first. No review by then: the first review's rule runs again, once.
-    static func end(_ q: QueuedRun, pr: TrackedPR, idle: Bool, automations: [Automation], runs: [RunRecord], now: Date, me: String,
+    /// Whether the wait is over: my review landed, or `patience` passed. No review by then: the first review's rule runs again, once.
+    static func end(_ q: QueuedRun, pr: TrackedPR, automations: [Automation], runs: [RunRecord], now: Date, me: String,
                     sessions: [SessionLink]) -> End {
         if let why = unfit(pr) { return .drop(why) }
         if !isMissing(pr) {
@@ -42,9 +44,7 @@ enum FirstReview {
             return rule.map { .run(q.event, $0) } ?? .drop("no re-review rule fits the review you posted")
         }
         guard let began = q.firstReview, now.timeIntervalSince(began) < AutomationMatcher.waitLimit else { return .drop("the first review did not end within a day") }
-        var q = q
-        q.idleSince = idle ? q.idleSince ?? now : nil
-        guard let since = q.idleSince, now.timeIntervalSince(since) >= Stacks.quiet else { return .wait(q) }
+        guard now.timeIntervalSince(max(began, q.headsUp ?? began)) >= patience else { return .wait(q) }
         guard let rule = AutomationMatcher.current(q.automationID, in: automations, now: now) else { return .drop("no review was posted, and its rule is off") }
         let mine = runs.filter { $0.automationID == rule.id && $0.prID == pr.id }
         if mine.contains(where: { $0.ok && $0.head == pr.headOID }) { return .drop("a run already covered this commit") }

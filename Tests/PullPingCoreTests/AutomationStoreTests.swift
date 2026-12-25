@@ -32,7 +32,6 @@ final class AutomationStoreTests: XCTestCase {
         a.source = "cli"
         a.by = "0f3c-session"
         a.autoNoticeAt = t0.addingTimeInterval(60)
-        a.closeWhenDone = true
         return a
     }
 
@@ -42,7 +41,6 @@ final class AutomationStoreTests: XCTestCase {
         let store = AutomationStore(url: url)
         var file = AutomationFile()
         file.targets.append(Self.customTarget)
-        file.targets[0].reuseRunning = false
         file.targets[1].source = "cli"
         file.targets[1].by = "agent-1"
         file.scenarioPrompts = [Scenario.review.rawValue: "My checklist"]
@@ -143,7 +141,6 @@ final class AutomationStoreTests: XCTestCase {
         XCTAssertEqual(file.targets.map(\.id), ["a", "b", "c", "d", "e"], "bad and duplicate ids dropped, at most 5")
         XCTAssertEqual(file.targets[0].launcher, .terminal, "unknown app: Terminal")
         XCTAssertEqual(file.targets[0].name, "Terminal")
-        XCTAssertTrue(file.targets[0].reuseRunning)
         try Data(#"{ "targets": [ { "id": "NOPE" } ] }"#.utf8).write(to: url)
         XCTAssertEqual(AutomationStore(url: url).load().targets.map(\.id), ["terminal"], "nothing usable: derived again")
     }
@@ -428,5 +425,19 @@ final class AutomationStoreTests: XCTestCase {
         file.sessions = [Self.link("octo-org/widgets", 1, at: t0.addingTimeInterval(-29 * 86_400)), Self.link("octo-org/widgets", 2, at: t0.addingTimeInterval(-31 * 86_400))]
         AutomationStore.prune(&file, now: t0)
         XCTAssertEqual(file.sessions.map(\.pr.number), [1])
+    }
+
+    /// A file from a build that closed sessions and reused them through Ghostex: read, and saved without those keys.
+    func testKeysOfRemovedFeaturesAreIgnoredAndDropped() throws {
+        let rule = UUID().uuidString, at = "2027-01-15T08:00:00Z"
+        let event = #"{"id":"e","prID":"PR_1","kind":"comment","actor":"alice","at":"\#(at)","summary":"","isOwn":false}"#
+        let json = #"{"version":2,"enabled":true,"runs":[],"automations":[{"id":"\#(rule)","name":"R","kinds":["comment"],"prompt":"p","workingDirectory":"/tmp","createdAt":"\#(at)","closeWhenDone":true}],"targets":[{"id":"ghostex","name":"Ghostex","launcher":"ghostex","reuseRunning":false}],"openedSessions":[{"ref":"S1:P1:G1","automationID":"\#(rule)","prID":"PR_1","at":"\#(at)","handOff":false}],"queuedRuns":[{"automationID":"\#(rule)","event":\#(event),"firstReview":"\#(at)","idleSince":"\#(at)"}],"waitingRuns":[{"automationID":"\#(rule)","event":\#(event),"sessionID":"s","since":"\#(at)","why":"working"}]}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let file = try decoder.decode(AutomationFile.self, from: Data(json.utf8))
+        XCTAssertEqual([file.automations.count, file.targets.count, file.queuedRuns.count, file.waitingRuns.count], [1, 1, 1, 1])
+        XCTAssertEqual(file.waitingRuns.first?.reason, .unknown)
+        let saved = String(decoding: try AutomationStore.encoder.encode(file), as: UTF8.self)
+        for key in ["closeWhenDone", "openedSessions", "reuseRunning", "idleSince"] { XCTAssertFalse(saved.contains(key), key) }
     }
 }

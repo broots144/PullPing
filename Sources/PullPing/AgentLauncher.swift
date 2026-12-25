@@ -20,10 +20,9 @@ enum AgentLauncher {
     private static let keep: TimeInterval = 7 * 86_400
     private static let timeout: TimeInterval = 10
 
-    /// `error` nil = launched (or, resuming in Ghostex, the running session focused); else the exit status and stderr tail, or
-    /// the timeout. `note` goes after the launcher's name in the run detail: " (focused running session)", " (not focused)".
-    /// `ref`: the session Ghostex opened for it.
-    static func launch(_ plan: LaunchPlan) async -> (error: String?, note: String, ref: String?) {
+    /// `error` nil = launched; else the exit status and stderr tail, or the timeout. `note` goes after the launcher's name in the
+    /// run detail: " (not shown)", " (not focused)".
+    static func launch(_ plan: LaunchPlan) async -> (error: String?, note: String) {
         let result = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: run(plan, runsDir: runsDir, runner: processRunner(runsDir: runsDir))) }
         }
@@ -35,13 +34,7 @@ enum AgentLauncher {
         return result
     }
 
-    static func run(_ plan: LaunchPlan, runsDir: URL, runner: Runner) -> (error: String?, note: String, ref: String?) {
-        var ref: String?
-        let result = run(plan, runsDir: runsDir, runner: runner, ref: &ref)
-        return (result.error, result.note, ref)
-    }
-
-    private static func run(_ plan: LaunchPlan, runsDir: URL, runner: Runner, ref: inout String?) -> (error: String?, note: String) {
+    static func run(_ plan: LaunchPlan, runsDir: URL, runner: Runner) -> (error: String?, note: String) {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: runsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -49,15 +42,6 @@ enum AgentLauncher {
             return ("Couldn't write the run files: \(error.localizedDescription)", "")
         }
         var environment = LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment)
-        // A resume whose session already runs in Ghostex: send it the draft line (focused first on Open & Show), no second copy
-        // on one transcript.
-        if let check = plan.focusRunning {
-            switch ask(check, environment: environment, runner: runner, read: { GhostexSessions.found($0, plan: plan) }) {
-            case true?: return draft(plan, environment: environment, runsDir: runsDir, runner: runner)
-            case false?: break
-            case nil: return ("Ghostex did not answer when asked if this session is already open, so no second copy was started; make sure it is running, then try again", "")
-            }
-        }
         do {
             removeOldRuns(in: runsDir)
             if !plan.promptPath.isEmpty { try write(plan.promptText, to: plan.promptPath, mode: 0o600) }
@@ -85,127 +69,17 @@ enum AgentLauncher {
         // Ghostex starts the new session off-screen: Open & Show brings it forward by the ref create-session printed (a miss is
         // no failure); Open Without Showing leaves it there.
         guard plan.needsGhostexProject else { return (nil, "") }
-        ref = GhostexSessions.globalRef(result.stdout)
         guard plan.focus == .show else { return (nil, GhostexSessions.notShownNote) }
-        let focus = ref.flatMap { GhostexSessions.focusCreated(globalRef: $0, plan: plan) }
+        let focus = GhostexSessions.globalRef(result.stdout).flatMap { GhostexSessions.focusCreated(globalRef: $0, plan: plan) }
         return (nil, focus.flatMap { ghostex($0, environment: environment, runner: runner) } != nil ? "" : " (not focused)")
     }
 
-    /// The running session was focused: writes the prompt (0600) and sends it the draft line (with Enter). Resume
-    /// Without Prompt (no prompt path): nothing more.
-    static func draft(_ plan: LaunchPlan, environment: [String: String] = LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment))
-        -> (error: String?, note: String) {
-        draft(plan, environment: environment, runsDir: runsDir, runner: processRunner(runsDir: runsDir))
-    }
-
-    static func draft(_ plan: LaunchPlan, environment: [String: String], runsDir: URL, runner: Runner) -> (error: String?, note: String) {
-        let note = plan.focus == .show ? GhostexSessions.focusedNote : GhostexSessions.runningNote
-        guard !plan.promptPath.isEmpty else { return (nil, note) }
-        do {
-            try FileManager.default.createDirectory(at: runsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            removeOldRuns(in: runsDir)
-            try write(plan.promptText, to: plan.promptPath, mode: 0o600)
-        } catch {
-            return ("Couldn't write the run files: \(error.localizedDescription)", "")
-        }
-        guard plan.draftLine.flatMap({ ghostex($0, environment: environment, runner: runner) }) != nil else {
-            return ("Couldn't send the prompt to the running session in Ghostex (prompt not sent)", "")
-        }
-        return (nil, note)
-    }
-
-    /// `pullping session resume` on a session open in Ghostex: focus it (Open & Show) or only look for it (Open Without
-    /// Showing), no draft yet; false = not running there or no Ghostex.
-    static func focusRunning(sessionID: String, agent: AgentKind, focus: OpenFocus) -> Bool {
-        focusRunning(sessionID: sessionID, agent: agent, focus: focus, runner: processRunner(runsDir: runsDir))
-    }
-
-    static func focusRunning(sessionID: String, agent: AgentKind, focus: OpenFocus, runner: Runner) -> Bool {
-        let environment = LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment)
-        guard focus == .show else { return ghostex(GhostexSessions.sessions, environment: environment, runner: runner).map { GhostexSessions.running($0, sessionID: sessionID) } == true }
-        return ghostex(GhostexSessions.focusRunning(sessionID: sessionID, agent: agent), environment: environment, runner: runner).map(GhostexSessions.focused) == true
-    }
-
-    /// The state of each of these sessions, from one `ghostex sessions --full` and Claude Code's registry (looks only, never
-    /// focuses or types).
-    static func sessionStates(_ ids: [String]) async -> [String: SessionState] {
-        guard !ids.isEmpty else { return [:] }
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                let environment = LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment)
-                let listed = ask(GhostexSessions.details, environment: environment, runner: processRunner(runsDir: runsDir), read: GhostexSessions.activity)
-                continuation.resume(returning: Dictionary(ids.map { id in
-                    (id, SessionState.of(id, listed: listed, running: ClaudeSessions.running(sessionID: id, env: environment)))
-                }, uniquingKeysWith: { a, _ in a }))
-            }
-        }
-    }
-
-    /// Looks at the sessions PullPing opened (`SessionClose`) and closes the finished ones. nil = Ghostex gave no answer. `linked`: pull
-    /// request id → its linked agent session.
-    static func closeFinished(_ opened: [OpenedSession], linked: [String: String]) async -> [SessionClose.Verdict]? {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: closeFinished(opened, linked: linked, environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment),
-                                                             runner: processRunner(runsDir: runsDir), now: Date()))
-            }
-        }
-    }
-
-    static func closeFinished(_ opened: [OpenedSession], linked: [String: String], environment: [String: String], runner: Runner, now: Date) -> [SessionClose.Verdict]? {
-        guard let rows = ask(GhostexSessions.details, environment: environment, runner: runner, read: SessionClose.rows) else { return nil }
-        func look(_ one: OpenedSession) -> SessionClose.Verdict {
-            SessionClose.verdict(one, rows: rows, agents: { ClaudeSessions.running(sessionID: $0, env: environment) }, since: { row in
-                row.transcript.flatMap { FileManager.default.contents(atPath: $0) }.flatMap { SessionClose.since(one.at, jsonl: $0, now: now) }
-            }, box: { row in
-                ghostex(["read-text", row.ref, "--visible"], environment: environment, runner: runner).flatMap { SessionClose.inputBox(String(decoding: $0, as: UTF8.self)) }
-            }, linked: linked[one.prID], now: now)
-        }
-        return opened.map { one in
-            // Twice, the screen last each time: the first look may have taken seconds, and closing can't be undone for a draft.
-            for _ in 0..<2 {
-                let verdict = look(one)
-                guard verdict == .close else { return verdict }
-            }
-            let answer = runner(GhostexSessions.shell(["agents", "close", one.ref]), nil, environment, true)
-            if answer.status == 0, SessionClose.closed(answer.stdout) { return .close }
-            log.error("ghostex did not close a finished session: \(answer.stderr.suffix(200), privacy: .public)")
-            return .wait("Ghostex did not close it")
-        }
-    }
-
-    /// The links' session ids that run in Ghostex now, from one `ghostex sessions` (`SessionCleanup` keeps them); none without Ghostex.
-    static func runningInGhostex(_ links: [SessionLink]) async -> Set<String> { await runningInGhostex(sessionIDs: links.map(\.sessionID)) ?? [] }
-
-    /// The session ids that run in Ghostex now, from one `ghostex sessions`; nil when Ghostex could not be asked.
-    static func runningInGhostex(sessionIDs: [String]) async -> Set<String>? {
-        guard !sessionIDs.isEmpty else { return [] }
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                let listed = ask(GhostexSessions.sessions, environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment),
-                                 runner: processRunner(runsDir: runsDir), read: GhostexSessions.agentSessionIDs)
-                continuation.resume(returning: listed?.intersection(sessionIDs))
-            }
-        }
-    }
-
-    /// Brings a Ghostex session forward (a notice's Go to Session).
-    static func show(ref: String) {
+    /// Brings the window of an agent session forward (Show Session, and Open & Show on an open one). Whether it did decides nothing.
+    static func show(sessionID: String, agent: AgentKind) {
         DispatchQueue.global(qos: .userInitiated).async {
-            _ = ghostex(GhostexSessions.focus(globalRef: ref), environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment),
+            _ = ghostex(["focus", "--agent-session-id", sessionID, "--agent", agent.rawValue, "--if-running", "--json"], environment: LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment),
                         runner: processRunner(runsDir: runsDir))
         }
-    }
-
-    /// `read` of what `ghostex <args>` printed, whatever its exit status (`focus --if-running` exits 3 for "not running"); asked
-    /// once more when that gives nil. Still nil = no answer, logged.
-    static func ask<T>(_ args: [String], environment: [String: String], runner: Runner, read: (Data) -> T?) -> T? {
-        for _ in 0..<2 {
-            let result = runner(GhostexSessions.shell(args), nil, environment, true)
-            if result.status != nil, let answer = read(result.stdout) { return answer }
-        }
-        log.error("ghostex \(args.first ?? "", privacy: .public) gave no usable answer, twice: not known whether the session runs")
-        return nil
     }
 
     /// stdout of `ghostex <args>` in a login shell (same timeout as a launch); nil on failure.

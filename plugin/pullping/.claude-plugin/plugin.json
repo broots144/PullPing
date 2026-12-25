@@ -1,0 +1,8 @@
+{
+  "name": "pullping",
+  "version": "0.14.1",
+  "description": "Keeps a live connection to PullPing: new activity on a pull request reaches the session that handles it.",
+  "author": { "name": "PullPing" },
+  "homepage": "https://github.com/roypadina/PullPing",
+  "license": "MIT"
+}

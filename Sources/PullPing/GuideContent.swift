@@ -89,17 +89,17 @@ enum GuideApp {
                   text: "Snooze ⌄ on a pop-up hides it and shows the same pop-up again in 15 minutes, an hour, three hours or tomorrow at 9:00. When it changes waits for the next update; Mute this PR… silences it.",
                   picture: "A notification panel: a review request, with Open, Snooze and Mute PR.", art: .notifications,
                   guide: "remind-me"),
-        GuidePage(news: "rules-wait", introduced: "0.14.0",
-                  title: "Rules wait for a busy session",
-                  text: "If a rule finds its session open and idle, a new one asks it, or takes over. Busy waits. My review › Changes requested or commented runs a rule when the author updates a pull request you commented on.",
+        GuidePage(news: "rules-wait", introduced: "0.14.0", updated: "NEXT", changed: "New events now go into the session that is already open.",
+                  title: "Events reach your open session",
+                  text: "A new event goes straight into the open session for its pull request; a closed one is resumed. A notice says when a question is open there or it cannot be reached, with Retry or Handle with Another Session. Needs the plugin.",
                   picture: "The Handle with Agent switch, and a notification with a Handle with Agent button.", art: .agents),
         GuidePage(news: "open-without-showing", introduced: "0.14.0",
                   title: "Open without showing",
                   text: "Automatic runs open their session without bringing its app forward. The eye button on a pop-up and Open Without Showing in the menus do the same for a click. Settings › Automations › Automatic runs can show it instead.",
                   picture: "A notification with Handle with Agent and, next to it, the eye button that opens the session without showing it.", art: .openWithoutShowing),
-        GuidePage(news: "fixes", introduced: "0.13.2", updated: "0.14.1", changed: "Lists the fixes in this update",
+        GuidePage(news: "fixes", introduced: "0.13.2", updated: "NEXT", changed: "Lists the fixes in this update",
                   title: "Fixes in this update",
-                  text: "When Ghostex does not answer, PullPing no longer opens a second copy of a session: a click says so, an automatic run asks and waits. Session links and waiting runs stay listed when a newer PullPing added one this version cannot read.",
+                  text: "A push soon after a run, or during a first review, is no longer lost. A rule that stops after failed starts or at its run limit says so. Missing GitHub permissions are named as such.",
                   picture: "The Handle with Agent switch, and a notification with a Handle with Agent button.", art: .agents)
     ]
 }

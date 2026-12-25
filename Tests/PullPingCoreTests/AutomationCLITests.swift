@@ -413,7 +413,7 @@ final class AutomationCLITests: XCTestCase {
             "agent": { ["--agent", $0.agent.rawValue] }, "agentCommand": { ["--command", $0.agentCommand] },
             "target": { ["--target", $0.target ?? "default"] },
             "maxRunsPerPR": { ["--repeat", "\($0.maxRunsPerPR)"] }, "enabled": { [$0.enabled ? "--enable" : "--disable"] },
-            "by": { ["--by", $0.by] }, "closeWhenDone": { [$0.closesWhenDone ? "--close-when-done" : "--no-close-when-done"] },
+            "by": { ["--by", $0.by] },
         ]
         let hookFlags = ["pr", "sessionID", "expiresAt"]  // --pr, --session, --expires
         let setByPullPing: Set = ["id", "createdAt", "source", "autoNoticeAt", "launcher", "customCommand"]  // the last two mirror the target
@@ -822,12 +822,13 @@ final class AutomationCLITests: XCTestCase {
         store.mutate { $0.sessions[0].setAt = t0.addingTimeInterval(-60) }
         run(["session", "set", "--pr", "octo-org/gadgets#3", "--session", "thread.2", "--agent", "codex", "--cwd", "work", "--quiet"])
         XCTAssertEqual(run(["session", "list"]).output.split(separator: "\n").map(String.init), [
-            "octo-org/gadgets #3  codex  thread.2…  ~/work  \(AutomationCLI.stamp(t0))  cli",  // newest first; HOME is the test folder
-            "octo-org/widgets #12  claude  1a2b3c4d…  ~  \(AutomationCLI.stamp(t0.addingTimeInterval(-60)))  cli"])
+            "octo-org/gadgets #3  codex  thread.2…  ~/work  \(AutomationCLI.stamp(t0))  cli  not running",  // newest first; HOME is the test folder
+            "octo-org/widgets #12  claude  1a2b3c4d…  ~  \(AutomationCLI.stamp(t0.addingTimeInterval(-60)))  cli  not running"])
         XCTAssertEqual(try StateStore.decoder.decode([SessionLink].self, from: Data(run(["session", "list", "--json"]).output.utf8)), links.reversed())
         XCTAssertEqual(run(["session", "show", "--pr", "https://github.com/octo-org/widgets/pull/12"]).output.split(separator: "\n").map(String.init), [
             "repo            octo-org/widgets", "number          12", "agent           claude", "session         \(sid)", "cwd             \(dir.path)",
-            "set             \(t0.addingTimeInterval(-60).ISO8601Format())", "source          cli", "by              alice", "focus           default"])
+            "set             \(t0.addingTimeInterval(-60).ISO8601Format())", "source          cli", "by              alice", "focus           default",
+            "state           not running"])
         XCTAssertEqual(try StateStore.decoder.decode(SessionLink.self, from: Data(run(["session", "show", "--pr", "octo-org/widgets#12", "--json"]).output.utf8)), links[0])
         let missing = run(["session", "show", "--pr", "octo-org/widgets#99"])
         XCTAssertEqual([missing.status], [1])
@@ -1033,21 +1034,8 @@ final class AutomationCLITests: XCTestCase {
         try transcript("someone-else", ["{}"], age: 3600)
         XCTAssertEqual(resumeError(), "pullping: The session's transcript is gone: \(sid)")
         try transcript(sid, [#"{"cwd":"/x"}"#], age: 40)
-        XCTAssertEqual(resumeError(), "pullping: Session 1a2b3c4d… appears to be open in another terminal (changed 40 s ago); continue there, or add --force")
-        XCTAssertNoThrow(try resume(["--force"]).get())
-        // Open in Ghostex: focused there instead of refused (the closure focuses); not running there: refused as before.
-        run(["targets", "add", "ghostex", "--launcher", "ghostex", "--first"])
-        var focusedIDs: [String] = []
-        let pr12 = ["--pr", "https://github.com/octo-org/widgets/pull/12"]
-        let focused = try AutomationCLI.prepareHandlerRun(pr12, store: store, state: tracked, env: env, now: t0) { link, _ in focusedIDs.append(link.sessionID); return true }
-        XCTAssertTrue(focused.focused)
-        XCTAssertEqual(focusedIDs, [sid])
-        XCTAssertThrowsError(try AutomationCLI.prepareHandlerRun(pr12, store: store, state: tracked, env: env, now: t0) { _, _ in false })
-        var done = focused
-        done.note += GhostexSessions.focusedNote
-        XCTAssertEqual(AutomationCLI.finishRun(done, runID: "R1", error: nil, store: store, now: t0).output,
-                       "Focused claude 1a2b3c4d… in Ghostex; sent it a line pointing at the prompt.")
-        run(["targets", "rm", "ghostex"])
+        XCTAssertNoThrow(try resume([]).get(), "whether it is open is the router's business")
+        XCTAssertNoThrow(try resume(["--force"]).get(), "older scripts")
         store.mutate { $0.runs = [] }
         // the caller's own session: never, not even with --force
         XCTAssertEqual(resumeError(["--force"], env: ["CLAUDE_CODE_SESSION_ID": sid]), "pullping: Session 1a2b3c4d… is this session; continue here")
@@ -1142,7 +1130,7 @@ final class AutomationCLITests: XCTestCase {
         XCTAssertTrue(Automation.defaultHandlerPrompt.contains("Work in {worktree_dir} (branch {branch})."))
         // A new session links itself; done with nothing waiting it ends, something waiting on the user it asks.
         XCTAssertTrue(Automation.defaultHandlerPrompt.contains("A new session that `pullping session show --pr {pr_url}` doesn't list: link it so PullPing resumes it next time, `pullping session set --pr {pr_url} --session <this session's id; Claude Code: \"$CLAUDE_CODE_SESSION_ID\"> --agent <claude or codex> --quiet`."))
-        XCTAssertTrue(Automation.defaultHandlerPrompt.contains("When the work is done, remove the branch checkouts and worktrees you made for it; then, with nothing waiting on me, end the session. When something needs me (a question, a decision, a failed step), ask and wait instead."))
+        XCTAssertTrue(Automation.defaultHandlerPrompt.contains("{session_life_note} When something needs me (a question, a decision, a failed step), ask and wait instead."))
         XCTAssertTrue(AutomationCLI.help.contains("pullping session set --pr <url> --session"))  // the literal the link helper greps
     }
 
@@ -1154,14 +1142,13 @@ final class AutomationCLITests: XCTestCase {
         XCTAssertEqual(run(["targets", "list"]).output, "terminal      Terminal  Terminal  default")
         let add = run(["targets", "add", "ghostex", "--launcher", "ghostex", "--reuse", "off", "--by", "agent-1"])
         XCTAssertEqual(add.status, 0, add.error)
-        XCTAssertEqual(add.output, "Added target ghostex: Ghostex · Ghostex · always a new session.")
+        XCTAssertEqual(add.output, "Added target ghostex: Ghostex · Ghostex.")
         XCTAssertEqual(run(["targets", "add", "iterm", "--launcher", "custom", "--custom-command", "open -a iTerm {script}", "--name", "iTerm\n2", "--first"]).output,
                        "Added target iterm: iTerm 2 · Custom command · open -a iTerm {script} (default).")
         XCTAssertEqual(targets.map(\.id), ["iterm", "terminal", "ghostex"])
         XCTAssertEqual([targets[2].source, targets[2].by, targets[0].by], ["cli", "agent-1", ""])
-        XCTAssertFalse(targets[2].reuseRunning)
         XCTAssertEqual(run(["targets", "edit", "ghostex", "--reuse", "on", "--name", "Ghostex (focus)"]).output,
-                       "Updated target ghostex: Ghostex (focus) · Ghostex · focuses a running session.")
+                       "Updated target ghostex: Ghostex (focus) · Ghostex.", "--reuse is still accepted and does nothing")
         XCTAssertEqual(run(["targets", "default", "ghostex"]).output,
                        "Ghostex (focus) is the default: notification buttons, pullping session resume and rules without --target open there.")
         XCTAssertEqual(targets.map(\.id), ["ghostex", "iterm", "terminal"])
@@ -1211,10 +1198,10 @@ final class AutomationCLITests: XCTestCase {
         XCTAssertEqual(listed, targets)
         let t = try XCTUnwrap(listed.last)
         let keys = Set((try JSONSerialization.jsonObject(with: json) as? [[String: Any]])?.last?.keys ?? [:].keys)
-        XCTAssertEqual(keys, ["id", "name", "launcher", "customCommand", "reuseRunning", "source", "by"])
+        XCTAssertEqual(keys, ["id", "name", "launcher", "customCommand", "source", "by"])
         run(["targets", "rm", "iterm"])
         let again = run(["targets", "add", t.id, "--launcher", t.launcher.rawValue, "--custom-command", t.customCommand, "--name", t.name,
-                         "--reuse", t.reuseRunning ? "on" : "off", "--by", t.by, "--json"])
+                         "--by", t.by, "--json"])
         XCTAssertEqual(try StateStore.decoder.decode(LaunchTarget.self, from: Data(again.output.utf8)), t)
         XCTAssertEqual(targets.last, t)
     }
@@ -1254,8 +1241,9 @@ final class AutomationCLITests: XCTestCase {
 
     func testPrompts() throws {
         let list = run(["prompts", "list"]).output.split(separator: "\n").map(String.init)
-        XCTAssertEqual(list.count, Scenario.allCases.count + 1)
-        XCTAssertTrue(list.last!.hasPrefix("resume            Resume note               built-in  You are resumed"), list.last!)
+        XCTAssertEqual(list.count, Scenario.allCases.count + 3)
+        XCTAssertTrue(list[Scenario.allCases.count].hasPrefix("resume            Resume note               built-in  This is the session"), list[Scenario.allCases.count])
+        XCTAssertTrue(list.last!.hasPrefix("takeOver          Take-over note            built-in  The session that handled"), list.last!)
         XCTAssertTrue(list[0].hasPrefix("review            Review requested          built-in  I was asked to review"), list[0])
         try Data("Review it with my checklist.\nThen wait.".utf8).write(to: dir.appendingPathComponent("review.md"))
         XCTAssertEqual(run(["prompts", "set", "review", "--file", "review.md"]).output, "Set the Review requested prompt.")
@@ -1287,6 +1275,15 @@ final class AutomationCLITests: XCTestCase {
         XCTAssertEqual(store.load().scenarioPrompts["resume"], "Pick up where you left off.")
         XCTAssertEqual(run(["prompts", "reset", "resume"]).output, "Reset the Resume note prompt to the built-in.")
         XCTAssertEqual(store.load().resumeNote, Scenario.resumeNote)
+        // The other two notes, the same way.
+        for (key, label) in [("sessionLife", "Session life note"), ("takeOver", "Take-over note")] {
+            XCTAssertEqual(run(["prompts", "set", key, "--text", "Mine."]).output, "Set the \(label) prompt.")
+            XCTAssertEqual(run(["prompts", "show", key]).output.split(separator: "\n").prefix(2).joined(separator: "|"), "\(key) — \(label) (custom)|Mine.")
+        }
+        XCTAssertEqual([store.load().sessionLifeNote, store.load().takeOverNote], ["Mine.", "Mine."])
+        XCTAssertEqual(run(["prompts", "reset", "sessionLife"]).output, "Reset the Session life note prompt to the built-in.")
+        XCTAssertEqual(store.load().sessionLifeNote, Scenario.sessionLife)
+        XCTAssertTrue(run(["prompts", "--help"]).output.contains("takeOver          Take-over note"))
     }
 
     func testSetupAndVersion() throws {
@@ -1361,18 +1358,10 @@ final class AutomationCLITests: XCTestCase {
         XCTAssertEqual(resumeError(["--no-prompt", "--prompt", "x"]), "pullping: use --prompt or --no-prompt, not both (see pullping session --help)")
         XCTAssertEqual(resumeError(["--target", "nope"]), "pullping: --target nope: no such target (pullping targets list) (see pullping session --help)")
         XCTAssertEqual(resumeError(["--scenario", "nope"]), "pullping: unknown scenario nope (pullping prompts list) (see pullping session --help)")
-        // Open in Ghostex but reuse off: refused like any other terminal, never focused.
-        try transcript(sid, [#"{"cwd":"/x"}"#], age: 40)
-        var asked = false
-        XCTAssertThrowsError(try AutomationCLI.prepareHandlerRun(["--pr", "octo-org/widgets#12", "--target", "ghostex"], store: store, state: tracked, env: env, now: t0) { _, _ in
-            asked = true
-            return true
-        })
-        XCTAssertFalse(asked)
         // Recorded as "(resume …, no prompt)": still a hand-off for the brake.
         var done = request
-        done.note += GhostexSessions.focusedNote
-        XCTAssertEqual(AutomationCLI.finishRun(done, runID: "R1", error: nil, store: store, now: t0).output, "Focused claude 1a2b3c4d… in Ghostex.")
+        done.note += GhostexSessions.notShownNote
+        XCTAssertTrue(AutomationCLI.finishRun(done, runID: "R1", error: nil, store: store, now: t0).output.hasPrefix("Resumed claude 1a2b3c4d… on "))
         XCTAssertEqual(store.load().runs.last?.label, "Handle with Agent (resume 1a2b…, no prompt) · octo-org/widgets #12")
         try transcript(sid, [#"{"cwd":"/x"}"#], age: 600)
         XCTAssertEqual(resumeError(), "pullping: Handed off 0 s ago")

@@ -36,7 +36,7 @@ final class AutomationMatcherTests: XCTestCase {
               enabled: Bool = true, paused: Bool = false, accounts: [Account]? = nil, now: Date = t0.addingTimeInterval(120),
               queue: [QueuedRun] = [], budget: Int = AutomationMatcher.autoBudget)
               -> (auto: [AutomationMatcher.Match], offers: [AutomationMatcher.Match], queued: [QueuedRun], limited: [AutomationMatcher.Match],
-                  skipped: [(AutomationMatcher.Match, String)], failed: [AutomationMatcher.Match]) {
+                  skipped: [(AutomationMatcher.Match, String)], failed: [AutomationMatcher.Match], headsUp: [AutomationMatcher.Match]) {
         AutomationMatcher.plan(events: events, prs: Dictionary(uniqueKeysWithValues: prs.map { ($0.id, $0) }), automations: automations, runs: runs,
                                settingsEnabled: enabled, paused: paused, accounts: accounts ?? [account], now: now, queue: queue, budget: budget)
     }
@@ -465,62 +465,48 @@ final class AutomationMatcherTests: XCTestCase {
         XCTAssertEqual(decoded.queuedRuns, file.queuedRuns)
     }
 
-    // MARK: Waiting runs (an auto run whose session ran in Ghostex)
+    /// A session that works right now gets the newest commit inside the cooldown; my own changes still don't loop.
+    func testAWorkingSessionIsNotHeldByTheCooldown() {
+        var a = rule([.newCommits], mode: .auto)
+        a.sessionID = Automation.linkedSession
+        var tracked = pr(mine: false)
+        tracked.headOID = "b"
+        let link = SessionLink(pr: PRRef(repo: tracked.repo, number: tracked.number), agent: .claude, sessionID: "sess-1", cwd: "/tmp", setAt: t0, source: "t", by: "")
+        let ran = RunRecord(automationID: a.id, prID: "PR_1", eventID: "old", at: t0, ok: true, detail: "", head: "a")
+        func plan(_ working: Set<String>, _ event: PREvent) -> (auto: Int, queued: Int, skipped: Int) {
+            let p = AutomationMatcher.plan(events: [event], prs: ["PR_1": tracked], automations: [a], runs: [ran], settingsEnabled: true, paused: false,
+                                           accounts: [account], now: t0.addingTimeInterval(120), sessions: [link], working: { working.contains($0) })
+            return (p.auto.count, p.queued.count, p.skipped.count)
+        }
+        let push = event("head:b", .newCommits)
+        XCTAssertTrue(plan([], push) == (0, 1, 0))
+        XCTAssertTrue(plan(["other"], push) == (0, 1, 0))
+        XCTAssertTrue(plan(["sess-1"], push) == (1, 0, 0))
+        var own = push
+        own.isOwn = true
+        XCTAssertEqual(plan(["sess-1"], own).auto, 0)
+        a.maxRunsPerPR = 1
+        XCTAssertTrue(plan(["sess-1"], push) == (0, 0, 0), "the runs per pull request still count")
+    }
 
-    func resume(_ waiting: [WaitingRun], running: Set<String> = [], prs: [TrackedPR]? = nil, automations: [Automation], runs: [RunRecord] = [],
+    // MARK: Waiting runs
+
+    func resume(_ waiting: [WaitingRun], prs: [TrackedPR]? = nil, automations: [Automation], runs: [RunRecord] = [],
                 paused: Bool = false, now: Date = t0.addingTimeInterval(3600))
                 -> (start: [AutomationMatcher.Match], keep: [WaitingRun], dropped: [(WaitingRun, String)]) {
-        AutomationMatcher.resume(waiting: waiting, session: \.sessionID, state: { running.contains($0) ? .busy(.working) : .closed },
-                                 prs: Dictionary(uniqueKeysWithValues: (prs ?? [pr()]).map { ($0.id, $0) }), automations: automations, runs: runs,
+        AutomationMatcher.resume(waiting: waiting, prs: Dictionary(uniqueKeysWithValues: (prs ?? [pr()]).map { ($0.id, $0) }), automations: automations, runs: runs,
                                  settingsEnabled: true, paused: paused, accounts: [account], now: now)
     }
 
-    func testWaitingRunStartsOnceItsSessionStops() {
+    func testAWaitingRunStartsOnce() {
         let a = rule(mode: .auto)
         let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
-        let still = resume([w], running: ["sess-1"], automations: [a])
-        XCTAssertTrue(still.start.isEmpty)
-        XCTAssertEqual(still.keep.map(\.why), ["working"])
         let stopped = resume([w], automations: [a])
         XCTAssertEqual(stopped.start.map(\.event.id), ["IC_1"])
         XCTAssertTrue(stopped.keep.isEmpty)  // one retry: it leaves the list when it starts
         let paused = resume([w], automations: [a], paused: true)
         XCTAssertEqual(paused.keep, [w])
         XCTAssertTrue(paused.start.isEmpty)
-    }
-
-    func testWaitingRunKeepsWhenGhostexCannotBeAsked() {
-        let a = rule(mode: .auto)
-        let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
-        let result = AutomationMatcher.resume(waiting: [w], session: \.sessionID, state: { _ in .busy(.unknown) }, prs: ["PR_1": pr()], automations: [a], runs: [],
-                                              settingsEnabled: true, paused: false, accounts: [account], now: t0.addingTimeInterval(3600))
-        XCTAssertTrue(result.start.isEmpty)
-        XCTAssertEqual(result.keep.map(\.why), ["unknown"])
-    }
-
-    func testAnOpenIdleSessionIsHandedOff() {
-        let a = rule(mode: .auto)
-        let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
-        let result = AutomationMatcher.resume(waiting: [w], session: \.sessionID, state: { _ in .open(Peer(name: "old")) }, prs: ["PR_1": pr()],
-                                              automations: [a], runs: [], settingsEnabled: true, paused: false, accounts: [account],
-                                              now: t0.addingTimeInterval(3600))
-        XCTAssertEqual(result.start.map(\.handOff), [Peer(name: "old")])
-        XCTAssertTrue(result.keep.isEmpty)
-    }
-
-    /// One session linked to several pull requests takes one run at a time; a second rule on the same pull request is covered.
-    func testOneStartPerSession() {
-        let a = rule(mode: .auto)
-        var b = rule([.comment], mode: .auto)
-        b.name = "Other"
-        let waits = [WaitingRun(automationID: a.id, event: event("IC_1"), sessionID: "s", since: t0.addingTimeInterval(120)),
-                     WaitingRun(automationID: a.id, event: event("IC_2", prID: "PR_2"), sessionID: "s", since: t0.addingTimeInterval(120)),
-                     WaitingRun(automationID: b.id, event: event("IC_3"), sessionID: "s", since: t0.addingTimeInterval(120))]
-        let result = resume(waits, prs: [pr(), pr("PR_2", number: 13)], automations: [a, b])
-        XCTAssertEqual(result.start.map(\.event.id), ["IC_1"])
-        XCTAssertEqual(result.keep.map(\.event.id), ["IC_2"])
-        XCTAssertEqual(result.keep.map(\.why), ["turn"])
-        XCTAssertEqual(result.dropped.map(\.1), ["a run starting now on this pull request covers it"])
     }
 
     /// The cause of silent re-reviews: a rule that resumes the linked session fit nothing once the link was gone.
@@ -534,9 +520,9 @@ final class AutomationMatcherTests: XCTestCase {
         accepted.myReview = MyReview(state: "APPROVED", commitOID: "a", submittedAt: t0)
         let result = plan([event("rr", .reviewRequested), event("head:b", prID: "PR_2", .newCommits)], [commented, accepted], [after, approved, comments])
         XCTAssertEqual(Set(result.auto.map(\.automation.id)), [after.id, approved.id])
-        // A waiting run whose link was removed starts too, whatever the old session does.
+        // A waiting run whose link was removed starts too.
         let w = WaitingRun(automationID: approved.id, event: event("head:b", prID: "PR_2", .newCommits), sessionID: "gone", since: t0.addingTimeInterval(120))
-        XCTAssertEqual(resume([w], running: ["gone"], prs: [accepted], automations: [approved]).start.count, 1)
+        XCTAssertEqual(resume([w], prs: [accepted], automations: [approved]).start.count, 1)
     }
 
     func testAWaitingRunSaysTheLinkIsGone() {
@@ -564,8 +550,8 @@ final class AutomationMatcherTests: XCTestCase {
         // Already ran for this very event.
         let same = RunRecord(automationID: a.id, prID: "PR_1", eventID: "IC_1", at: t0, ok: true, detail: "")
         XCTAssertEqual(resume([w], automations: [a], runs: [same]).dropped.count, 1)
-        // A day of waiting is enough, running or not.
-        XCTAssertEqual(resume([w], running: ["sess-1"], automations: [a], now: w.since.addingTimeInterval(AutomationMatcher.waitLimit)).dropped.count, 1)
+        // A day of waiting is enough.
+        XCTAssertEqual(resume([w], automations: [a], now: w.since.addingTimeInterval(AutomationMatcher.waitLimit)).dropped.count, 1)
         // The rule was turned off.
         var off = a
         off.enabled = false

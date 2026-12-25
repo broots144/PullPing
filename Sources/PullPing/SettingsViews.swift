@@ -826,7 +826,7 @@ struct AutomationsTab: View {
     @State private var removingTarget: LaunchTarget?
     @State private var removingRule: Automation?
     @State private var editingScenario: Scenario?
-    @State private var editingResume = false
+    @State private var editingNote: PromptNote?
     @State private var copied = false
 
     /// Homebrew links `pullping` itself; from source the user makes the link.
@@ -856,6 +856,7 @@ struct AutomationsTab: View {
                     ForEach(OpenFocus.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .disabled(!store.automationsEnabled)
+                LiveConnectionRow(live: store.automationStore.runsDirectory != nil)
             } header: {
                 Text("Automations")
             } footer: {
@@ -1038,7 +1039,7 @@ struct AutomationsTab: View {
         .sheet(item: $editing) { RuleEditorSheet(store: store, rule: $0, handler: $0.id == Automation.handlerID).frame(width: 560, height: 640) }
         .sheet(item: $editingTarget) { TargetEditorSheet(store: store, target: $0).frame(width: 460) }
         .sheet(item: $editingScenario) { ScenarioPromptSheet(store: store, scenario: $0).frame(width: 560, height: 600) }
-        .sheet(isPresented: $editingResume) { ScenarioPromptSheet(store: store, scenario: nil).frame(width: 560, height: 600) }
+        .sheet(item: $editingNote) { ScenarioPromptSheet(store: store, note: $0).frame(width: 560, height: 600) }
         .confirmationDialog(removingRule.map { "Remove \($0.name.isEmpty ? "this rule" : "\u{201C}\($0.name)\u{201D}")?" } ?? "",
                             isPresented: Binding(get: { removingRule != nil }, set: { if !$0 { removingRule = nil } })) {
             Button("Remove", role: .destructive) { if let r = removingRule { store.removeAutomation(r.id) } }
@@ -1107,21 +1108,23 @@ struct AutomationsTab: View {
                         Button("Edit…") { editingScenario = s }
                     }
                 }
-                HStack {
-                    Text("Resume note")
-                    Spacer(minLength: 8)
-                    Text(store.automationFile.resumeNote == Scenario.resumeNote ? "Built-in" : "Custom").font(.caption).foregroundStyle(.secondary)
-                    Button("Edit…") { editingResume = true }
+                ForEach(AutomationFile.promptNotes) { n in
+                    HStack {
+                        Text(n.label)
+                        Spacer(minLength: 8)
+                        Text(store.automationFile.note(n) == n.builtIn ? "Built-in" : "Custom").font(.caption).foregroundStyle(.secondary)
+                        Button("Edit…") { editingNote = n }.accessibilityLabel("Edit \(n.label)")
+                    }
                 }
             } label: {
                 let custom = Scenario.allCases.filter { store.automationFile.task($0) != $0.builtIn }.count
-                    + (store.automationFile.resumeNote == Scenario.resumeNote ? 0 : 1)
+                    + AutomationFile.promptNotes.filter { store.automationFile.note($0) != $0.builtIn }.count
                 LabeledContent("Scenario prompts", value: custom == 0 ? "All built-in" : "\(custom) custom")
             }
         } header: {
             Text("Prompts")
         } footer: {
-            Text("`{task}` in the Handle with Agent prompt (and in a rule's) becomes the task of the run's scenario: what the pull request needs from you. The built-in tasks explain and propose, then wait for your OK. The resume note fills `{resume_note}` when an earlier session is resumed.").formFooter()
+            Text("`{task}` in the Handle with Agent prompt (and in a rule's) becomes the task of the run's scenario: what the pull request needs from you. The built-in tasks explain and propose, then wait for your OK. The resume note fills `{resume_note}` when an earlier session gets the event, the take-over note when a new session replaces one that could not be reached, and the session life note fills `{session_life_note}`.").formFooter()
         }
         .disabled(!store.automationsEnabled)
     }
@@ -1350,7 +1353,6 @@ struct RuleEditorSheet: View {
                         .pickerStyle(.radioGroup)
                         if rule.mode == .auto && rule.background == nil {
                             FocusPicker(title: "Opens", focus: $rule.focus, fallback: store.automationFile.autoFocus)
-                            Toggle("Close the session when done", isOn: $rule.closesWhenDone)
                         }
                     } footer: {
                         if rule.mode == .auto && edited.actors.isEmpty {
@@ -1358,7 +1360,6 @@ struct RuleEditorSheet: View {
                         }
                         if rule.mode == .auto && rule.background == nil {
                             Text("Opens: Open Without Showing starts the session without bringing its app forward. A linked session's own choice wins (Linked Sessions). A custom command opens as its line says.").formFooter()
-                            Text("Close when done tells the agent to close its session, and ends it in Ghostex once Claude Code has been idle for 10 minutes with no question, background work, draft or prompt of yours in it. It can be resumed. Nobody watches these runs, so Claude Code can't ask you questions in them: what needs you goes in its final report. Elsewhere the agent stops and you close the window.").formFooter()
                         }
                     }
                 }
@@ -1460,7 +1461,7 @@ struct RuleEditorSheet: View {
     }
 }
 
-/// Open With › Add… / Edit…: a target's name, app, custom line and Ghostex reuse. A new target gets an id from its app.
+/// Open With › Add… / Edit…: a target's name, app and custom line. A new target gets an id from its app.
 struct TargetEditorSheet: View {
     let store: Store
     @State private var target: LaunchTarget
@@ -1490,14 +1491,9 @@ struct TargetEditorSheet: View {
                     if target.launcher == .custom {
                         TextField("Custom command", text: $target.customCommand, prompt: Text(verbatim: "open -a iTerm {script}"))
                     }
-                    if target.launcher == .ghostex {
-                        Toggle("Focus the session if it is already running", isOn: $target.reuseRunning).controlSize(.mini)
-                    }
                 } footer: {
                     Text(target.launcher == .custom
                          ? "The launch line for any other terminal. Placeholders, inserted already quoted: {script} {cwd} {title} {prompt_file} {agent_command}."
-                         : target.launcher == .ghostex
-                         ? "Resume Session then focuses the session when it already runs in Ghostex and sends it a line pointing at the prompt."
                          : "Opens a new window for every run.").formFooter()
                 }
             }
@@ -1529,20 +1525,33 @@ struct TargetEditorSheet: View {
     }
 }
 
-/// Prompts › Edit…: one scenario's task text (nil: the resume note), the placeholders, Reset to Built-in, and the whole prompt it makes.
+/// Prompts › Edit…: one scenario's task text or one note, the placeholders, Reset to Built-in, and the whole prompt it makes.
 struct ScenarioPromptSheet: View {
     let store: Store
+    /// nil: a note's sheet.
     let scenario: Scenario?
+    let note: PromptNote?
     @State private var text: String
     @Environment(\.dismiss) private var dismiss
 
-    init(store: Store, scenario: Scenario?) {
+    init(store: Store, scenario: Scenario) {
         self.store = store
         self.scenario = scenario
-        _text = State(initialValue: scenario.map(store.automationFile.task) ?? store.automationFile.resumeNote)
+        note = nil
+        _text = State(initialValue: store.automationFile.task(scenario))
     }
 
-    private var builtIn: String { scenario?.builtIn ?? Scenario.resumeNote }
+    init(store: Store, note: PromptNote) {
+        self.store = store
+        scenario = nil
+        self.note = note
+        _text = State(initialValue: store.automationFile.note(note))
+    }
+
+    private var builtIn: String { scenario?.builtIn ?? note?.builtIn ?? "" }
+    private var title: String { scenario?.label ?? note?.label ?? "" }
+    /// Where this text lands in the Handle with Agent prompt.
+    private var placeholder: String { note?.placeholder ?? "{task}" }
 
     private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -1552,7 +1561,7 @@ struct ScenarioPromptSheet: View {
                 Section {
                     TextEditor(text: $text).font(.body.monospaced()).frame(height: 130)
                 } header: {
-                    Text(scenario?.label ?? "Resume note")
+                    Text(title)
                 } footer: {
                     Text("Placeholders as in the prompt, for example {pr_url} {head_sha} {event_url} (the comment or review) {reviewed_sha} (the commit of your last review). At most \(Scenario.maxTaskLength) characters\(text.count > Scenario.maxTaskLength ? " (now \(text.count))" : "").").formFooter()
                 }
@@ -1561,8 +1570,9 @@ struct ScenarioPromptSheet: View {
                 } header: {
                     Text("Preview")
                 } footer: {
-                    if !store.handler.prompt.contains(scenario == nil ? "{resume_note}" : "{task}") {
-                        Text("The Handle with Agent prompt has no `\(scenario == nil ? "{resume_note}" : "{task}")`, so it doesn't use this text yet.").formFooter()
+                    // The take-over note goes first when nothing places it.
+                    if note?.key != AutomationFile.takeOverKey, !store.handler.prompt.contains(placeholder) {
+                        Text("The Handle with Agent prompt has no `\(placeholder)`, so it doesn't use this text yet.").formFooter()
                     }
                 }
             }
@@ -1572,7 +1582,7 @@ struct ScenarioPromptSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    store.mutateAutomationFile { $0.scenarioPrompts[scenario?.rawValue ?? AutomationFile.resumeKey] = text == builtIn ? nil : text }
+                    store.mutateAutomationFile { $0.scenarioPrompts[scenario?.rawValue ?? note?.key ?? ""] = text == builtIn ? nil : text }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction).disabled(blank || text.count > Scenario.maxTaskLength)
@@ -1586,20 +1596,74 @@ struct ScenarioPromptSheet: View {
         let file = store.automationFile
         var handler = file.handler
         handler.workingDirectory = "~"  // the preview is about the prompt; the folder is checked when it runs
-        if scenario == nil { handler.sessionID = "preview" }  // the resume note shows only on a resume
+        if note?.key == AutomationFile.resumeKey { handler.sessionID = "preview" }  // the resume note shows only on a resume
         let pr = store.prs.first ?? {
             var pr = TrackedPR(id: "PREVIEW", accountID: UUID(), firstTrackedAt: Date())
             (pr.repo, pr.number, pr.title, pr.url) = ("octo-org/widgets", 12, "Add a widget cache", URL(string: "https://github.com/octo-org/widgets/pull/12")!)
             return pr
         }()
+        // The edited text in its own place, the saved ones elsewhere.
+        func edited(_ key: String, _ saved: String) -> String { note?.key == key && !blank ? text : saved }
+        let lost = ["lost_session_name": "widget cache", "lost_session_id": "1a2b3c4d", "lost_agent": "claude", "lost_session_dir": "~/Code/widgets",
+                    "lost_reason": "the agent ended at once", "lost_transcript": "not found"]
         do {
             return try LaunchPlanner.plan(handler, pr: pr, event: nil, account: store.account(pr.accountID)?.login ?? "", runID: "preview",
                                           runsDir: FileManager.default.temporaryDirectory, home: NSHomeDirectory(), folders: file.repoFolders,
                                           index: store.index(file.repoFolders), scenario: scenario ?? .general,
-                                          task: scenario == nil ? file.task(.general) : blank ? nil : text, resumeNote: scenario == nil && !blank ? text : nil).promptText
+                                          task: scenario == nil ? file.task(.general) : blank ? nil : text,
+                                          resumeNote: edited(AutomationFile.resumeKey, file.resumeNote),
+                                          sessionLife: edited(AutomationFile.sessionLifeKey, file.sessionLifeNote),
+                                          takeOver: note?.key == AutomationFile.takeOverKey ? TakeOver(note: blank ? builtIn : text, values: lost) : nil).promptText
                 .trimmingCharacters(in: .newlines)
         } catch {
             return error.localizedDescription
+        }
+    }
+}
+
+/// Settings → Automations: the Claude Code plugin's state and one button that installs or updates it (`pullping setup install --claude`).
+private struct LiveConnectionRow: View {
+    /// false (demo and test stores): never reads the live folder.
+    let live: Bool
+    @State private var state = "New events reach an open Claude Code session at once."
+    @State private var loaded = false
+    @State private var installing = false
+    private let folder = AgentSetup.bundledPlugin()
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Live connection (Claude Code plugin)")
+                Text(verbatim: state).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            Spacer(minLength: 8)
+            if installing { ProgressView().controlSize(.small).accessibilityLabel("Installing the plugin") }
+            Button(loaded ? "Update" : "Install", action: install)
+                .disabled(installing || folder == nil)
+                .accessibilityLabel(loaded ? "Update the Claude Code plugin" : "Install the Claude Code plugin")
+        }
+        .task { if live { refresh() } }
+    }
+
+    private func refresh() {
+        let env = ProcessInfo.processInfo.environment
+        let agents = Live.agents(in: Live.directory(env: env))
+        let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        loaded = AgentSetup.pluginState(agents, app: app).sessions > 0
+        state = AgentSetup.pluginLine(agents, app: app).replacingOccurrences(of: "Claude Code plugin: ", with: "")
+    }
+
+    private func install() {
+        guard let folder else { return }
+        installing = true
+        let env = LaunchPlanner.launchEnvironment(ProcessInfo.processInfo.environment)
+        Task {
+            let failure = await Task.detached { () -> String? in
+                do { _ = try AgentSetup.plugin(install: true, folder: folder, claude: AgentSetup.shellClaude(environment: env)); return nil }
+                catch { return error.localizedDescription }
+            }.value
+            state = failure ?? "Installed. New sessions connect by themselves; restart (or resume) running ones."
+            installing = false
         }
     }
 }

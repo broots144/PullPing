@@ -1,0 +1,44 @@
+#!/bin/sh
+# pullping-plugin-shim: runs the PullPing app's binary, for the plugin's hooks and monitor and for `pullping` in an agent's shell.
+
+# Sets $bin: $PULLPING_BIN, the installed app, else a `pullping` on PATH that is not this script (a copy of it would call itself).
+find_bin() {
+    for bin in "$PULLPING_BIN" "/Applications/PullPing.app/Contents/MacOS/PullPing" "$HOME/Applications/PullPing.app/Contents/MacOS/PullPing"; do
+        [ -f "$bin" ] && [ -x "$bin" ] && return 0
+    done
+    set -f; old=$IFS; IFS=:; found=1
+    for dir in $PATH; do
+        case $dir in /*) ;; *) continue ;; esac  # never a `pullping` in the project the session is in
+        bin="$dir/pullping"
+        [ -f "$bin" ] && [ -x "$bin" ] && ! grep -q 'pullping-plugin-shim' "$bin" 2>/dev/null && { found=0; break; }
+    done
+    IFS=$old; set +f
+    return $found
+}
+
+# Claude Code gives a plugin's hooks this folder, not its monitor: `live` reads the plugin's version there.
+[ -n "$CLAUDE_PLUGIN_ROOT" ] || case $0 in */bin/pullping) export CLAUDE_PLUGIN_ROOT="${0%/bin/pullping}" ;; esac
+
+case "$1 $2" in
+"live hook")
+    # Never fail a session: exit 2 from a hook blocks it, and an app too old for `live` exits 2. Output only from a clean run.
+    exec 2>/dev/null
+    find_bin || exit 0
+    out=$("$bin" "$@") && [ -n "$out" ] && printf '%s\n' "$out"
+    exit 0
+    ;;
+"live listen")
+    # A monitor that ends is not started again, so wait for an install or an update as long as Claude Code is there.
+    parent=$PPID
+    until find_bin && "$bin" live --help >/dev/null 2>&1; do
+        sleep 60
+        now=$(ps -o ppid= -p $$ | tr -d ' ')
+        [ "$now" = "$parent" ] && [ "$now" != 1 ] || exit 0
+    done
+    exec "$bin" "$@"
+    ;;
+esac
+
+find_bin && exec "$bin" "$@"
+echo "PullPing is not installed" >&2
+exit 127

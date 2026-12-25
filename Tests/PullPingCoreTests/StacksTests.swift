@@ -47,8 +47,8 @@ final class StacksTests: XCTestCase {
     }
 
     func release(_ held: [WaitingRun], _ prs: [TrackedPR], runs: [RunRecord] = [], sessions: [SessionLink], at now: Date,
-                 state: SessionState = .closed, count: Int = 3) -> (start: [AutomationMatcher.Match], keep: [WaitingRun], dropped: [(WaitingRun, String)]) {
-        Stacks.release(held: held, state: { _ in state }, prs: byID(prs), automations: [after, approved], runs: runs, settingsEnabled: true,
+                 count: Int = 3) -> (start: [AutomationMatcher.Match], keep: [WaitingRun], dropped: [(WaitingRun, String)]) {
+        Stacks.release(held: held, prs: byID(prs), automations: [after, approved], runs: runs, settingsEnabled: true,
                        paused: false, accounts: [account], now: now, sessions: sessions, count: count)
     }
 
@@ -87,8 +87,7 @@ final class StacksTests: XCTestCase {
         let apart = links(Array(prs.prefix(3)), "one") + links(Array(prs[3..<6]), "two")
         XCTAssertEqual(release(polled.held, prs, sessions: apart, at: t0.addingTimeInterval(200)).start.map { $0.also.count + 1 }, [3, 3])
         let shared = release(polled.held, prs, sessions: links(prs), at: t0.addingTimeInterval(200))
-        XCTAssertEqual(shared.start.count, 1, "one run per session")
-        XCTAssertEqual(shared.keep.map(\.why), ["turn", "turn", "turn"])
+        XCTAssertEqual(shared.start.count, 2, "one run per stack, also when they share a session")
     }
 
     func testASecondPushInTheWindowUpdatesTheGroupAndItSurvivesARestart() throws {
@@ -157,24 +156,12 @@ final class StacksTests: XCTestCase {
         XCTAssertEqual(release(held, prs, runs: [ran], sessions: sessions, at: t0.addingTimeInterval(601)).start.map(\.also.count), [1])
     }
 
-    func testABusySessionHoldsTheStackAndAnIdleOneIsHandedOff() {
-        let prs = stack(3), sessions = links(prs)
-        let held = poll(push(prs, at: t0), prs, held: [], runs: [], sessions: sessions, at: t0).held
-        let later = t0.addingTimeInterval(400)
-        let busy = release(held, prs, sessions: sessions, at: later, state: .busy(.working))
-        XCTAssertTrue(busy.start.isEmpty)
-        XCTAssertEqual(busy.keep.map(\.why), ["working", "working", "working"])
-        XCTAssertEqual(release(held, prs, sessions: sessions, at: later, state: .open(Peer(name: "n"))).start.first?.handOff, Peer(name: "n"))
-    }
-
     func testTheSessionWithMostOfTheStackGetsTheRun() {
         let prs = stack(5)
         let sessions = links(Array(prs.prefix(2)), "low") + links(Array(prs.suffix(3)), "most")
         let held = poll(push(prs, at: t0), prs, held: [], runs: [], sessions: sessions, at: t0).held
-        var asked: [String] = []
-        let result = Stacks.release(held: held, state: { asked.append($0); return .closed }, prs: byID(prs), automations: [after, approved], runs: [],
+        let result = Stacks.release(held: held, prs: byID(prs), automations: [after, approved], runs: [],
                                     settingsEnabled: true, paused: false, accounts: [account], now: t0.addingTimeInterval(400), sessions: sessions, count: 3)
-        XCTAssertEqual(asked, ["most"])
         XCTAssertEqual(result.start.first?.pr.number, 103)
     }
 }

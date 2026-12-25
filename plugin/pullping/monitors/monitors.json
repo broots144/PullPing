@@ -1,0 +1,7 @@
+[
+  {
+    "name": "pullping-events",
+    "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/pullping\" live listen",
+    "description": "PullPing: new activity on a pull request this session handles"
+  }
+]

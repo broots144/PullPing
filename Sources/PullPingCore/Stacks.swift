@@ -52,8 +52,8 @@ public enum Stacks {
 
     /// Held runs whose stack went quiet (or waited `limit`): one match per stack, the others in `Match.also`, bottom first. Its
     /// rule is that of the lowest pull request on the session most of them are linked to (a tie: the newest link), else of the
-    /// lowest one. A stack stays held while that session is busy (`keep`, with why), and at most `count` stacks start now.
-    public static func release(held: [WaitingRun], state: (String) -> SessionState, prs: [String: TrackedPR], automations: [Automation],
+    /// lowest one. At most `count` stacks start now.
+    public static func release(held: [WaitingRun], prs: [String: TrackedPR], automations: [Automation],
                                runs: [RunRecord], settingsEnabled: Bool, paused: Bool, accounts: [Account], now: Date,
                                sessions: [SessionLink], count: Int)
                                -> (start: [AutomationMatcher.Match], keep: [WaitingRun], dropped: [(WaitingRun, String)]) {
@@ -75,7 +75,6 @@ public enum Stacks {
             live.append((w, AutomationMatcher.Match(automation: a, pr: pr, event: w.event)))
         }
         let stacks = keys(prs)
-        var taken = Set<String>()  // session ids a stack starts on now: one run per session
         let groups = Dictionary(grouping: live) { stacks[$0.match.pr.id] ?? $0.match.pr.id }
         for (_, group) in groups.sorted(by: { $0.key < $1.key }) {
             let pushed = group.map(\.match.event.at).max()!, since = group.map(\.run.since).min()!
@@ -98,15 +97,6 @@ public enum Stacks {
                 (a.value.count, a.value.map(\.setAt).max()!, a.key) < (b.value.count, b.value.map(\.setAt).max()!, b.key)
             }?.key
             var primary = members.first { link($0)?.sessionID == chosen } ?? members[0]
-            if primary.automation.usesLinkedSession, let id = chosen {
-                let now = taken.contains(id) ? SessionState.busy(.turn) : state(id)
-                switch now {
-                case .busy(let why): keep += group.map { var w = $0.run; w.why = why.rawValue; return w }; continue
-                case .closed: break
-                case .open(let peer): primary.handOff = peer
-                }
-                taken.insert(id)
-            }
             // One run per pull request: another rule's run on it is part of this one.
             for item in group where !members.contains(where: { $0.pr.id == item.match.pr.id && $0.automation.id == item.run.automationID }) {
                 dropped.append((item.run, "the stack's run covers this pull request with another rule"))
@@ -115,5 +105,14 @@ public enum Stacks {
             start.append(primary)
         }
         return (start, keep, dropped)
+    }
+
+    /// Before a stack's prompt: every pull request the one run covers. The rule's own prompt names only the first it was made for.
+    public static func promptText(_ pulls: [(url: String, head: String)]) -> String {
+        let list = pulls.map { $0.head.isEmpty ? "- \($0.url)" : "- \($0.url) (head \($0.head.prefix(12)))" }.joined(separator: "\n")
+        return """
+            PullPing (stack): this one run covers \(pulls.count) pull requests of a stack that moved together. Do the task below for each of them, in this order (bottom of the stack first), not only for the one it names. Before posting on one, check that the user's account has not already reviewed its head commit.
+            \(list)
+            """
     }
 }
