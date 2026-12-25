@@ -35,24 +35,13 @@ public struct LaunchPlan: Sendable, Equatable {
     public var repo: RepoLocation? = nil
     /// Ghostex: the line reads `$PULLPING_GHOSTEX_PROJECT`, which the launcher sets from `ghostex projects` (`GhostexProjects.pick`).
     public var needsGhostexProject = false
-    /// Ghostex resume: `ghostex` arguments that find the session when it already runs there (instead of a second copy), and
-    /// that then send the draft line to it (`GhostexSessions`). Show: `focus … --if-running` focuses it as it answers; keep:
-    /// `sessions --json`, which only looks (`GhostexSessions.found`). nil = always a new session.
-    public var focusRunning: [String]? = nil
-    public var draftLine: [String]? = nil
     /// Open & Show or Open Without Showing: the launch line (`open -g`, no `activate`) and, for Ghostex, whether the launcher
     /// brings the new session forward (`ghostex focus`; Ghostex itself starts it off-screen).
     public var focus = OpenFocus.show
-    /// The session a Ghostex reuse looks for (`focusRunning`).
-    public var reuseSessionID: String? = nil
 }
 
-/// Ghostex sessions PullPing starts, focuses or finds. Every value reaches `ghostex` as an argument, never as shell text.
+/// Ghostex sessions PullPing starts and brings forward. Every value reaches `ghostex` as an argument, never as shell text.
 public enum GhostexSessions {
-    /// The run detail's suffix when a click focused a running session instead of starting one.
-    public static let focusedNote = " (focused running session)"
-    /// Open Without Showing: sent to the session running in Ghostex, which stays where it is.
-    public static let runningNote = " (sent to running session, not shown)"
     /// Open Without Showing: a new Ghostex session, left off-screen.
     public static let notShownNote = " (not shown)"
 
@@ -67,46 +56,10 @@ public enum GhostexSessions {
         return ref
     }
 
-    /// `focus … --if-running --json` found the session running: `{"focused": true, …}`, or (newer Ghostex, seen on 12.14: session in
-    /// another window) `{"ok": true, "toastShown": true, "session": {…}, …}` — a switch toast instead of a focus. Not
-    /// running is `{"focused": false, "reason": "notRunning"}` with no `session`.
-    public static func focused(_ json: Data) -> Bool {
-        let raw = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any]
-        return raw?["focused"] as? Bool == true || (raw?["ok"] as? Bool == true && raw?["session"] is [String: Any])
-    }
-
-    /// `sessions --json` (`{ok, sessions: [{agentSessionId, …}]}`) lists a session of this agent session. Looks, never focuses.
-    public static func running(_ json: Data, sessionID: String) -> Bool { agentSessionIDs(json)?.contains(sessionID) == true }
-
-    /// The agent sessions `sessions --json` lists; nil when it isn't a list (an error, no output).
-    public static func agentSessionIDs(_ json: Data) -> Set<String>? {
-        let raw = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any]
-        return (raw?["sessions"] as? [[String: Any]]).map { Set($0.compactMap { $0["agentSessionId"] as? String }) }
-    }
-
-    /// The reuse check's answer (`LaunchPlan.focusRunning`): show asked `focus … --if-running` (`focused`), keep only looked
-    /// (`sessions --json`). false only when Ghostex said it isn't running; nil = no usable answer (no output, an error, a
-    /// failed focus): it may be running, so never start a second copy on it.
-    public static func found(_ json: Data, plan: LaunchPlan) -> Bool? {
-        guard plan.focus == .show else { return plan.reuseSessionID.flatMap { id in agentSessionIDs(json)?.contains(id) } }
-        if focused(json) { return true }
-        let raw = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any]
-        return raw?["reason"] as? String == "notRunning" ? false : nil
-    }
-
     /// Show only: the new session's ref, brought forward after create-session. Keep: nothing (it stays off-screen).
     public static func focusCreated(globalRef: String, plan: LaunchPlan) -> [String]? { plan.focus == .show ? focus(globalRef: globalRef) : nil }
 
     public static func focus(globalRef: String) -> [String] { ["focus", globalRef] }
-    public static func focusRunning(sessionID: String, agent: AgentKind) -> [String] {
-        ["focus", "--agent-session-id", sessionID, "--agent", agent.rawValue, "--if-running", "--json"]
-    }
-    public static let sessions = ["sessions", "--json"]
-    /// Sent to the running session (text and Enter; mid-turn, the agent queues it): a fixed sentence and PullPing's own
-    /// prompt path, no GitHub text. The agent session id is a Ghostex selector.
-    public static func draft(sessionID: String, promptPath: String) -> [String] {
-        ["send-message", sessionID, "PullPing: there is new activity on this pull request. Read \(promptPath), recheck the pull request and act on it."]
-    }
 }
 
 /// `ghostex create-session` needs a project id; `--cwd` still opens the folder, so any project works, the closest one reads best.
@@ -142,6 +95,15 @@ public enum LaunchError: Error, Equatable, LocalizedError {
     }
 }
 
+/// Handle with Another Session: a new session takes over from one that could not be reached.
+public struct TakeOver: Sendable, Equatable {
+    /// Takes the `{resume_note}` place (`AutomationFile.takeOverNote`).
+    public var note: String
+    /// `lost_session_name`, `lost_session_id`, `lost_agent`, `lost_session_dir`, `lost_reason`, `lost_transcript`.
+    public var values: [String: String]
+    public init(note: String, values: [String: String]) { (self.note, self.values) = (note, values) }
+}
+
 /// What to write and run for one automation run. Pure but for the working-directory check. Prompt text never enters a shell line.
 public enum LaunchPlanner {
     public static func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
@@ -168,16 +130,17 @@ public enum LaunchPlanner {
     /// `event` nil = a manual run (Run menu, Try). `home` expands a leading `~`. `newSessionID` (a UUID): a new Claude session
     /// starts with this id; ignored for Codex and resumes. `folders`, `index`, `hints`: `RepoLocator.locate`, only when a template
     /// uses one of its placeholders (nil `index`: scanned here). `installed`: the app checks the launcher's app.
-    /// `target`: where it opens (app, custom line, Ghostex reuse); nil = the automation's own `launcher` / `customCommand`.
-    /// `prompt` false (Resume Without Prompt): no prompt file and no prompt argument; Ghostex reuse focuses only.
+    /// `target`: where it opens (app, custom line); nil = the automation's own `launcher` / `customCommand`.
+    /// `prompt` false (Resume Without Prompt): no prompt file and no prompt argument.
     /// `scenario` and `task` (nil = its built-in text) fill `{task}` first, with `resumeNote` (nil = `Scenario.resumeNote`, only on a
-    /// resume) in `{resume_note}`, then the values fill everything in one pass. `focus`: Open & Show or Open Without Showing
+    /// resume) in `{resume_note}` and `sessionLife` (nil = `Scenario.sessionLife`) in `{session_life_note}`, then the values fill
+    /// everything in one pass. `takeOver`: its note is the resume note, first in the prompt when nothing places it. `focus`: Open & Show or Open Without Showing
     /// (a custom command opens as its line says).
     public static func plan(_ a: Automation, pr: TrackedPR, event: PREvent?, account: String, runID: String, runsDir: URL,
                             home: String, newSessionID: String? = nil, folders: RepoFolders = RepoFolders(), index: RepoIndex? = nil,
                             hints: [String] = [], installed: (Launcher) -> Bool = { _ in true }, target: LaunchTarget? = nil,
                             prompt: Bool = true, scenario: Scenario = .general, task: String? = nil, resumeNote: String? = nil,
-                            focus: OpenFocus = .show, closes: Bool = false) throws -> LaunchPlan {
+                            sessionLife: String? = nil, takeOver: TakeOver? = nil, focus: OpenFocus = .show) throws -> LaunchPlan {
         let launcher = target?.launcher ?? a.launcher, customCommand = target?.customCommand ?? a.customCommand
         guard isValidRepo(pr.repo) else { throw LaunchError.badRepository(pr.repo) }
         guard installed(launcher) else { throw LaunchError.notInstalled(launcher.title) }
@@ -186,7 +149,8 @@ public enum LaunchPlanner {
         let newSession = session == nil && a.agent == .claude ? newSessionID : nil
         if let newSession, UUID(uuidString: newSession) == nil { throw LaunchError.badSessionID }
         let parts = pr.repo.split(separator: "/").map(String.init)
-        let note = session == nil ? "" : resumeNote ?? Scenario.resumeNote
+        let note = takeOver?.note ?? (session == nil ? "" : resumeNote ?? Scenario.resumeNote)
+        let notes = ["resume_note": note, "session_life_note": sessionLife ?? Scenario.sessionLife]
         var values = [
             "pr_url": pr.url.absoluteString, "pr_number": "\(pr.number)", "repo": pr.repo, "repo_owner": parts[0], "repo_name": parts[1],
             "is_issue": pr.isIssue ? "true" : "false", "head_sha": pr.headOID,
@@ -195,11 +159,18 @@ public enum LaunchPlanner {
             "title": PromptTemplate.clean(pr.title, max: 200), "author": PromptTemplate.clean(pr.authorLogin, max: 64),
             "actor": PromptTemplate.clean(event?.actor ?? account, max: 64), "summary": PromptTemplate.clean(event?.summary ?? "", max: 120),
             "branch": pr.isIssue ? "" : PromptTemplate.clean(pr.headRef ?? "", max: 255),
-            "scenario": scenario.rawValue, "scenario_label": scenario.label, "resume_note": note,
+            "scenario": scenario.rawValue, "scenario_label": scenario.label,
             "event_url": eventURL(event, pr: pr), "reviewed_sha": pr.myReview?.commitOID.flatMap { $0.wholeMatch(of: #/[0-9a-f]{40}/#) == nil ? nil : $0 } ?? "",
         ]
+        values.merge(notes) { $1 }
+        let lostKeys = ["lost_session_name", "lost_session_id", "lost_agent", "lost_session_dir", "lost_reason", "lost_transcript"]
+        for key in lostKeys { values[key] = PromptTemplate.clean(takeOver?.values[key] ?? "", max: 1024) }
         // Config into config first: GitHub values below are inserted once and never expanded again.
-        let template = PromptTemplate.render(a.prompt, ["task": PromptTemplate.render(task ?? scenario.builtIn, ["resume_note": note]), "resume_note": note])
+        let taskText = task ?? scenario.builtIn
+        var template = PromptTemplate.render(a.prompt, notes.merging(["task": PromptTemplate.render(taskText, notes)]) { $1 })
+        if takeOver != nil, !a.prompt.contains("{resume_note}"), !(a.prompt.contains("{task}") && taskText.contains("{resume_note}")) {
+            template = note + "\n\n" + template
+        }
         let folderKeys = ["repo_dir", "repo_root", "main_dir", "worktree_dir"]
         var location: RepoLocation?
         if folderKeys.contains(where: { a.workingDirectory.contains("{\($0)}") || template.contains("{\($0)}") }) {
@@ -209,28 +180,28 @@ public enum LaunchPlanner {
             location = at
         }
         // GitHub text never picks the folder the agent runs in.
-        let promptOnly = ["title", "author", "actor", "summary", "branch", "scenario", "scenario_label", "resume_note", "event_url", "reviewed_sha"]
+        let promptOnly = ["title", "author", "actor", "summary", "branch", "scenario", "scenario_label", "resume_note", "session_life_note",
+                          "event_url", "reviewed_sha"] + lostKeys
         let cwd = try directory(PromptTemplate.render(a.workingDirectory, values.filter { !promptOnly.contains($0.key) }), home: home)
         values["cwd"] = cwd
         let title = PromptTemplate.clean("PullPing: \(pr.repo) #\(pr.number)", max: 200)
         let promptPath = prompt ? runsDir.appendingPathComponent("\(runID).prompt.md").path : ""
         let scriptPath = runsDir.appendingPathComponent("\(runID).command").path
-        let command = agentCommand(a, session: session, newSession: newSession, promptPath: promptPath, unattended: closes && a.closesWhenDone)
-        // `closes`: no shell stays behind a finished agent (in Ghostex the session's own shell would). One that failed, or ended at
-        // once, keeps it, so what it printed stays readable.
-        let end = closes ? """
-            code=$?
-            if [ $code -ne 0 ] || [ $SECONDS -lt 20 ]; then exec /bin/zsh -il; fi
-            [ -z "$GHOSTEX_GLOBAL_SESSION_REF" ] || ghostex kill "$GHOSTEX_GLOBAL_SESSION_REF"
-            exit 0
-            """ : "exec /bin/zsh -il"
+        let command = agentCommand(a, session: session, newSession: newSession, promptPath: promptPath)
+        // The agent's exit code and running time, so a launch that never came up is seen. HUP (the window closed) ends the script
+        // before the line after the agent, so a trap writes it.
+        let exitPath = runsDir.appendingPathComponent("\(runID).exit").path
         // -il: interactive login shell, so the user's PATH, functions and aliases apply; the exec keeps the window open.
         let script = """
             #!/bin/zsh -il
             # PullPing automation "\(PromptTemplate.clean(a.name, max: 200))" — \(pr.repo) #\(pr.number) — \(values["event"]!)
             cd \(shellQuote(cwd)) || exit 1
+            pullping_ran() { (umask 077; print -r -- "$1 $SECONDS" > \(shellQuote(exitPath))) }
+            trap 'pullping_ran 129; exit 129' HUP
+            SECONDS=0
             \(command)
-            \(end)
+            pullping_ran $?
+            exec /bin/zsh -il
 
             """
         let q = shellQuote
@@ -261,13 +232,9 @@ public enum LaunchPlanner {
         // The prompt is the agent's positional argument: starting with "-" it would be an option (`{summary}` = "--settings=…"),
         // and a bare placeholder could be a subcommand (`logout`). A leading newline makes it plain text for claude and codex alike.
         if prompt, promptText.first == "-" || template.first == "{" { promptText = "\n" + promptText }
-        // Only Ghostex can find the window of an agent session; the target can turn that off.
-        let reuse = launcher == .ghostex && target?.reuseRunning != false ? session : nil
         return LaunchPlan(cwd: cwd, title: title, promptText: promptText, promptPath: promptPath,
                           scriptPath: scriptPath, script: script, launchLine: line, repo: location, needsGhostexProject: launcher == .ghostex,
-                          focusRunning: reuse.map { keep ? GhostexSessions.sessions : GhostexSessions.focusRunning(sessionID: $0, agent: a.agent) },
-                          draftLine: prompt ? reuse.map { GhostexSessions.draft(sessionID: $0, promptPath: promptPath) } : nil,
-                          focus: launcher == .custom ? .show : focus, reuseSessionID: reuse)
+                          focus: launcher == .custom ? .show : focus)
     }
 
     /// `{event_url}`: the triggering comment's or review's URL when it is `https` on the pull request's own host, else the
@@ -280,12 +247,10 @@ public enum LaunchPlanner {
 
     /// Interactive sessions: the user watches and steers. The command override replaces the leading word; no permission flags ever.
     /// `promptPath` empty: no prompt argument (Resume Without Prompt).
-    /// `unattended`: nobody is there to answer, so Claude Code gets no tool to ask with (codex: nothing changes). One argument with `=`:
-    /// the option takes a list, and as two it would swallow a prompt that follows it, also after a wrapper reorders them.
-    static func agentCommand(_ a: Automation, session: String?, newSession: String?, promptPath: String, unattended: Bool = false) -> String {
+    static func agentCommand(_ a: Automation, session: String?, newSession: String?, promptPath: String) -> String {
         let override = a.agentCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         // `\claude` skips shell aliases (e.g. one adding a permission-bypass flag) but keeps functions; the override is the user's own.
-        let exe = (override.isEmpty ? "\\" + a.agent.rawValue : override) + (unattended && a.agent == .claude ? " --disallowedTools=AskUserQuestion" : "")
+        let exe = override.isEmpty ? "\\" + a.agent.rawValue : override
         let prompt = promptPath.isEmpty ? "" : " \"$(< \(shellQuote(promptPath)))\""
         if let newSession { return "\(exe) --session-id \(shellQuote(newSession))\(prompt)" }
         guard let session else { return "\(exe)\(prompt)" }

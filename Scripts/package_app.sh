@@ -38,6 +38,13 @@ fi
 echo "FeedbackEndpoint: ${FEEDBACK_ENDPOINT:-none (reports open GitHub in the browser, no usage data)}"
 cp Assets/icons/menubar.png Assets/icons/menubar@2x.png "$RESOURCES_DIR/"
 
+# The Claude Code plugin `pullping setup install --claude` installs from the bundle. Its version follows the app's, so
+# `claude plugin update` sees a new build; a development build gets a suffix with the build number.
+ditto plugin "$RESOURCES_DIR/claude-plugin"
+PLUGIN_VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist)
+[[ -n "$RELEASE" ]] || PLUGIN_VERSION+="-dev.$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' Info.plist)"
+sed -i '' -E "s/(\"version\": *\")[^\"]*/\\1$PLUGIN_VERSION/" "$RESOURCES_DIR/claude-plugin/pullping/.claude-plugin/plugin.json"
+
 # macOS 26+ Liquid Glass icon (Dark/Clear/Tinted looks); needs Xcode 26+ actool. Info.plist already names it (CFBundleIconName).
 if [[ -d AppIcon.icon ]]; then
     if xcrun actool "$PWD/AppIcon.icon" --compile "$RESOURCES_DIR" --platform macosx \

@@ -50,8 +50,16 @@ public enum ClaudeSessions {
         return dirs
     }
 
+    /// `$CLAUDE_CONFIG_DIR`, `~/.claude` and every `~/.claude-*` folder: a session on any profile counts as open.
+    static func configDirectories(env: [String: String]) -> [String] {
+        let home = env["HOME"] ?? NSHomeDirectory()
+        let named = ((try? FileManager.default.contentsOfDirectory(atPath: home)) ?? []).filter { $0.hasPrefix(".claude-") }.sorted()
+        return ([env["CLAUDE_CONFIG_DIR"] ?? "", home + "/.claude"] + named.map { home + "/" + $0 }).filter { !$0.isEmpty }
+    }
+
     /// A live entry of Claude Code's session registry (`<config>/sessions/<pid>.json`).
     public struct Running: Sendable, Equatable {
+        public var pid: Int32 = 0
         public var name: String?
         public var socket: String?
         public var busy: Bool
@@ -63,21 +71,36 @@ public enum ClaudeSessions {
     }
 
     /// The processes that have this session open now, in any terminal. A file left by a process that is gone does not count.
-    // shortcut: a stale file whose pid was reused still counts (a busy one makes a run wait out its day); compare `procStart` if seen.
-    public static func running(sessionID: String, env: [String: String], isAlive: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }) -> [Running] {
+    /// Looks in `configDir` when given, else in every config folder (`configDirectories`).
+    public static func running(sessionID: String, env: [String: String], configDir: String? = nil,
+                               isAlive: ((Int32) -> Bool)? = nil) -> [Running] {
         var seen = Set<Int32>(), found: [Running] = []
-        for config in [env["CLAUDE_CONFIG_DIR"] ?? "", (env["HOME"] ?? NSHomeDirectory()) + "/.claude"] where !config.isEmpty {
+        for config in configDir.map({ [$0] }) ?? configDirectories(env: env) {
             let folder = config + "/sessions"
             for file in ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted() where file.hasSuffix(".json") {
                 guard let data = FileManager.default.contents(atPath: folder + "/" + file), let entry = try? JSONDecoder().decode(Entry.self, from: data),
-                      entry.sessionId == sessionID, entry.pid > 0, seen.insert(entry.pid).inserted, isAlive(entry.pid) else { continue }
+                      entry.sessionId == sessionID, entry.pid > 0, seen.insert(entry.pid).inserted, isAlive?(entry.pid) ?? owns(entry.pid, folder + "/" + file) else { continue }
                 var one = Running(name: entry.name, socket: entry.messagingSocketPath, busy: entry.status == "busy")
+                one.pid = entry.pid
                 (one.status, one.waitingFor) = (entry.status, entry.waitingFor)
                 one.statusAt = entry.statusUpdatedAt.map { Date(timeIntervalSince1970: $0 / 1000) }
                 found.append(one)
             }
         }
         return found
+    }
+
+    /// Alive, and started before its session file: a later process only got the pid of one that crashed.
+    private static func owns(_ pid: Int32, _ file: String) -> Bool {
+        guard let process = LiveProcess(pid) else { return false }
+        let written = try? FileManager.default.attributesOfItem(atPath: file)[.creationDate] as? Date
+        return written.map { process.started <= $0.timeIntervalSince1970 + 1 } ?? true
+    }
+
+    /// The processes with a session file, whatever conversation they hold.
+    static func pids(env: [String: String]) -> [Int32] {
+        configDirectories(env: env).flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0 + "/sessions")) ?? [] }
+            .compactMap { $0.hasSuffix(".json") ? Int32($0.dropLast(5)) : nil }
     }
 
     private struct Entry: Decodable { var pid: Int32; var sessionId: String; var name, status, messagingSocketPath, waitingFor: String?; var statusUpdatedAt: Double? }

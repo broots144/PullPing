@@ -117,7 +117,6 @@ final class CompatibilityTests: XCTestCase {
         let file = store.load()
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("automations.broken.json").path))
         XCTAssertEqual(file.targets, [LaunchTarget(id: "ghostex", name: "Ghostex", launcher: .ghostex)])
-        XCTAssertTrue(file.targets[0].reuseRunning, "Ghostex keeps focusing a running session")
         let h = file.handler
         XCTAssertEqual([h.agentCommand, h.workingDirectory, h.launcher.rawValue], ["wrapper", "{repo_root}", "ghostex"])
         XCTAssertEqual(h.prompt, (original["handler"] as? [String: Any])?["prompt"] as? String, "a custom prompt is untouched")

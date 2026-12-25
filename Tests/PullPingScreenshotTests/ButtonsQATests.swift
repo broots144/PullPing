@@ -47,6 +47,7 @@ final class ButtonsQATests: StoreQACase {
         var lines: [String] = []
         for section in sections {
             for item in section.items {
+                store.mutateAutomationFile { $0.deliveries = [] }  // two clicks in one second on one session are one delivery
                 let plans = await capture(store) { store.perform(item.choice, prID: Self.prID, event: nil, focus: item.focus) }
                 XCTAssertEqual(plans.count, 1, "HARNESS: \(section.title ?? "-") / \(item.title): no plan captured")
                 guard let plan = plans.first else { continue }
@@ -114,7 +115,7 @@ final class ButtonsQATests: StoreQACase {
     // MARK: C-05
 
     func test_C05_theSkillDocNamesTheFocusChoiceAndItsCommands() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../docs/claude-skill/pullping/SKILL.md").standardized
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../plugin/pullping/skills/pullping/SKILL.md").standardized
         let skill = try String(contentsOf: url, encoding: .utf8)
         evidence("then-skill-hits.txt", ["--focus show|keep", "pullping automations focus", "without showing", "wins when a run resumes that session"].map { "\($0): \(skill.contains($0))" }.joined(separator: "\n"))
         XCTAssertTrue(skill.contains("--focus show|keep"), "the skill names --focus show|keep")

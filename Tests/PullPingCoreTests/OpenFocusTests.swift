@@ -66,19 +66,10 @@ final class OpenFocusTests: XCTestCase {
         XCTAssertEqual(Launcher.allCases.filter(OpenFocus.supported), [.terminal, .iterm2, .ghostty, .ghostex])
     }
 
-    func testGhostexReuseAndCreatedSessionFollowTheChoice() {
-        var plan = LaunchPlan(cwd: "/", title: "t", promptText: "", promptPath: "", scriptPath: "", script: "", launchLine: "", reuseSessionID: sid)
-        let sessions = Data(#"{"ok":true,"sessions":[{"agentSessionId":"\#(sid)"}]}"#.utf8)
-        let focusedJSON = Data(#"{"focused":true}"#.utf8)
-        XCTAssertEqual(GhostexSessions.found(focusedJSON, plan: plan), true)
-        XCTAssertNil(GhostexSessions.found(sessions, plan: plan), "show reads the focus answer")
-        XCTAssertEqual(GhostexSessions.found(Data(#"{"focused":false,"ok":true,"reason":"notRunning"}"#.utf8), plan: plan), false)
-        XCTAssertNil(GhostexSessions.found(Data(#"{"ok":false,"error":"focus failed"}"#.utf8), plan: plan), "a failed focus: it may be running")
+    func testGhostexCreatedSessionFollowsTheChoice() {
+        var plan = LaunchPlan(cwd: "/", title: "t", promptText: "", promptPath: "", scriptPath: "", script: "", launchLine: "")
         XCTAssertEqual(GhostexSessions.focusCreated(globalRef: "S1:P1:G1", plan: plan), ["focus", "S1:P1:G1"])
         plan.focus = .keep
-        XCTAssertEqual(GhostexSessions.found(sessions, plan: plan), true, "keep only looks in the list")
-        XCTAssertEqual(GhostexSessions.found(Data(#"{"ok":true,"sessions":[]}"#.utf8), plan: plan), false)
-        XCTAssertNil(GhostexSessions.found(Data(#"{"ok":false,"error":"x"}"#.utf8), plan: plan), "no list: not known")
         XCTAssertNil(GhostexSessions.focusCreated(globalRef: "S1:P1:G1", plan: plan), "the new session stays off-screen")
     }
 }
@@ -96,15 +87,10 @@ extension LaunchPlannerTests {
         XCTAssertFalse(ghostty.contains("'activate'"), ghostty)
         XCTAssertTrue(ghostty.contains("-e 'new window with configuration cfg' -e 'end tell'"), ghostty)
         XCTAssertTrue(try plan(automation(launcher: .ghostty)).launchLine.contains("-e 'activate'"))
-        // Ghostex: the same create-session line; the difference is in what follows (no focus, a look-only reuse check).
+        // Ghostex: the same create-session line; the difference is in what follows (no focus).
         let ghostex = try keepPlan(automation(launcher: .ghostex))
         XCTAssertEqual(ghostex.launchLine, try plan(automation(launcher: .ghostex)).launchLine)
         XCTAssertEqual(ghostex.focus, .keep)
-        let resume = try keepPlan(automation(session: "sid-1", launcher: .ghostex))
-        XCTAssertEqual(resume.focusRunning, GhostexSessions.sessions, "keep never runs ghostex focus")
-        XCTAssertEqual(resume.reuseSessionID, "sid-1")
-        XCTAssertEqual(resume.draftLine?.first, "send-message")
-        XCTAssertEqual(try plan(automation(session: "sid-1", launcher: .ghostex)).focusRunning?.first, "focus")
         // A custom command opens as its line says: the plan says show.
         let custom = try keepPlan(automation(), target: LaunchTarget(id: "c", name: "C", launcher: .custom, customCommand: "open -a X {script}"))
         XCTAssertEqual(custom.launchLine, "open -a X '/tmp/pp runs/RUN.command'")
@@ -152,7 +138,7 @@ extension AutomationCLITests {
         run(["rule", "edit", id, "--focus", "show"])
         XCTAssertEqual(try prepare([id, "--pr", "octo-org/widgets#12"]).get().focus, .show)
         XCTAssertEqual(try prepare([id, "--pr", "octo-org/widgets#12", "--focus", "keep"]).get().focus, .keep)
-        // session resume: the link's choice, else the setting; the Ghostex check gets it.
+        // session resume: the link's choice, else the setting.
         run(["handler", "on"])
         run(["session", "set", "--pr", "octo-org/widgets#12", "--session", sid, "--cwd", "work", "--quiet"])
         try transcript(sid, [#"{"cwd":"/x"}"#], age: 3600)
@@ -160,15 +146,6 @@ extension AutomationCLITests {
         run(["session", "set", "--pr", "octo-org/widgets#12", "--session", sid, "--cwd", "work", "--focus", "show", "--quiet"])
         XCTAssertEqual(try resume([]).get().focus, .show)
         XCTAssertEqual(try resume(["--focus", "keep"]).get().focus, .keep)
-        run(["targets", "add", "ghostex", "--launcher", "ghostex", "--first"])
-        try transcript(sid, [#"{"cwd":"/x"}"#], age: 40)
-        var asked: [OpenFocus] = []
-        let request = try AutomationCLI.prepareHandlerRun(["--pr", "octo-org/widgets#12", "--focus", "keep"], store: store, state: tracked, env: env, now: t0) { _, f in
-            asked.append(f)
-            return true
-        }
-        XCTAssertEqual(asked, [.keep])
-        XCTAssertTrue(request.focused)
         // handler run --dry-run stands for a click: Open & Show unless asked; the dry run prints it.
         try transcript(sid, [#"{"cwd":"/x"}"#], age: 3600)
         let dry = try AutomationCLI.prepareHandlerDryRun(["--pr", "octo-org/widgets#12", "--dry-run"], store: store, state: tracked, env: env, now: t0)

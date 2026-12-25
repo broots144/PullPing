@@ -46,8 +46,14 @@ public enum Scenario: String, CaseIterable, Codable, Sendable, Identifiable {
         return Scenario(events.compactMap { Notify.reason($0, pr: pr) }.min { rank($0) < rank($1) } ?? Attention.needReason(pr))
     }
 
-    /// `{resume_note}` on a resume (empty for a new session).
-    public static let resumeNote = "You are resumed in the session that worked on this pull request before; start from what changed since your last turn."
+    /// `{resume_note}` when the earlier session gets the event, resumed or pushed (empty for a new session).
+    public static let resumeNote = "This is the session that worked on this pull request before; start from what changed since your last turn."
+
+    /// `{session_life_note}`: what the session does when a round ends.
+    public static let sessionLife = "When a round on this pull request ends: if more is expected within about 10 minutes (CI you started, someone replying right now), stay open; new activity arrives in this session by itself. If the pull request is merged or closed, or nothing more can come to this session, remove the branch checkouts and worktrees you made for it and end the session. Otherwise keep your local work as it is, make sure `pullping session show --pr {pr_url}` lists this session, and end the session or leave it open, whichever your setup prefers: PullPing delivers the next event to it while it is open and reopens it when it is closed. If you can set yourself a reminder, look at the pull request once a day and clean up when it is merged or closed. New activity that arrives while you work is read at once; new commits mean you continue on the newest commit."
+
+    /// Takes the `{resume_note}` place in a Handle with Another Session run (`TakeOver`).
+    public static let takeOver = "The session that handled this pull request before could not be reached or resumed: \"{lost_session_name}\" (id {lost_session_id}, {lost_agent}, launch folder {lost_session_dir}). Reason: {lost_reason}. You are a new session that takes this over. First try that session once more: run `pullping live retry --pr {pr_url}`; when it prints `delivered` or `resumed`, that session took the event after all: stop here. When it prints `unreachable`, read that session's history ({lost_transcript}) to learn what it already did and posted, do not repeat that, link this session to the pull request (`pullping session set --pr {pr_url} --session <this session's id> --agent {lost_agent} --name \"<this session's name>\"`) and do the task below."
 
     /// The built-in task texts: explain and propose, then wait for my OK. Tool-neutral (the frame names the commands).
     public var builtIn: String {

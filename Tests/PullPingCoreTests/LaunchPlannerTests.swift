@@ -96,7 +96,11 @@ final class LaunchPlannerTests: XCTestCase {
                 #!/bin/zsh -il
                 # PullPing automation "Follow up" — octo-org/widgets #12 — reviewApproved
                 cd '\(cwd)' || exit 1
+                pullping_ran() { (umask 077; print -r -- "$1 $SECONDS" > '/tmp/pp runs/RUN.exit') }
+                trap 'pullping_ran 129; exit 129' HUP
+                SECONDS=0
                 \(line)
+                pullping_ran $?
                 exec /bin/zsh -il
 
                 """)
@@ -120,7 +124,7 @@ final class LaunchPlannerTests: XCTestCase {
                 try p.promptText.write(toFile: p.promptPath, atomically: true, encoding: .utf8)
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-                process.arguments = ["-fc", String(p.script.split(separator: "\n")[3])]  // the agent line
+                process.arguments = ["-fc", String(p.script.split(separator: "\n")[6])]  // the agent line
                 let out = Pipe()
                 process.standardOutput = out
                 try process.run()
@@ -134,6 +138,71 @@ final class LaunchPlannerTests: XCTestCase {
         XCTAssertEqual(try plan(automation("{summary}", agent: .codex), event: bare).promptText, "\nlogout")  // not `codex logout`
         XCTAssertEqual(try plan(automation("-x {pr_number}")).promptText, "\n-x 12")
         XCTAssertEqual(try plan(automation("Fix {summary}")).promptText, "Fix LGTM")  // text first: unchanged
+    }
+
+    /// The generated script, really run: a stub agent's exit code and running time land in a 0600 `.exit` file, also when the
+    /// window closes (HUP).
+    func testScriptWritesTheAgentsExit() throws {
+        let dir = home.appendingPathComponent("run s")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (body, code) in [("sleep 1; exit 3", "3"), ("kill -HUP $PPID; exit 0", "129")] {
+            let stub = dir.appendingPathComponent("agent-\(code)")
+            try "#!/bin/sh\n\(body)\n".write(to: stub, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+            let p = try LaunchPlanner.plan(automation(command: LaunchPlanner.shellQuote(stub.path)), pr: pr, event: event, account: "dana",
+                                           runID: code, runsDir: dir, home: home.path)
+            try p.promptText.write(toFile: p.promptPath, atomically: true, encoding: .utf8)
+            try p.script.write(toFile: p.scriptPath, atomically: true, encoding: .utf8)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            process.arguments = ["-f", "-i", p.scriptPath]
+            process.environment = ["ZDOTDIR": dir.path, "HOME": dir.path, "PATH": "/usr/bin:/bin"]
+            process.standardInput = FileHandle.nullDevice  // the closing `exec zsh -il` ends at once
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            let exit = dir.appendingPathComponent("\(code).exit")
+            let parts = try String(contentsOf: exit, encoding: .utf8).split(whereSeparator: \.isWhitespace)
+            XCTAssertEqual(parts.first.map(String.init), code)
+            XCTAssertLessThan(try XCTUnwrap(Int(parts.last ?? "")), 30)
+            XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: exit.path)[.posixPermissions] as? Int, 0o600)
+        }
+    }
+
+    func testSessionLifeNote() throws {
+        func text(_ prompt: String, life: String? = nil) throws -> String {
+            try LaunchPlanner.plan(automation(prompt), pr: pr, event: event, account: "dana", runID: "R", runsDir: runs, home: home.path,
+                                   sessionLife: life).promptText
+        }
+        XCTAssertEqual(try text("x {session_life_note}"),
+                       "x " + Scenario.sessionLife.replacingOccurrences(of: "{pr_url}", with: pr.url.absoluteString))
+        XCTAssertEqual(try text("x {session_life_note}", life: "Stop at {pr_number}."), "x Stop at 12.")
+        XCTAssertEqual(try text("x {lost_reason}|{lost_transcript}"), "x |")
+    }
+
+    func testTakeOver() throws {
+        var p = pr
+        p.title = "{lost_reason}"
+        let lost = ["lost_session_name": "cache\nwork", "lost_reason": "{pr_url} {title}", "lost_transcript": "/t/a.jsonl"]
+        let take = TakeOver(note: "Replaces {lost_session_name} ({lost_reason}, {lost_transcript}, {lost_agent}) on {pr_number}.", values: lost)
+        func text(_ prompt: String, task: String? = nil) throws -> String {
+            try LaunchPlanner.plan(automation(prompt), pr: p, event: event, account: "dana", runID: "R", runsDir: runs, home: home.path,
+                                   task: task, takeOver: take).promptText
+        }
+        // Cleaned, filled once: what a lost value or a title holds stays as typed.
+        let note = "Replaces cache work ({pr_url} {title}, /t/a.jsonl, ) on 12."
+        XCTAssertEqual(try text("Do {title}"), note + "\n\nDo {lost_reason}")
+        XCTAssertEqual(try text("A {resume_note} Z"), "A \(note) Z")
+        XCTAssertEqual(try text("A {task}", task: "B {resume_note}"), "A B " + note)
+        // A task the prompt never shows doesn't place it.
+        XCTAssertEqual(try text("A", task: "B {resume_note}"), note + "\n\nA")
+        var a = automation()
+        a.workingDirectory = "~/{lost_session_dir}"
+        XCTAssertThrowsError(try LaunchPlanner.plan(a, pr: pr, event: event, account: "dana", runID: "R", runsDir: runs, home: home.path,
+                                                    takeOver: TakeOver(note: "", values: ["lost_session_dir": "Code"]))) {
+            XCTAssertEqual($0 as? LaunchError, .badWorkingDirectory(home.path + "/{lost_session_dir}"))
+        }
     }
 
     /// New Claude sessions start with an id PullPing picked (so the pull request can link them); resumes and Codex never get one.
@@ -153,7 +222,7 @@ final class LaunchPlannerTests: XCTestCase {
         for (agent, session, command, line) in cases {
             let p = try LaunchPlanner.plan(automation(agent: agent, session: session, command: command), pr: pr, event: event, account: "dana",
                                            runID: "RUN", runsDir: runs, home: home.path, newSessionID: id)
-            XCTAssertEqual(String(p.script.split(separator: "\n")[3]), line)
+            XCTAssertEqual(String(p.script.split(separator: "\n")[6]), line)
             XCTAssertFalse(p.script.contains("dangerously") || p.script.contains("permission") || p.script.contains("full-auto"))
         }
         XCTAssertThrowsError(try LaunchPlanner.plan(automation(), pr: pr, event: event, account: "dana", runID: "R", runsDir: runs, home: home.path,
@@ -191,8 +260,8 @@ final class LaunchPlannerTests: XCTestCase {
         XCTAssertNil(GhostexProjects.pick(Data("not json".utf8), cwd: "/x"))
     }
 
-    /// Ghostex: focus the new session by its ref; a resume focuses the running copy and sends the draft line; argv only.
-    func testGhostexFocusAndReuse() throws {
+    /// Ghostex: focus the new session by its ref; argv only.
+    func testGhostexFocus() throws {
         // create-session's result shape (ghostex-control reference, Ghostex 11.5): `{ok, session: {projectId, sessionId, globalRef?, …}, provider}`.
         let created = #"{"ok":true,"session":{"projectId":"P1","sessionId":"G7","globalRef":"S1:P1:G7","title":"PullPing: octo-org/widgets #12"},"provider":"zmx"}"#
         XCTAssertEqual(GhostexSessions.globalRef(Data(created.utf8)), "S1:P1:G7")
@@ -202,24 +271,7 @@ final class LaunchPlannerTests: XCTestCase {
         XCTAssertNil(GhostexSessions.globalRef(Data(#"{"session":{"globalRef":"\#(String(repeating: "a", count: 65))"}}"#.utf8)))
         XCTAssertNil(GhostexSessions.globalRef(Data("Created session".utf8)))
         XCTAssertEqual(GhostexSessions.focus(globalRef: "S1:P1:G7"), ["focus", "S1:P1:G7"])
-
-        // `focus --if-running --json`: the miss case checked on a Mac with Ghostex 11.5 (2026-11-13); the hit is `focused: true`.
-        XCTAssertFalse(GhostexSessions.focused(Data(#"{"focused": false, "ok": true, "reason": "notRunning"}"#.utf8)))
-        XCTAssertTrue(GhostexSessions.focused(Data(#"{"focused": true, "ok": true}"#.utf8)))
-        XCTAssertTrue(GhostexSessions.focused(Data(#"{"ok": true, "shown": false, "toastShown": true, "reason": "switchRequestToast", "session": {"globalRef": "S1:P1:G1"}}"#.utf8)))
-        XCTAssertFalse(GhostexSessions.focused(Data("".utf8)))
-        let sessions = #"{"ok":true,"sessions":[{"globalRef":"S1:P1:G2","agentName":"claude","agentSessionId":"0f3c2a1e-5b7d-4c9e-8a10-2b4d6f8e1c3a"},{"globalRef":"S1:P1:G3"}]}"#
-        XCTAssertTrue(GhostexSessions.running(Data(sessions.utf8), sessionID: "0f3c2a1e-5b7d-4c9e-8a10-2b4d6f8e1c3a"))
-        XCTAssertFalse(GhostexSessions.running(Data(sessions.utf8), sessionID: "other"))
         XCTAssertEqual(GhostexSessions.shell(["focus", "a b"]), ["-lc", "ghostex \"$@\"", "zsh", "focus", "a b"])
-
-        let resume = try plan(automation(session: "0f3c2a1e-5b7d-4c9e-8a10-2b4d6f8e1c3a", launcher: .ghostex))
-        XCTAssertEqual(resume.focusRunning, ["focus", "--agent-session-id", "0f3c2a1e-5b7d-4c9e-8a10-2b4d6f8e1c3a", "--agent", "claude", "--if-running", "--json"])
-        XCTAssertEqual(resume.draftLine, ["send-message", "0f3c2a1e-5b7d-4c9e-8a10-2b4d6f8e1c3a",
-                                          "PullPing: there is new activity on this pull request. Read /tmp/pp runs/RUN.prompt.md, recheck the pull request and act on it."])
-        XCTAssertEqual(try plan(automation(agent: .codex, session: "thread-1", launcher: .ghostex)).focusRunning?[4], "codex")
-        XCTAssertNil(try plan(automation(launcher: .ghostex)).focusRunning, "a new session has nothing to reuse")
-        XCTAssertNil(try plan(automation(session: "0f3c2a1e-5b7d-4c9e-8a10-2b4d6f8e1c3a")).focusRunning, "Terminal can't find a window")
     }
 
     func testLaunchLines() throws {
@@ -349,12 +401,6 @@ final class LaunchPlannerTests: XCTestCase {
             XCTAssertEqual($0 as? LaunchError, .notInstalled("iTerm2"))
         }
         XCTAssertThrowsError(try plan(a, target: LaunchTarget(id: "c", name: "C", launcher: .custom))) { XCTAssertEqual($0 as? LaunchError, .emptyCustomCommand) }
-        // Ghostex reuse is the target's choice.
-        let resume = automation(session: "0f3c2a1e-5b7d-4c9e-8a10-2b4d6f8e1c3a")
-        var ghostex = LaunchTarget(id: "g", name: "G", launcher: .ghostex)
-        XCTAssertNotNil(try plan(resume, target: ghostex).focusRunning)
-        ghostex.reuseRunning = false
-        XCTAssertNil(try plan(resume, target: ghostex).focusRunning, "reuse off: always a new session")
     }
 
     func testResumeWithoutPrompt() throws {
@@ -368,10 +414,6 @@ final class LaunchPlannerTests: XCTestCase {
         let custom = try plan(automation(session: "sid-1"), target: LaunchTarget(id: "c", name: "C", launcher: .custom, customCommand: "x {prompt_file} {agent_command}"),
                               prompt: false)
         XCTAssertEqual(custom.launchLine, #"x '' '\claude --resume '\''sid-1'\'''"#)
-        // In Ghostex: focus only, nothing typed.
-        let ghostex = try plan(automation(session: "sid-1"), target: LaunchTarget(id: "g", name: "G", launcher: .ghostex), prompt: false)
-        XCTAssertNotNil(ghostex.focusRunning)
-        XCTAssertNil(ghostex.draftLine)
     }
 
     /// `{task}` first (config into config), then the values in one pass: GitHub text is never expanded again.

@@ -123,7 +123,7 @@ final class CatchUpTests: XCTestCase {
         let p = AutomationMatcher.plan(events: [], prs: byID, automations: [first, after], runs: [], settingsEnabled: true, paused: false, accounts: [account], now: minutes(31),
                                        queue: queue, budget: 1, stacked: Set(Stacks.keys(byID).keys))
         let held = p.auto.map { WaitingRun(automationID: $0.automation.id, event: $0.event, sessionID: "", since: minutes(31)) }
-        let release = Stacks.release(held: held, state: { _ in .closed }, prs: byID, automations: [first, after], runs: [], settingsEnabled: true, paused: false,
+        let release = Stacks.release(held: held, prs: byID, automations: [first, after], runs: [], settingsEnabled: true, paused: false,
                                      accounts: [account], now: minutes(35), sessions: [], count: 3)
         XCTAssertEqual(release.start.map(\.also.count), [2])
     }

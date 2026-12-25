@@ -23,7 +23,7 @@ public enum SessionCleanup {
     }
 
     /// What a run found: links removed (or, dry run, that would be), links kept because GitHub couldn't say, and links kept
-    /// because their session runs in Ghostex now.
+    /// because their session is open now.
     public struct Outcome: Sendable {
         public var removed: [(link: SessionLink, item: Item)] = []
         public var unknown: [SessionLink] = []
@@ -31,6 +31,12 @@ public enum SessionCleanup {
     }
 
     static let batch = 20
+
+    /// `running` for the app and `session prune`: the candidates that are open in some terminal, registered live or by their agent's files.
+    public static func openNow(_ links: [SessionLink]) async -> Set<String> {
+        let env = ProcessInfo.processInfo.environment, live = Set(Live.agents(in: Live.directory(env: env)).map(\.conversation))
+        return Set(links.filter { live.contains($0.sessionID) || DeliveryDesk.running($0.sessionID, agent: $0.agent, env: env, now: Date()) }.map(\.sessionID))
+    }
 
     /// The enabled accounts as readers, each with the owners of the items it tracks.
     public static func readers(_ accounts: [Account], state: TrackedState, token: (Account) -> String) -> [Reader] {
@@ -77,7 +83,7 @@ public enum SessionCleanup {
     }
 
     /// Looks the links up, then (not `dryRun`) removes the ones to drop from `store`, each only if it is still exactly as read
-    /// (a link the CLI set meanwhile stays). `running`: the session ids among the candidates that run in Ghostex now (kept).
+    /// (a link the CLI set meanwhile stays). `running`: the session ids among the candidates that are open now (kept).
     public static func run(store: AutomationStore, state: TrackedState, readers: [Reader], days: Int, now: Date, dryRun: Bool,
                            transport: GraphQLTransport, running: ([SessionLink]) async -> Set<String> = { _ in [] }) async -> Outcome {
         let links = store.load().sessions
@@ -175,7 +181,7 @@ extension AutomationCLI {
             lines.append("Kept \(result.unknown.count) PullPing couldn't look up on GitHub (no account sees them, or GitHub didn't answer):")
             lines += result.unknown.map { "  \(ref($0))  \($0.sessionID.prefix(8))…" }
         }
-        if !result.running.isEmpty { lines.append("Kept \(result.running.count) whose session runs in Ghostex now: " + result.running.map(ref).joined(separator: ", ")) }
+        if !result.running.isEmpty { lines.append("Kept \(result.running.count) whose session is open now: " + result.running.map(ref).joined(separator: ", ")) }
         return (lines.joined(separator: "\n"), "", 0)
     }
 }

@@ -31,7 +31,7 @@ Words used below:
 - Poller → Store: automatic runs (`Store.handle` → `run(…, auto: true)`), queued runs and waiting runs (`Store.swift:465,537`).
 - User clicks: pop-up run buttons and the eye button (`NotificationPanel.swift:703-721`), the chevron/row/toolbar Handle with Agent menus (`HandlerMenu`, `MainView.swift:658-697`), the Run Automation menu (`MainView.swift:628-654`), Settings pickers.
 - Agents and coordinators via the CLI: `pullping run`, `session resume`, `handler run --dry-run`, `session set`, `rule/hook add|edit`, `automations focus` (`AutomationCLI`, `RunCLI`).
-- Ghostex (outside dependency): `projects --json`, `create-session` (prints `{session:{globalRef}}`), `focus <ref>`, `focus --agent-session-id … --if-running --json`, `sessions --json` (rows: `agentSessionId`, `status` running|sleep|unknown, …), `send-message`.
+- Ghostex (outside dependency, launcher only): `projects --json`, `create-session` (prints `{session:{globalRef}}`), `focus <ref>`, `focus --agent-session-id … --if-running` (show the window).
 
 **State**
 | State | Written by | Read by | Cleared by | Redirectable in tests |
@@ -57,11 +57,10 @@ Words used below:
 
 **Ghostex launch outcomes** (`AgentLauncher.swift:41-95`)
 - New session: `projects --json` → `create-session`; Show → `focus <globalRef>` (miss: note `" (not focused)"`); Keep → no focus, note `" (not shown)"`.
-- Resume with reuse on: Show asks `focus … --if-running --json`; Keep asks `sessions --json` (status-blind). Found → `send-message` only (note focused / running, a failed send is an error (F-4)). Not found → create-session.
-- Automatic run: never reuses (`plan.focusRunning = nil`, `Store.swift:1321`).
+- Resume: PullPing no longer sends a line to a session open in Ghostex; an open session gets events over the live connection (section N).
 
 **Invariants**
-- I1: an automatic run whose resolved focus is Keep issues no `ghostex focus` and no reuse lookup.
+- I1: an automatic run whose resolved focus is Keep issues no `ghostex focus`.
 - I2: a plain click Shows whatever the file says; only the eye button and the Open Without Showing items Keep.
 - I3: a custom command target always plans Show and never offers a Keep surface.
 - I4: a missing or unknown `focus` / `autoFocus` value never makes the file, its rules or its links unreadable.
@@ -75,7 +74,7 @@ Words used below:
 | `OpenFocusTests.testFileRoundTripAndOlderFiles` | minimal old file → keep; unknown `autoFocus` → keep; round trip of all three fields (lines 2–4) |
 | `OpenFocusTests.testSupportedLaunchers` | `OpenFocus.supported` false only for custom (line 1) |
 | `OpenFocusTests.testGhostexReuseAndCreatedSessionFollowTheChoice` | `found` reads `focused` on Show and the list on Keep; `focusCreated` nil on Keep (line 8) |
-| `LaunchPlannerTests.testOpenWithoutShowingLaunchLines` | `open -g` Terminal/iTerm2, Ghostty without `activate`, same Ghostex line, keep reuse = `sessions --json` + `send-message`, custom forced Show (line 7) |
+| `LaunchPlannerTests.testOpenWithoutShowingLaunchLines` | `open -g` Terminal/iTerm2, Ghostty without `activate`, same Ghostex line, custom forced Show (line 7) |
 | `AutomationCLITests.testFocusFlags` | `--focus show|keep|default` on rule add/edit, `rule show`, `automations focus [show]`, status suffix when show, `focus default` refused for the setting, `session set` keep/relink/default, `session show` (line 16) |
 | `AutomationCLITests.testRunAndResumeFocusDefaults` | `run` follows rule focus and `--focus`; `session resume` link nil → keep (setting at its default), link show, `--focus keep`; the focus reaches the Ghostex check; dry run default Show with a Show link; dry-run text line (lines 10, 16) |
 | `ScenarioTests.testMenuWithALinkedSession` / `testMenuWithoutASession` | `HandlerMenuModel` Open Without Showing section for linked / none / earlier, default target only, none for a custom default (line 13) |
@@ -144,14 +143,6 @@ Which choice (Show or Keep) a run gets from the file, its links, its rule and th
 ### L — Launch plans and the Ghostex contract
 What a Keep plan asks for, and the Ghostex facts the fake runner imitates.
 
-#### L-01 | P0 | unit | GUARD | Open Without Showing looks for a running session only where reuse is on, and drafts only with a prompt
-- Given: a Ghostex target with `reuseRunning = false`, and one with `reuseRunning = true`; a rule resuming session `sid-1`.
-- When: `LaunchPlanner.plan(…, target:, prompt:, focus: .keep)` for (reuse off, prompt on), (reuse on, prompt off), (reuse on, prompt on, agent codex).
-- Then: reuse off → `focusRunning == nil`, `reuseSessionID == nil`, `draftLine == nil`; reuse on, prompt off → `focusRunning == ["sessions","--json"]`, `draftLine == nil`; codex → `focusRunning == ["sessions","--json"]`, `reuseSessionID == "sid-1"`.
-- Discriminates: `reuseRunning` on vs off and `prompt` on vs off: a plan that ignored either sets the wrong field.
-- Evidence: `LaunchPlanner.swift:251-255`; line 7 (existing test covers only reuse on + prompt on).
-- Status when built: GUARD.
-
 #### L-02 | P1 | manual | CONTRACT | Ghostex create-session leaves the front app alone; ghostex focus brings the session forward
 - Given: Ghostex 13.6 or later running behind another app (e.g. TextEdit frontmost); a scratch project.
 - When: in Terminal: `ghostex create-session qa-probe --start --project-id <scratch id> --cwd /tmp --input 'echo hi'`; wait 3 s; then `ghostex focus <globalRef it printed>`.
@@ -159,14 +150,6 @@ What a Keep plan asks for, and the Ghostex facts the fake runner imitates.
 - And: close the scratch session afterwards.
 - Evidence: the change's premise (Ghostex starts sessions off-screen, never activates for CLI calls); forensics §2b: 0 activation events across ~131 launches, but the log records only "held" activations.
 - Why manual: needs the real Ghostex and the real screen; run only with the owner's OK.
-
-#### L-03 | P1 | manual | CONTRACT | Ghostex sessions --json reports agentSessionId and status for every session; send-message to a sleeping session is answered
-- Given: Ghostex with at least one running and one sleeping agent session.
-- When: `ghostex sessions --json | jq '.sessions[0] | keys, ([.sessions[].status] | unique)'` (read-only; print keys and status values, never titles); then, on a scratch sleeping session the owner picks, `ghostex send-message <agentSessionId> 'PullPing QA probe: reply ok'`.
-- Then: rows carry `title, globalRef, zmxName, projectName, projectPath, projectId, status, agentName, agentSessionId`; `status` ∈ {running, sleep, unknown}; record whether the sleeping session wakes and answers the message (the fact PD-2 needs).
-- Evidence: forensics live shape check (45 rows: running 22, sleep 21, unknown 2); the fake runner's `sessions --json` uses these keys (G-02, G-03).
-- Why manual: real Ghostex state; the second step writes to a real session.
-
 
 #### L-04 | P1 | manual | CONTRACT | Open Without Showing in Terminal, iTerm2 or Ghostty does not take the keyboard from another app; when that app is in front, the claim says so
 - Given: owner's OK; Terminal (then iTerm2, then Ghostty) frontmost with the owner typing in window 1; a script that runs `sleep 30`.
@@ -187,31 +170,6 @@ What PullPing sends to Ghostex for Show and Keep (`AgentLauncher`, through the f
 - Evidence: forensics C1 (~127 auto/handler Ghostex launches since 0.7.0, 34 on the busiest day); `AgentLauncher.swift:91-95`.
 - Was: the base ran `ghostex focus <globalRef>` after every create-session, Keep or not.
 
-#### G-02 | P0 | it | GUARD | A Keep resume only looks and sends its line; a Show resume focuses then sends; no running session starts a new one
-- Given: a resume plan for session `X` with reuse on and a prompt; fake `sessions --json` → one row (all 9 keys) with `agentSessionId = X`, `status = "running"`; fake `focus … --if-running --json` → `{"focused":true}`; `send-message` exit 0.
-- When: `AgentLauncher` runs the plan with Keep, then with Show, then with Keep against `{"ok":true,"sessions":[]}`.
-- Then: Keep → calls `ghostex sessions --json`, `ghostex send-message X "PullPing: … Read <prompt path> …"`, nothing else; note `" (sent to running session, not shown)"`.
-- And: Show → `ghostex focus --agent-session-id X --agent claude --if-running --json`, then the same `send-message`; note `" (focused running session)"`.
-- And: Keep with an empty list → `projects --json` and `create-session`, no `focus`, no `send-message`; note `" (not shown)"`.
-- Discriminates: listed vs not listed, and Keep vs Show on the same Ghostex state.
-- Evidence: `AgentLauncher.swift:41-45,98-110`; `GhostexSessions.found` (`LaunchPlanner.swift:84-87`); lines 8–9.
-
-#### G-03 | P0 | unit | DECISION | A sleeping Ghostex session counts as PD-2 says for a Keep resume
-- Given: `sessions --json` with one row for `X` (all 9 keys), `status = "sleep"`; a Keep plan with `reuseSessionID = X`.
-- When: `GhostexSessions.found(json, plan:)` and `GhostexSessions.running(json, sessionID: X)`.
-- Then: both true (PD-2 default A: listed = running, the session gets the `send-message`).
-- And: the same row with `status = "running"` → true; no row for `X` → false (setup, outside any wrapper).
-- Discriminates: the `status` value: option B (sleeping = not running) turns only the sleep fixture false.
-- Evidence: forensics S1 (live: 21 of 45 sessions sleep; `running` ignores `status`, `LaunchPlanner.swift:78-81`); no field failure count (Keep did not exist in the field).
-- PD: PD-2. Status when built: DECISION.
-
-#### G-04 | P1 | it | GUARD | session resume's Ghostex check only looks on Keep and focuses only on Show
-- Given: fake `sessions --json` lists `X`; fake `focus --agent-session-id X … --if-running --json` → `{"focused":false,"reason":"notRunning"}`.
-- When: `AgentLauncher.focusRunning(sessionID: X, agent: .claude, focus:)` with Keep, then Show.
-- Then: Keep → exactly one call `ghostex sessions --json`, returns true; Show → exactly one call `ghostex focus --agent-session-id X --agent claude --if-running --json`, returns false.
-- Discriminates: the fake answers differ per command, so a Keep that asked `focus` (or a Show that read the list) returns the other value.
-- Evidence: `AgentLauncher.swift:115-119`, called by `RunCLI.swift:12-13`; line 9.
-
 #### G-05 | P2 | it | GUARD | A Ghostex that does not answer is reported as not answering, not as having no project
 - Given: fake `projects --json` exits 1 (or times out).
 - When: `AgentLauncher` runs a Ghostex new-session plan.
@@ -230,28 +188,6 @@ What PullPing sends to Ghostex for Show and Keep (`AgentLauncher`, through the f
 - Evidence: fix-plan F-2 (proposed G-NEW1).
 - Status when built: GUARD (landed with F-2).
 
-#### G-07 | P1 | it | GUARD | A resume whose prompt line was not sent never claims it was sent
-- Given: a Show resume (the fake's `focus --if-running` answers focused); `send-message` exits 1; `--json`.
-- When: the `RunCLI` focused path composed through the real `AgentLauncher.draft` and `finishRun`.
-- Then: exit 1; the JSON has `ok == false` and `detail` = the launcher's error; nothing says "sent it a line"; the run record is `ok == false`.
-- Evidence: fix-plan F-4 (proposed G-NEW2); check A F-4 REAL.
-- Status when built: GUARD (landed with F-4).
-
-#### G-08 | P1 | it | GUARD | A failed send to a running Ghostex session is a failed run
-- Given: FakeRunner lists the session in `sessions --json` (Keep) or answers `focus --if-running` focused (Show), and `send-message` exits non-zero.
-- When: `AgentLauncher.run(_:runsDir:runner:)` (the launcher's body, fake runner) on a resume plan with a prompt; also a `send-message` that times out.
-- Then: `error` is "Couldn't send the prompt to the running session in Ghostex (prompt not sent)", note empty; the last call is `send-message`; no `create-session`; only the prompt file is written.
-- Discriminates: send-message exit 0 vs 1 — the old code returned `error == nil` with a "(prompt not sent)" note.
-- Evidence: check A F-4 TEST TOO NARROW / M-2 (proposed G-NEW1); PD-2 UNSOUND unless a failed send counts as failure.
-- Status when built: GUARD (landed with F-4).
-
-#### G-09 | P1 | it | GUARD | A reuse check Ghostex does not answer starts no second session
-- Given: FakeRunner answers the reuse check (`sessions --json` for Keep, `focus … --if-running` for Show) with a timeout, exit 1 and no output, or exit 1 and an error object; then `focus` with exit 3 and `"reason":"notRunning"`.
-- When: `AgentLauncher.run(_:runsDir:runner:)` on a resume plan.
-- Then: no answer → the check runs twice, no `create-session`, the error says Ghostex did not answer; exit 3 `notRunning` → `create-session` runs.
-- Discriminates: exit 1 vs exit 3 — reading the status alone either starts a duplicate or blocks every resume of a closed session.
-- Evidence: 0.14.0 QA round 1 follow-up; Ghostex `focus_smart_session_command` (exit 3 only for "no live owner").
-- Status when built: GUARD (landed with the fix).
 ### S — App runs
 Automatic vs clicked runs in the app, and the Keep twins of the pop-up's buttons (`Store`, captured plans).
 
@@ -272,21 +208,13 @@ Automatic vs clicked runs in the app, and the Keep twins of the pop-up's buttons
 - Evidence: `Store.swift:1249,1274` (`focus: auto ? nil : focus`); Intent "Clicks default to Show"; line 10.
 - Status when built: GUARD.
 
-#### S-03 | P0 | it | GUARD | An automatic run never reuses a running session; a Keep click looks for it
-- Given: a hook pinned to codex session `thread-1`, Ghostex target with `reuseRunning = true`, `autoFocus = .keep`.
-- When: `store.run(hook, prID:, event: nil, auto: true)`, then `store.run(hook, prID:, event: nil, focus: .keep)`.
-- Then: automatic → captured plan `focusRunning == nil`; Keep click → `focusRunning == ["sessions","--json"]`, `reuseSessionID == "thread-1"`.
-- Discriminates: same hook and file, automatic vs clicked.
-- Evidence: `Store.swift:1321`; Intent decision "auto runs never reuse a running Ghostex session"; line 10.
-- Status when built: GUARD.
-
-#### S-04 | P0 | it | GUARD | A pop-up offer gets a Keep twin unless it is Go to Session, a background run or a custom command
-- Given: one pull request with five ask-mode offers: rule on a Ghostex target, rule on a Terminal target, a background rule, a rule on a custom-command target, and the Ghostex rule again as a live match (its session runs).
+#### S-04 | P0 | it | GUARD | A pop-up offer gets a Keep twin unless it is a background run or a custom command
+- Given: one pull request with four ask-mode offers: a rule on a Ghostex target, on a Terminal target, a background rule and a rule on a custom-command target.
 - When: the offer actions are built (H4 builder, no panel shown).
-- Then: `quiet != nil` for the Ghostex and Terminal offers; `quiet == nil` for background, custom and live (title "Go to Session").
+- Then: titles "Run Ghostex rule", "Run Terminal rule", "Review in Background", "Run Custom rule"; `quiet != nil` for the first two, `quiet == nil` for the last two.
 - And: calling the Ghostex offer's `quiet` → captured plan `focus == .keep`; its `run` → `.show`.
 - Discriminates: each offer differs from the Ghostex one in one property.
-- Evidence: `Store.swift:641-648`; lines 1 and 11.
+- Evidence: `Store.offerActions`; lines 1 and 11.
 - Status when built: GUARD.
 
 #### S-05 | P0 | it | GUARD | Handle with Agent buttons get Keep twins only when the default target can open without showing
@@ -298,28 +226,38 @@ Automatic vs clicked runs in the app, and the Keep twins of the pop-up's buttons
 - Status when built: GUARD.
 
 
-#### S-06 | P1 | it | GUARD | A run whose prompt could not reach its running session is recorded as failed and does not use up the run cap
-- Given: Store whose launcher (H2 seam) is the real `AgentLauncher.run` on a fake runner that lists the linked session and fails `send-message`; a rule with maxRunsPerPR 1; a Keep click.
-- When: the run starts, then a second Keep click more than 1 s later (a new event id).
-- Then: both RunRecords have `ok == false`; the failure sink fired for each; the second run was not blocked by the cap (two `send-message` calls).
-- Evidence: check A F-4 TEST TOO NARROW (proposed S-NEW1).
-- Status when built: GUARD (landed with F-4; guards the Store side of G-08).
-
 #### S-07 | P1 | unit | GUARD | A failed run on an event never stops that event's waiting run from starting
-- Given: a waiting run for event e whose session has closed, and a failed RunRecord (ok=false) for e (a Go to Session click whose send failed).
+- Given: a waiting run for event e whose session has closed, and a failed RunRecord (ok=false) for e (a click that failed).
 - When: `AutomationMatcher.resume`, then `blocked` for e (manual).
 - Then: the waiting run is in `start`; `blocked` returns nil; a failed `manual:<ts>` record still blocks the same id; an ok record for e still blocks.
 - Discriminates: ok=false vs ok=true record for e — the wrong gate drops the waiting run on a failed record.
 - Evidence: check B M-1 (P1), `AutomationMatcher.swift:61,135`.
 - Status when built: GUARD (landed with F-6). Was: a failed record for the event blocked its waiting run forever; the gate now blocks only on an ok record or a `manual:` id.
 
-#### S-08 | P1 | it | GUARD | An automatic run waits when Ghostex does not say whether its session runs
-- Given: an auto rule on a Ghostex target that resumes the linked session; the Store's Ghostex check answers nil, true, then false.
-- When: `Store.startAutomatic`.
-- Then: nil and true → nothing starts, the run is in `waitingRuns` (nil is `unsure`, not `live`: no Go to Session); false → it starts, nothing waits.
-- Discriminates: nil vs false — the old check read nil as "not running" and started a second copy.
-- Evidence: 0.14.0 QA round 1 follow-up.
-- Status when built: GUARD (landed with the fix).
+#### S-10 | P1 | it | GUARD | A reminder offers the waiting run and says what it waits for
+- Given: a linked rule with a run waiting for the cooldown.
+- When: the buttons are built for a reminder, and for the event itself.
+- Then: the reminder gets "Run Resume rule" and the line "Waiting to run Resume rule: it ran on this pull request a few minutes ago"; the event gets no button.
+- Status when built: GUARD.
+
+#### S-11 | P1 | it | GUARD | A re-review rule with no linked session starts a new one and links it
+- Given: a rule for the linked session with My review "commented", no link.
+- When: `startAutomatic` for a review request.
+- Then: one captured plan; the pull request is linked with the plan's folder.
+- Status when built: GUARD.
+
+#### S-12 | P1 | it | GUARD | A push to a stack starts one run for all its pull requests
+- Given: two stacked pull requests, both matched.
+- When: the matches are held, then the stack is released.
+- Then: one plan whose prompt starts "PullPing (stack):" and names both heads; both pull requests end up linked to the same session.
+- Status when built: GUARD.
+
+#### S-13 | P1 | it | GUARD | A linked stack resumes its session once
+- Given: two stacked pull requests linked to one Claude session.
+- When: the stack is released.
+- Then: one plan, both links still on that session.
+- Status when built: GUARD.
+
 ### U — Buttons, menus and Settings
 The eye button, the menus' Open Without Showing items, and the Settings pickers.
 
@@ -368,19 +306,10 @@ What `pullping` prints for the new choice, and the docs that tell agents about i
 
 #### C-01 | P0 | unit | GUARD | A Keep resume says the session is open in Ghostex and not shown
 - Given: a `session resume` request on Ghostex for session `1a2b3c4d-…` (handoff).
-- When: `finishRun` with note `+ GhostexSessions.runningNote` (prompt on), then prompt off, then with `+ GhostexSessions.notShownNote`.
-- Then: "claude 1a2b3c4d… is open in Ghostex, not shown; sent it a line pointing at the prompt." / "… is open in Ghostex, not shown." / "Resumed claude 1a2b3c4d… on octo-org/widgets #12 in Ghostex (…)."; the run record detail ends with the note.
-- Discriminates: `runningNote` vs `focusedNote` vs `notShownNote`: three different sentences (the Show one is already covered).
-- Evidence: `AutomationCLI.swift:1112-1121`; forensics G3 (`is open in` has no test); line 16.
-- Status when built: GUARD.
-
-#### C-02 | P1 | it | GUARD | A resume whose line did not reach the session fails and does not claim it was sent
-- Given: a Keep resume whose session the fake lists in `sessions --json`; `send-message` exits 1.
-- When: the `RunCLI` focused path composed in `LauncherQATests`: `focusRunning`, `AgentLauncher.draft`, then `finishRun(error: launched.error)`.
-- Then: status 1; neither stdout nor stderr says "sent it a line"; stderr says the prompt was not sent; the run record is `ok == false`.
-- Discriminates: `send-message` exit 1 through the real `draft` (old code: exit 0 and "sent it a line"). The `Show` twin with `--json` is G-07; the success wording stays C-01.
-- Evidence: `AgentLauncher.swift:109` appends `" (prompt not sent)"` with `error: nil`; `AutomationCLI.swift:1112-1117` picks the text by note and adds "sent it a line" whenever there is a prompt; forensics S2.
-- Was: "… not shown; sent it a line pointing at the prompt." with exit 0; `draft` now returns an error for a failed send (F-4).
+- When: `finishRun` with note `GhostexSessions.notShownNote`.
+- Then: "Resumed claude 1a2b3c4d… on octo-org/widgets #12 in Ghostex (…)."; the one run record's detail ends with the note.
+- Discriminates: a Keep note that never reaches the record fails the second assertion.
+- Evidence: `AutomationCLI.finishRun`; line 16. PullPing no longer sends a line to a session open in Ghostex, so the two "is open in Ghostex" sentences are gone.
 - Status when built: GUARD.
 
 #### C-03 | P0 | unit | GUARD | --focus default is refused where nothing falls back, and a dry run stands for a click
@@ -401,19 +330,54 @@ What `pullping` prints for the new choice, and the docs that tell agents about i
 
 
 #### C-05 | P1 | unit | GUARD | The pullping skill doc names the focus choice and its commands
-- Given: `docs/claude-skill/pullping/SKILL.md`.
+- Given: `plugin/pullping/skills/pullping/SKILL.md`.
 - When: read.
 - Then: it names `--focus show|keep` (rule/hook/session set) and `pullping automations focus`, says a resume opens without showing, and does not claim a link's choice wins over its rule's (only when a run resumes that session).
 - Was: 0 focus hits in the file (F-1 added the "How it opens" bullet and the resume sentence).
 - Evidence: check A F-1 TEST TOO NARROW (proposed C-NEW1).
 - Status when built: GUARD (lands with F-1).
+### N — Live connection
+Pushing an event into an open session, resuming a closed one, and saying so when neither works. Batch not built yet as scenario tests.
+
+#### N-01 | P0 | unit | DEFERRED | Every row of the routing table and of the after-push table picks one action
+- How: `DeliveryTests` fixtures: push, resume, wait, ring once more, take back, give up; the event id is stable and a second try differs.
+- Status when built: GUARD.
+
+#### N-02 | P0 | unit | DEFERRED | An open conversation is never resumed, and a closed one only after a second look
+- How: a session open without a registration waits; a session that is gone is looked at twice, 10 s apart; two events never start two resumes.
+- Status when built: GUARD.
+
+#### N-03 | P0 | unit | DEFERRED | The live folder delivers an event once, into the conversation it was written for
+- How: `LiveTests`: push, take, take back, a dead process's registry removed, one listener per agent, an id like `../x` refused.
+- Status when built: GUARD.
+
+#### N-04 | P0 | unit | DEFERRED | The five hooks register, hand over at a turn end and protect an open question
+- How: `LiveHookTests`: hook JSON in, registry and output out; every hook exits 0.
+- Status when built: GUARD.
+
+#### N-05 | P0 | live | DEFERRED | A real session gets events idle, working, after an interrupt, with a question open and after a resume
+- How: `Tests/e2e/run.sh`: a private pseudo-terminal session with the plugin and a scratch live folder.
+- Status when built: GUARD.
+
+#### N-06 | P1 | live | DEFERRED | With the listener stopped the turn end hands the event over; after /clear the old conversation's event stays out
+- How: `Tests/e2e/run.sh`.
+- Status when built: GUARD.
+
+#### N-07 | P0 | manual | DEFERRED | Each notice shows the session's name, folder and id and its buttons do what they say
+- How: steps on the owner's Mac: a session without the plugin, a resume that fails, Handle with Another Session.
+- Status when built: GUARD.
+
+#### N-08 | P1 | manual | DEFERRED | `setup install --claude` installs the plugin from the app bundle and `live test` prints delivered
+- How: steps on the owner's Mac.
+- Status when built: GUARD.
+
 ## 3. Harness
 Smallest first. Every seam keeps production behaviour unchanged: the production call sites pass today's values.
 
 - **H0 qa.sh environment.** `run_tests` exports `PULLPING_AUTOMATIONS=$QA_SANDBOX/automations.json` and `PULLPING_STATE=$QA_SANDBOX/state.json`, so anything that still derives a path from them lands in the sandbox. `SCRUB_RE` adds `PULLPING_DEMO`, `RENDER_REVIEW`, `CLAUDE_CODE_SESSION_ID`, `GHOSTEX_*`, `ZMX_*` (plus the gates `grep -rhoE 'environment\["[A-Z_]+"\]' Sources Tests` finds).
 - **H1 AgentLauncher runner seam (B1).** Split `AgentLauncher.run(_:)`, `draft(_:environment:)`, `focusRunning(sessionID:agent:focus:)` and the private `ghostex(_:environment:)` so each has an internal form that takes `runsDir: URL` and `runner:` as required parameters (no defaults); the existing static entry points call them with `AgentLauncher.runsDir` and the real Process runner. The runner gets (arguments after `/bin/zsh`, cwd, environment, capture stdout?) and returns (exit status or nil for timeout/not started, stdout data, stderr text).
   - Fake runner (test helper): records each call's arguments; answers by the `ghostex` subcommand in the argv (`projects`, `sessions`, `focus`, `send-message`) or, for the launch line (`-lc <line>`), by whether the line starts with `ghostex create-session`; canned stdout + exit status per command; never spawns anything, so no real `ghostex`, login shell, Terminal, iTerm2 or Ghostty can run.
-  - Its `sessions --json` rows carry the nine keys Ghostex prints (L-03): `title, globalRef, zmxName, projectName, projectPath, projectId, status, agentName, agentSessionId`, fake values only.
+  - Its `sessions --json` rows carry the nine keys Ghostex prints: `title, globalRef, zmxName, projectName, projectPath, projectId, status, agentName, agentSessionId`, fake values only.
   - Each test passes `sandbox/runs` as `runsDir` and asserts nothing was written outside it.
   - Why not a fake `ghostex` on PATH: `zsh -lc` reads the login profile and can resolve the real `ghostex`; a launch line spawns a terminal; `removeOldRuns()` deletes in the real runs dir when `PULLPING_AUTOMATIONS` is unset.
 - **H2 Store launcher + installed seam (B2).** Two internal `@ObservationIgnored` Store properties: `launcher: (LaunchPlan) async -> (error: String?, note: String)` (default `AgentLauncher.launch`) and `installed: (Launcher) -> Bool` (default `{ $0.isInstalled }`); `Store.launch` uses them (`Store.swift:1316,1329`). Tests capture the `LaunchPlan`, return a canned success, and wait (≤ 5 s) for the run record in the memory `AutomationStore`. The success path's `NotificationPanels.shared.setRun(.starting/.running)` and its later `dismissRun` open nothing without a panel on screen (`model(showing:)` is nil, `NotificationPanel.swift:162-165,329-351`).
@@ -426,7 +390,6 @@ Smallest first. Every seam keeps production behaviour unchanged: the production 
 | PD | Question | Options | Recommended default (tests assert this) | Scenarios |
 |----|----------|---------|------------------------------------------|-----------|
 | PD-1 | How do automatic runs open when neither their session, rule nor hook chose? | A Open & Show (before this change) / B Open Without Showing (`autoFocus` default keep) | B: field data shows the change cures a real failure: 127 Ghostex launch records since 0.7.0 (131 in all), each a create-session that the code followed with `ghostex focus` (34 automatic runs on the busiest day, 12-16), 5 of 5 installed rules are auto + Ghostex (forensics C1). Caveat: no record measured the window coming forward; the evidence is the code plus the reported complaint. Common case: clicks still Show. | R-01 |
-| PD-2 | A Keep resume finds its session listed but sleeping in Ghostex: what happens? | A send it the line only, as for a running one (branch) / B treat sleeping as not running: start it with create-session `--resume` / C wake it first, then send | A: no field data (Keep did not exist in the field; 21 of 45 live sessions sleep, failure count 0). Open question: does `send-message` wake a sleeping session (L-03)? If not, B or C. | G-03 |
 | PD-3 | How does `pullping session resume` open when neither `--focus` nor the link chose? | A Open & Show (before this change) / B `link.focus ?? autoFocus`, i.e. Keep by default (branch) | B (lead decision): agents call `session resume` mostly from runs nobody clicked (the handler prompt's hand-off), the same chain PD-1's data covers (forensics C1: 127 launches, 5 of 5 rules auto + Ghostex); a click never goes through this command. Open question to the owner: A if an agent's hand-off should come to the front. | R-04 |
 
 ## 5. Batches
@@ -434,16 +397,16 @@ Each batch is one implementer run and one local commit; `qa.sh` is green after e
 
 | Batch | IDs | Files | Harness |
 |---|---|---|---|
-| B1 | G-01, G-02, G-04 | `Sources/PullPing/AgentLauncher.swift` (seam); `Tests/PullPingScreenshotTests/LauncherQATests.swift` (new, `@testable import PullPing`), fake runner helper; `QACase.swift` copied into `Tests/PullPingScreenshotTests/` and `Tests/PullPingCoreTests/` | H0, H1 |
-| B2 | S-01, S-02, S-03, S-04, S-05, U-01, U-02, U-03, G-05, C-04 | `Sources/PullPing/Store.swift`, `Sources/PullPing/MainView.swift` (seams); `Tests/PullPingScreenshotTests/StoreFocusQATests.swift`, `ButtonsQATests.swift` (new); G-05 into `LauncherQATests.swift` | H2, H3, H4 |
-| B3 | R-01, R-02, R-03, R-04, R-05, L-01, G-03, C-01, C-02, C-03, U-04 | `Tests/PullPingCoreTests/FocusQATests.swift` (C-02 moved to `Tests/PullPingScreenshotTests/LauncherQATests.swift` with F-4) (new; reuses `AutomationCLITests`/`LaunchPlannerTests` helpers where they are reachable, else its own temp store); U-04: extend `test_renderOpenFocusReview` with the ask/background rule editors, render into the evidence folder | none new (U-04 uses `RENDER_REVIEW`) |
-| Outside batches | L-02, L-03, U-05 (`manual`) | steps in the bodies | run by a person on the owner's Mac, with the owner's OK |
+| B1 | G-01 | `Sources/PullPing/AgentLauncher.swift` (seam); `Tests/PullPingScreenshotTests/LauncherQATests.swift` (new, `@testable import PullPing`), fake runner helper; `QACase.swift` copied into `Tests/PullPingScreenshotTests/` and `Tests/PullPingCoreTests/` | H0, H1 |
+| B2 | S-01, S-02, S-04, S-05, U-01, U-02, U-03, G-05, C-04 | `Sources/PullPing/Store.swift`, `Sources/PullPing/MainView.swift` (seams); `Tests/PullPingScreenshotTests/StoreFocusQATests.swift`, `ButtonsQATests.swift` (new); G-05 into `LauncherQATests.swift` | H2, H3, H4 |
+| B3 | R-01, R-02, R-03, R-04, R-05, C-01, C-03, U-04 | `Tests/PullPingCoreTests/FocusQATests.swift` (new; reuses `AutomationCLITests`/`LaunchPlannerTests` helpers where they are reachable, else its own temp store); U-04: extend `test_renderOpenFocusReview` with the ask/background rule editors, render into the evidence folder | none new (U-04 uses `RENDER_REVIEW`) |
+| Outside batches | L-02, L-04, U-05 (`manual`) | steps in the bodies | run by a person on the owner's Mac, with the owner's OK |
+| Later | S-10, S-11, S-12, S-13 | `Tests/PullPingScreenshotTests/StoreFocusQATests.swift` | H2, H3 |
+| Connection (not built) | N-01, N-02, N-03, N-04, N-05, N-06, N-07, N-08 | `Tests/PullPingCoreTests/{Delivery,Live,LiveHook}Tests.swift` (exist, without scenario IDs), `Tests/e2e/` | temporary live folder |
 
-Counts: 27 scenarios; P0 21, P1 5, P2 1. Status (as built): GUARD 18 (U-04 `agent`, U-05 `manual` among them), DECISION 3 (PD-1..3), XFAIL-S 3, XFAIL-C 1, CONTRACT 2 (`manual`). Layers: unit 13, it 10, agent 1, manual 3.
+Counts: 37 scenarios; priority: P0 23, P1 12, P2 2. Labels: CONTRACT 2, DECISION 2, DEFERRED 8, GUARD 25. Layers: agent 1, it 12, live 2, manual 5, unit 17.
 
 ## Not covered
 - **C2 (pre-existing): `create-session` refused when PullPing launches from inside an agent session** ("Only your own devices can supply a raw launch plan…"; 4 run records 12-12..12-15). Cause suspected only: `LaunchPlanner.launchEnvironment` (`LaunchPlanner.swift:150-153`) keeps `GHOSTEX_*` / `ZMX_*`; removing them is an open owner decision. It matters more now because `session resume` may default to Keep (PD-3), but it needs a real Ghostex to reproduce. Next round: a PD on the allowlist plus a `unit` check of `launchEnvironment`.
-- **S3 (pre-existing): a failed or slow reuse check is read as "not running"** (`AgentLauncher.swift:43`), so a resume can start a second copy on an open transcript. Keep makes the check `sessions --json`. No field hit: automatic runs skip reuse.
 - **S4: Keep on a not-running Ghostty, Terminal, iTerm2 or Ghostex may still bring the app forward** (Ghostty keep only drops `activate`, `LaunchPlanner.swift:233-235`). Field: Ghostty 2 runs, Terminal/iTerm2 0. Launch strings are covered by `testOpenWithoutShowingLaunchLines`.
 - **Queued and waiting runs start as automatic** (`Store.swift:465,537` → `run(…, auto: true)` → `launch(focus: nil)`). Checked by code reading; driving them needs `Store.handle`, which shows panels.
-- **Ghostex `focus --if-running` on a sleeping session** (the Show side of PD-2): unknown; L-03 records the Keep side only.

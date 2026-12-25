@@ -105,8 +105,8 @@ final class LimitNoticeTests: StoreQACase {
         assertNoFailures()
     }
 
-    /// The push waits while the review's session works; the session gone and nothing posted, its rule runs again once.
-    func testAPushDuringTheFirstReviewWaitsForItsSession() async {
+    /// The push waits for the first review; nothing posted 30 minutes later, its rule runs again once.
+    func testAPushDuringTheFirstReviewWaitsThirtyMinutes() async {
         let review = rule("Review")
         var again = rule("Re-review", linked: true)
         (again.kinds, again.myReview) = ([.newCommits], .notApproved)
@@ -121,19 +121,16 @@ final class LimitNoticeTests: StoreQACase {
             (p.headOID, p.myReview, p.roles, p.isDraft, p.state) = ("b2", nil, [.reviewRequested], false, .open)
             state.prs[Self.prID] = p
         }
-        var state = SessionState.busy(.working)
-        store.sessionStates = { ids in Dictionary(uniqueKeysWithValues: ids.map { ($0, state) }) }
         let push = PREvent(id: "head:b2", prID: Self.prID, kind: .newCommits, actor: "alice", at: Date(), summary: "", url: nil, isOwn: false)
         func poll(_ events: [PREvent] = []) async { await store.handle(PollReport(results: [:], events: events, startedAt: Date(), finishedAt: Date(), offline: false)) }
         await poll([push])
         await poll()
         XCTAssertEqual(store.automationStore.load().queuedRuns.map(\.event.id), ["head:b2"])
-        XCTAssertNil(store.automationStore.load().queuedRuns.first?.idleSince)
-        state = .closed
-        await poll()
-        XCTAssertNotNil(store.automationStore.load().queuedRuns.first?.idleSince)
+        XCTAssertNotNil(store.automationStore.load().queuedRuns.first?.headsUp)
         XCTAssertEqual(captured.plans.count, 0)
-        store.mutateAutomationFile { $0.queuedRuns[0].idleSince = Date(timeIntervalSinceNow: -200) }
+        store.mutateAutomationFile {
+            ($0.queuedRuns[0].firstReview, $0.queuedRuns[0].headsUp) = (Date(timeIntervalSinceNow: -1900), Date(timeIntervalSinceNow: -1850))
+        }
         let plans = await capture(store) { Task { await poll() } }
         XCTAssertEqual(plans.count, 1)
         await poll()
@@ -169,102 +166,6 @@ final class LimitNoticeTests: StoreQACase {
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(store.activity.compactMap(\.error).filter { $0.contains("missed earlier") }, ["missed earlier, starting now"])
         assertNoFailures()
-    }
-
-    // MARK: Close the session when done
-
-    /// Only what an automatic run opened is watched: a rule that says so, or a hand-off whatever its rule says; never a click.
-    func testWhichRunsAreClosed() async throws {
-        // Resuming a Claude link needs its transcript; a throwaway config dir holds one.
-        let config = sandbox.appendingPathComponent("claude")
-        try FileManager.default.createDirectory(at: config.appendingPathComponent("projects/p"), withIntermediateDirectories: true)
-        try Data().write(to: config.appendingPathComponent("projects/p/thread-1.jsonl"))
-        let before = getenv("CLAUDE_CONFIG_DIR").map { String(cString: $0) }
-        setenv("CLAUDE_CONFIG_DIR", config.path, 1)
-        defer { if let before { setenv("CLAUDE_CONFIG_DIR", before, 1) } else { unsetenv("CLAUDE_CONFIG_DIR") } }
-        for (label, auto, close, handOff, watched) in [("automatic, on", true, true, false, true), ("automatic, off", true, false, false, false), ("a click", false, true, false, false),
-                                                       ("a hand-off, off", true, false, true, true), ("a hand-off, on", true, true, true, true)] {
-            var a = rule("Review", linked: handOff)
-            (a.agent, a.closesWhenDone) = (.claude, close)
-            var old = SessionLink(pr: PRRef(repo: "x/y", number: 1), agent: .claude, sessionID: "thread-1", cwd: "/tmp", setAt: Date(), source: "qa", by: "")
-            let store = makeStore { $0.automations = [a] }
-            (old.pr, old.cwd) = (PRRef(repo: pr(store).repo, number: pr(store).number), work.path)
-            if handOff { store.mutateAutomationFile { $0.setLink(old) } }
-            let log = captured
-            store.launcher = { plan in log.plans.append(plan); return (nil, Self.note, "S1:P1:G1") }
-            let plans = await capture(store) { store.run(a, prID: Self.prID, event: report(store, "rr").events[0], auto: auto, handOff: handOff ? Peer(name: "old") : nil) }
-            let opened = store.automationStore.load().openedSessions
-            XCTAssertEqual(opened.map(\.ref), watched ? ["S1:P1:G1"] : [], label)
-            XCTAssertEqual(opened.map(\.handOff), watched ? [handOff && !close] : [], label)
-            XCTAssertEqual(plans.first?.script.contains("exit 0"), watched, label)
-            XCTAssertEqual(plans.first?.promptText.contains("close this session yourself"), auto && close, label)
-            XCTAssertEqual(plans.first?.promptText.contains("PullPing: nobody is watching this session."), auto && close, label)
-            if handOff { XCTAssertTrue(plans.first?.promptText.contains("close this session: the last command of your turn is `ghostex kill") == true, label) }
-        }
-        assertNoFailures()
-    }
-
-    func testClosedSessionsLeaveTheListAndAStuckOneGivesOneNotice() async {
-        let a = rule("Review")
-        let store = makeStore { file in
-            file.automations = [a]
-            file.openedSessions = ["done", "asks", "typed", "gone", "busy", "dead"].map { OpenedSession(ref: $0, automationID: a.id, prID: Self.prID, at: Date(), handOff: false) }
-        }
-        var notices: [(title: String, text: String, actions: [PanelAction])] = []
-        store.limitSink = { notices.append(($0, $1, $2)) }
-        var asked: [String] = []
-        store.sessionCloser = { opened, _ in
-            asked = opened.map(\.ref)
-            return opened.map { o in
-                switch o.ref {
-                case "done": .close
-                case "asks": .asks("permission prompt")
-                case "typed": .leave("you wrote in it")
-                case "gone": .gone
-                case "dead": o.noAgentSince == nil ? .wait(SessionClose.noAgent) : .stopped
-                default: .wait("its agent is working")
-                }
-            }
-        }
-        await store.closeSessions()
-        XCTAssertEqual(store.automationStore.load().openedSessions.map(\.ref), ["asks", "busy", "dead"])
-        XCTAssertNotNil(store.automationStore.load().openedSessions.last?.noAgentSince)
-        await store.closeSessions()
-        await store.closeSessions()
-        XCTAssertEqual(asked, ["asks", "busy", "dead"])
-        XCTAssertEqual(notices.map(\.title), ["Review waits for you", "Review stopped"], "one each")
-        XCTAssertTrue(notices[0].text.contains("its session waits on you (permission prompt) and stays open"), notices[0].text)
-        XCTAssertEqual(notices[0].actions.map(\.title), ["Go to Session"])
-        store.activityLog.flush()
-        try? await Task.sleep(for: .milliseconds(50))
-        let lines = store.activity.compactMap(\.error).filter { $0.contains("session") || $0.contains("agent") }
-        XCTAssertTrue(lines.contains("session closed: its agent was done") && lines.contains("session left open: you wrote in it"), "\(lines)")
-        store.sessionCloser = { _, _ in nil }
-        await store.closeSessions()
-        XCTAssertEqual(store.automationStore.load().openedSessions.count, 3, "Ghostex gave no answer")
-    }
-
-    /// The real look with a fake `ghostex`, a registry entry and a transcript: closes one, and not the one with a draft.
-    func testTheLookClosesOnlyTheFinishedOne() throws {
-        let home = sandbox.appendingPathComponent("home"), sessions = home.appendingPathComponent(".claude/sessions")
-        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
-        let start = Date(timeIntervalSinceNow: -3600), stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-        let transcript = sandbox.appendingPathComponent("t.jsonl")
-        try Data(#"{"type":"user","timestamp":"\#(start.addingTimeInterval(5).formatted(stamp))","origin":{"kind":"human"},"message":{"content":"go"}}"#.utf8).write(to: transcript)
-        try Data(#"{"pid":\#(getpid()),"sessionId":"a1","status":"idle","statusUpdatedAt":\#((Date().timeIntervalSince1970 - 900) * 1000)}"#.utf8).write(to: sessions.appendingPathComponent("1.json"))
-        let rows = #"{"ok":true,"sessions":[{"globalRef":"S1:P1:G1","agentSessionId":"a1","agentSessionPath":"\#(transcript.path)","lifecycleState":"running","pendingQuestionCount":0,"lastActiveAt":"\#(Date(timeIntervalSinceNow: -900).formatted(stamp))"}]}"#
-        let line = String(repeating: "─", count: 40), opened = [OpenedSession(ref: "S1:P1:G1", automationID: UUID(), prID: "P", at: start, handOff: false)]
-        for (box, closes) in [("", true), ("half typed", false)] {
-            var calls: [[String]] = []
-            let verdicts = AgentLauncher.closeFinished(opened, linked: [:], environment: ["HOME": home.path], runner: { arguments, _, _, _ in
-                let args = Array(arguments.dropFirst(3))
-                calls.append(args)
-                let out = args.first == "sessions" ? rows : args.first == "read-text" ? "\(line)\n❯ \(box)\n\(line)\n  footer" : #"{"ok":true,"status":"closed"}"#
-                return AgentLauncher.Run(status: 0, stdout: Data(out.utf8))
-            }, now: Date())
-            XCTAssertEqual(verdicts, [closes ? .close : .wait("text is in its input box")])
-            XCTAssertEqual(calls.filter { $0.first == "agents" }, closes ? [["agents", "close", "S1:P1:G1"]] : [])
-        }
     }
 
     func testAStackRunRecordsEachPullRequestsHead() async {

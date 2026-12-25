@@ -4,12 +4,127 @@ import Foundation
 /// compiled in, so the copy an agent reads is the one signed with this build; `docs/agent-setup.md` is the same text on
 /// GitHub (`AgentSetupTests` keeps the two equal and checks every command in it).
 public enum AgentSetup {
+    // MARK: Claude Code plugin (`setup install | uninstall --claude`)
+
+    /// Runs the user's `claude` with these arguments.
+    public typealias Claude = (_ arguments: [String]) -> (status: Int32, output: String)
+
+    static let pluginID = "pullping@pullping"
+
+    /// The plugin inside the app, found from the real binary (`pullping` is a symlink to it); nil in a development build.
+    public static func bundledPlugin(executable: URL? = Bundle.main.executableURL) -> String? {
+        guard let contents = executable?.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent() else { return nil }
+        let folder = contents.appendingPathComponent("Resources/claude-plugin")
+        return FileManager.default.fileExists(atPath: folder.appendingPathComponent(".claude-plugin/marketplace.json").path) ? folder.path : nil
+    }
+
+    /// What `--print` shows.
+    public static func pluginCommands(install: Bool, folder: String) -> String {
+        let commands = install
+            ? [["plugin", "marketplace", "add", folder], ["plugin", "install", pluginID, "--scope", "user"]]
+            : [["plugin", "uninstall", pluginID], ["plugin", "marketplace", "remove", "pullping"]]
+        let text = commands.map(line).joined(separator: "\n")
+        return install ? text + "\n# installed already: claude plugin marketplace update pullping && claude plugin update \(pluginID)" : text
+    }
+
+    private static func line(_ arguments: [String]) -> String {
+        (["claude"] + arguments.map { $0.contains("/") || $0.contains(" ") ? LaunchPlanner.shellQuote($0) : $0 }).joined(separator: " ")
+    }
+
+    /// Installs, updates or removes the plugin, going by what `claude` lists now. Returns the commands that changed something.
+    public static func plugin(install: Bool, folder: String, claude: Claude) throws -> [String] {
+        var ran: [String] = []
+        @discardableResult func call(_ arguments: [String], change: Bool = true) throws -> String {
+            let result = claude(arguments)
+            guard result.status == 0 else {
+                throw AutomationCLI.Failure(message: "`\(line(arguments))` failed (\(result.status)): \(result.output.suffix(600))")
+            }
+            if change { ran.append(line(arguments)) }
+            return result.output
+        }
+        func list(_ arguments: [String]) throws -> [[String: Any]] {
+            let output = try call(arguments + ["--json"], change: false)
+            // A shell's start-up files may print before the JSON.
+            let json = output.range(of: #"(?m)^\["#, options: .regularExpression).map { String(output[$0.lowerBound...]) } ?? output
+            guard let entries = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]] else {
+                throw AutomationCLI.Failure(message: "can't read the output of `\(line(arguments + ["--json"]))`")
+            }
+            return entries
+        }
+        func installed() throws -> Bool {
+            try list(["plugin", "list"]).contains { $0["id"] as? String == pluginID && $0["scope"] as? String == "user" }
+        }
+        let market = try list(["plugin", "marketplace", "list"]).first { $0["name"] as? String == "pullping" }
+        if !install {
+            if try installed() { try call(["plugin", "uninstall", pluginID]) }
+            if market != nil { try call(["plugin", "marketplace", "remove", "pullping"]) }
+            return ran
+        }
+        // The app was moved: the marketplace still reads the old folder (removing it drops its plugin too).
+        let moved = market.map { ($0["path"] as? String).map { URL(fileURLWithPath: $0).standardized.path } != URL(fileURLWithPath: folder).standardized.path } ?? false
+        if moved { try call(["plugin", "marketplace", "remove", "pullping"]) }
+        try call(market == nil || moved ? ["plugin", "marketplace", "add", folder] : ["plugin", "marketplace", "update", "pullping"])
+        try call(try installed() ? ["plugin", "update", pluginID] : ["plugin", "install", pluginID, "--scope", "user"])
+        return ran
+    }
+
+    /// `claude` through the user's login shell, so their PATH applies; `+m` keeps zsh away from the terminal's job control.
+    public static func shellClaude(environment: [String: String], timeout: TimeInterval = 120) -> Claude {
+        { arguments in
+            let base = FileManager.default.temporaryDirectory.appendingPathComponent("pullping-claude-\(UUID().uuidString)")
+            let out = base.appendingPathExtension("out"), err = base.appendingPathExtension("err")
+            defer { for file in [out, err] { try? FileManager.default.removeItem(at: file) } }
+            for file in [out, err] { _ = FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            process.arguments = ["-il", "+m", "-c", "claude \"$@\"", "claude"] + arguments
+            process.environment = environment
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = try? FileHandle(forWritingTo: out)
+            process.standardError = try? FileHandle(forWritingTo: err)
+            let done = DispatchSemaphore(value: 0)
+            process.terminationHandler = { _ in done.signal() }
+            do { try process.run() } catch { return (127, error.localizedDescription) }
+            if done.wait(timeout: .now() + timeout) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                done.wait()
+            }
+            let output = (try? String(contentsOf: out, encoding: .utf8)) ?? ""
+            let status = process.terminationStatus
+            return (status, status == 0 ? output : output + ((try? String(contentsOf: err, encoding: .utf8)) ?? ""))
+        }
+    }
+
+    // MARK: Plugin state (`setup status`)
+
+    /// The running sessions; none without a live folder.
+    static func liveAgents(env: [String: String]) -> [LiveAgent] {
+        guard let folder = env["PULLPING_LIVE_DIR"] ?? env["HOME"].map({ $0 + "/Library/Application Support/PullPing/live" }),
+              FileManager.default.fileExists(atPath: folder) else { return [] }
+        return Live.agents(in: Live.directory(env: env))
+    }
+
+    /// How many running sessions loaded the plugin, which versions, and whether one is older than the app.
+    public static func pluginState(_ agents: [LiveAgent], app: String) -> (sessions: Int, versions: [String], older: Bool) {
+        let loaded = agents.compactMap(\.pluginVersion)
+        let versions = Set(loaded).sorted { $0.compare($1, options: .numeric) == .orderedAscending }
+        return (loaded.count, versions, !app.isEmpty && versions.contains { $0.compare(app, options: .numeric) == .orderedAscending })
+    }
+
+    public static func pluginLine(_ agents: [LiveAgent], app: String) -> String {
+        let (sessions, versions, older) = pluginState(agents, app: app)
+        if sessions == 0 { return "Claude Code plugin: no running session has it loaded (pullping setup install --claude)" }
+        let base = "Claude Code plugin: \(versions.joined(separator: ", ")) loaded in \(sessions) session\(sessions == 1 ? "" : "s")"
+        return older ? base + " · older than the app (\(app)): run pullping setup install --claude, then restart those sessions" : base
+    }
+
     /// Pasted into Claude Code or Codex: it points at the installed guide, never at a web page.
     public static let prompt = """
         Set up PullPing agent automations with me. Run `pullping setup guide` (the app itself:
         /Applications/PullPing.app/Contents/MacOS/PullPing setup guide), read all of it, then follow it step by step:
-        ask me each question, apply my answers with the pullping commands it lists, and verify at the end. Do not turn on
-        anything that runs automatically, reads my agent history or posts to GitHub unless I say yes to that exact question.
+        ask me each question, apply my answers with the pullping commands it lists, and verify at the end. It includes the
+        Claude Code plugin that keeps a live connection to PullPing. Do not turn on anything that runs automatically, reads
+        my agent history or posts to GitHub unless I say yes to that exact question.
         """
 
     public static let guide = #"""
@@ -18,7 +133,7 @@ public enum AgentSetup {
 You are an AI coding agent (Claude Code, Codex or another) setting up PullPing's agent automations together with the
 user. PullPing is a macOS menu-bar app that tracks GitHub pull requests. Its `pullping` command changes the same
 settings as Settings → Automations, and the app picks every change up within 30 seconds. Follow this guide step by
-step, from step 0 to step 10.
+step, from step 0 to step 11.
 
 ## Rules
 
@@ -69,13 +184,12 @@ Check: `pullping handler show` lists the agent and the command.
 
 Run `pullping launchers --json`. Offer only the entries with `"installed": true`, plus "another terminal" (custom).
 Ask: "Where should agent sessions open? You can keep up to 5 places; the first is the default, used by the
-notification buttons. (default: <the default today>)". For Ghostex also ask: "When the session is already running in
-Ghostex, focus it instead of starting a second copy? (default: yes)". For another terminal ask for its launch line:
-it must run `{script}`, and `{cwd}` and `{title}` are available (each inserted already quoted).
+notification buttons. (default: <the default today>)". For another terminal ask for its launch
+line: it must run `{script}`, and `{cwd}` and `{title}` are available (each inserted already quoted).
 
 ```bash
 pullping targets list
-pullping targets add ghostex --launcher ghostex --reuse on --by "<your agent> setup"
+pullping targets add ghostex --launcher ghostex --by "<your agent> setup"
 pullping targets add terminal --launcher terminal --by "<your agent> setup"
 pullping targets add iterm --launcher custom --custom-command 'open -a iTerm {script}' --name iTerm --by "<your agent> setup"
 pullping targets default <id>        # the place the user picked as the default
@@ -141,6 +255,9 @@ one? I would add one line to <the file below>. (default: yes)". Show the exact l
   that id from inside a Codex session (an environment variable); otherwise skip this question for Codex.
 
 On a yes, append the line with your own file tools (never rewrite the file), then read it back to the user.
+Without the PullPing plugin (step 6) add `--name "<the session's name>"` to that line, so PullPing can say which
+session it is.
+
 Links of finished pull requests clean themselves up (14 days after merge or close; `pullping session prune --dry-run` lists them now).
 
 Then ask: "May PullPing look through your agent history (Claude Code and Codex transcripts on this Mac) to find an
@@ -150,15 +267,49 @@ earlier session for a pull request that has none linked? It reads them on your M
 pullping handler set --find-sessions on --by "<your agent> setup"
 ```
 
-## Step 6: prompts
+## Step 6: live connection
+
+With it, a new event reaches a session that is already open, at once. Without it, PullPing resumes sessions that are
+not running, and an event for an open session waits until that session closes.
+
+For Claude Code ask: "Install the PullPing plugin for Claude Code? It comes inside the app and adds a listener, a few
+hooks and a skill. (default: yes)". Show what it runs, then install:
+
+```bash
+pullping setup install --claude --print
+pullping setup install --claude
+pullping setup uninstall --claude          # to remove it later
+```
+
+Run the install again after PullPing updates. A new session connects by itself; restart (or resume) a running one.
+
+Then ask: "Let Claude Code run `pullping live` commands without asking you each time? (default: no)". Only on a yes,
+add `Bash(pullping live:*)` to `permissions.allow` in `~/.claude/settings.json` with your own file tools. With Claude Code's
+sandbox in strict mode, `pullping live show` also needs `~/Library/Application Support/PullPing/live` in
+`sandbox.filesystem.allowWrite`.
+
+In a session that has the plugin, check the connection:
+
+```bash
+pullping live status
+pullping live test                          # a test event arrives in this session within seconds
+```
+
+Without the plugin (another agent, or a user who declined it): an agent that is told when a background command ends can
+run `pullping live listen --once` in the background and start it again after each event. Codex gets no live events:
+they wait until its session closes.
+
+## Step 7: prompts
 
 Run `pullping prompts list` and show it. Explain: a click sends the agent a prompt. Its `{task}` line becomes the task
 text of the scenario, what the pull request needs from the user (a review, changes requested, CI failed, …). The
 built-in texts explain and propose, then wait for the user's OK.
 
 For each scenario ask: "Keep the built-in task for <label>, or tell me how you want it (a review checklist, a
-language, how far the agent may go)? (default: keep)". The last row, `resume`, is not a task: it is the `{resume_note}`
-sentence a resumed session gets; ask about it once the same way. For a change, write the new text and pass it on stdin:
+language, how far the agent may go)? (default: keep)". The last rows are not tasks but notes: `resume`
+(`{resume_note}`) heads the prompt of the session that worked on the pull request before, `sessionLife`
+(`{session_life_note}`) says when a session stays open or ends, and `takeOver` heads the prompt of a session that replaces
+one PullPing could not reach. Ask about them once the same way. For a change, write the new text and pass it on stdin:
 
 ```bash
 pullping prompts set <scenario> --file - <<'EOF'
@@ -180,7 +331,7 @@ pullping handler set --prompt-file - --by "<your agent> setup" <<'EOF'
 EOF
 ```
 
-## Step 7: optional rules
+## Step 8: optional rules
 
 A rule starts the agent on an event without a click on the notification's Handle with Agent button; in ask mode it
 adds a Run button instead. Propose at most three, all in ask mode, for example:
@@ -196,7 +347,7 @@ without asking me each time? Anyone who can comment on these pull requests can t
 
 Check: `pullping rule list`.
 
-## Step 8: background runs (optional)
+## Step 9: background runs (optional)
 
 A background run starts Claude Code without a terminal on one pull request: Review in Background drafts a review,
 Summarize writes a summary. Background runs need Claude Code for now: PullPing refuses one with Codex as the agent, so
@@ -243,7 +394,7 @@ Check: `pullping background status` and `pullping rule list`. To show the user w
 request someone else opened and run `pullping background run review --pr <url | owner/repo#number> --dry-run`: it
 prints the agent's command line and prompt and starts nothing.
 
-## Step 9: verify
+## Step 10: verify
 
 Ask the user for a pull request that PullPing tracks (a URL or `owner/repo#number`) and run:
 
@@ -255,7 +406,7 @@ It prints the working directory, where the session opens, the scenario and the w
 it and ask: "Does this read right?". Then ask the user to do one real test in PullPing: right-click that pull request
 → Handle with Agent. Do not start it yourself.
 
-## Step 10: done
+## Step 11: done
 
 Show what changed (the commands you ran) and how to undo it: `pullping automations off` turns every automation off,
 `pullping background off` background runs;

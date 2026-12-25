@@ -20,8 +20,6 @@ public struct RunRequest: Sendable {
     public var note = ""
     /// `session resume`: Handle with Agent's Resume Session from the shell.
     public var handoff = false
-    /// `session resume` focused the session open in Ghostex: the run only writes the prompt and sends the draft line.
-    public var focused = false
     /// Where it opens (`AutomationFile.target(for:picked:)`); nil = the automation's own app.
     public var target: LaunchTarget? = nil
     /// false: Resume Without Prompt (`--no-prompt`).
@@ -33,6 +31,8 @@ public struct RunRequest: Sendable {
     public var resumeNote: String? = nil
     /// Open & Show or Open Without Showing (`--focus`; default `AutomationFile.focus`, the setting an automatic run would use).
     public var focus = OpenFocus.show
+    /// The session was open and got the event over its live connection: nothing was started.
+    public var delivered = false
 }
 
 public enum AutomationCLI {
@@ -48,10 +48,11 @@ public enum AutomationCLI {
         within 30 seconds.
 
         Commands:
-          setup guide|prompt|status                   Let your agent set all of this up with you: setup guide.
+          setup guide|prompt|status|install|uninstall  Let your agent set all of this up with you: setup guide.
           rule add|edit|show|list|enable|disable|rm   Rules: act on events across your pull requests.
           hook add|edit|show|list|enable|disable|rm   Hooks: follow up on one pull request or issue.
           session set|show|list|rm|find|resume|prune  The agent session linked to a pull request (Resume Session).
+          live status|show|test|listen                The live connection to an agent session that is open.
           handler show|set|on|off|run                 The Handle with Agent button on notifications.
           targets list|add|edit|default|rm            Open With: where agent sessions open; the first is the default.
           prompts list|show|set|reset                 The task text of each scenario (review, CI failed, …) and the resume note.
@@ -126,19 +127,16 @@ public enum AutomationCLI {
                                               or open it without showing (keep: its app does not come forward); default: the
                                               linked session's choice, else pullping automations focus. A click picks it
                                               on its button. A custom command target always opens as its line says
-          --close-when-done | --no-close-when-done
-                                              automatic runs: tell the agent to close its session when it has finished, and
-                                              in Ghostex close it once Claude Code has been idle for 10 minutes with no
-                                              question, background work, draft or prompt of yours in it; it can be resumed.
-                                              Claude Code can't ask questions in these runs (it starts without that
-                                              tool): what needs you goes in its final report. Default: stays open
           --json                              print the saved automation as JSON
 
         Prompt placeholders: {pr_url} {pr_number} {repo} {repo_owner} {repo_name} {repo_dir} {repo_root} {main_dir}
         {worktree_dir} {is_issue} {head_sha} {event} {event_label} {account} {session_id} {cwd} {automation}. Text
         written by others on GitHub (cleaned, shortened; never in --cwd): {title} {author} {actor} {summary} {branch}.
         Prompt only: {task} the scenario's task text (pullping prompts; a prompt without it is used exactly as
-        written), {scenario} {scenario_label}, {resume_note} (a sentence on a resume, else empty; pullping prompts set resume), {event_url} (the
+        written), {scenario} {scenario_label}, {resume_note} (a sentence on a resume, else empty; pullping prompts set resume),
+        {session_life_note} (what to do when a round ends; pullping prompts set sessionLife), {lost_session_name}
+        {lost_session_id} {lost_agent} {lost_session_dir} {lost_reason} {lost_transcript} (only when a new session takes
+        over; else empty), {event_url} (the
         comment or review, else {pr_url}), {reviewed_sha} (the commit of your last review).
         {repo_dir}: the clone of the repository, found by its git remote under the repository folders (pullping
         automations folders, 3 levels deep; pullping automations repos overrides it), else the first <folder>/<repo
@@ -274,7 +272,7 @@ public enum AutomationCLI {
 
         Commands:
           set     --pr <url | owner/repo#n> --session <id> [--agent claude|codex] [--cwd <dir>] [--focus show|keep|default]
-                  [--by <text>] [--quiet] [--json]
+                  [--name <text>] [--by <text>] [--quiet] [--json]
           show    --pr <ref> [--json]
           list    [--json]
           rm      --pr <ref>
@@ -291,6 +289,7 @@ public enum AutomationCLI {
           --focus            show or keep: whether an automatic run that resumes this session brings it to the front;
                              default (or leaving it out on a new link): the rule's choice. Relinking the same session
                              without --focus keeps its choice
+          --name <text>      the session's name, at most 80 characters; with the PullPing plugin it fills itself
           --by <text>        who linked it; default $CLAUDE_CODE_SESSION_ID
           --quiet            print nothing on success
 
@@ -302,7 +301,7 @@ public enum AutomationCLI {
 
         prune: drops the links of pull requests and issues merged or closed at least --older-than days ago (default:
         settings sessionCleanupDays, 14), looking up on GitHub, with your PullPing accounts, the ones PullPing no longer
-        tracks. One no account can look up stays and is listed, as is one whose session runs in Ghostex now.
+        tracks. One no account can look up stays and is listed, as is one whose session is open now.
         --dry-run only lists. The app does the same once a day (settings sessionCleanup, on by default).
 
         find: which local session last worked on the pull request. Searches your Claude Code transcripts
@@ -313,16 +312,16 @@ public enum AutomationCLI {
         none. --exclude: your own session (default $CLAUDE_CODE_SESSION_ID). --link links the best one (not a mere
         mention) with source found. Reads only; nothing leaves your Mac. Runs whatever Look for earlier sessions says.
 
-        resume: Resume Session from the shell. Starts Handle with Agent on the linked session, like the button:
-        needs Run Automations and Handle with Agent on, a linked session whose transcript still exists, and
-        PullPing tracking the pull request. Refuses a session whose transcript changed in the last 2 minutes (open
-        in another terminal; --force starts it anyway; with Ghostex, one open there is focused instead and a line
-        pointing at the prompt is sent to it; exit 1 when that line could not be sent), the calling session itself (even with --force) and a second
-        hand-off on the pull request within a minute. --prompt replaces the handler's prompt for this run;
+        resume: Resume Session from the shell. Hands Handle with Agent's task to the linked session, like the button:
+        a session that is open and connected gets it at once, one that is not running is resumed after a second look
+        (10 seconds), and one that is open without a live connection is never started twice: "unreachable", exit 1.
+        Needs Run Automations and Handle with Agent on, a linked session whose transcript still exists, and PullPing
+        tracking the pull request. Refuses the calling session itself and a second hand-off on the pull request
+        within a minute. --force does nothing any more. --prompt replaces the handler's prompt for this run;
         --no-prompt resumes it with no prompt at all (Resume Without Prompt); --target opens it with another Open
         With target than the default (pullping targets); --scenario picks the task text (pullping prompts; default:
         what the pull request needs from you now); --focus show brings the session to the front, keep opens it without
-        showing (one open in Ghostex then only gets the line; default: the link's choice, else pullping automations
+        showing (default: the link's choice, else pullping automations
         focus); --by (default $CLAUDE_CODE_SESSION_ID) is shown in Recent Runs.
         After a hand-off, say "handed off to session <id>" and stop: never keep editing the same worktree.
 
@@ -369,15 +368,14 @@ public enum AutomationCLI {
 
     public static let targetsHelp = """
         Usage: pullping targets list [--json]
-               pullping targets add <id> --launcher <id> [--name <text>] [--custom-command <line>] [--reuse on|off] [--first] [--json]
-               pullping targets edit <id> [--name <text>] [--launcher <id>] [--custom-command <line>] [--reuse on|off] [--json]
+               pullping targets add <id> --launcher <id> [--name <text>] [--custom-command <line>] [--first] [--json]
+               pullping targets edit <id> [--name <text>] [--launcher <id>] [--custom-command <line>] [--json]
                pullping targets default <id>
                pullping targets rm <id>
 
         Open With (Settings → Automations): where agent sessions open, at most \(LaunchTarget.maxCount). The first one is the
         default: notification buttons, pullping session resume and rules without --target use it; the pull request's
-        menu offers every one. Terminal, iTerm2 and Ghostty always open a new window; Ghostex can focus a session that
-        already runs there instead of starting a second copy.
+        menu offers every one.
 
         Options:
           <id>                       a-z, 0-9 and -, at most 32 characters; what rules (--target) and menus refer to
@@ -385,7 +383,7 @@ public enum AutomationCLI {
           --name <text>              the menu title, at most 40 characters; default the app's name
           --custom-command <line>    custom only: the launch line; placeholders, inserted already quoted: {script} {cwd}
                                      {title} {prompt_file} {agent_command}
-          --reuse on|off             Ghostex only: focus the session when it already runs there; default on
+          --reuse on|off             from older versions: accepted and ignored
           --first                    add it as the default
           --by <text>                who wrote it, shown in Settings; default $CLAUDE_CODE_SESSION_ID
 
@@ -402,21 +400,30 @@ public enum AutomationCLI {
         of the run's scenario: what the pull request needs from you (a review, changes requested, CI failed, …). The
         built-in texts explain and propose, then wait for your OK; set replaces one with yours (at most
         \(Scenario.maxTaskLength) characters; the frame keeps the safety line), reset goes back to the built-in. Task texts
-        take the prompt placeholders too. `resume` is the {resume_note} sentence, which only a resumed session gets.
+        take the prompt placeholders too. Three are notes, not tasks: `resume` is the {resume_note} sentence, which only a
+        resumed session gets; `sessionLife` is {session_life_note}, what a session does when a round ends; `takeOver`
+        takes the {resume_note} place in a Handle with Another Session run, and may use {lost_session_name}
+        {lost_session_id} {lost_agent} {lost_session_dir} {lost_reason} {lost_transcript}.
 
         Scenarios:
         \(Scenario.allCases.map { "  " + $0.rawValue.padding(toLength: 18, withPad: " ", startingAt: 0) + $0.label }.joined(separator: "\n"))
           resume            Resume note
+          sessionLife       Session life note
+          takeOver          Take-over note
         """
 
     public static let setupHelp = """
         Usage: pullping setup guide | prompt | status [--json]
+               pullping setup install | uninstall --claude [--print]
 
         guide: the setup guide for an agent (Claude Code, Codex) that configures PullPing's agent automations with you:
         the questions to ask, the pullping commands for each answer, and how to verify. The copy that matches this
         version of PullPing (also docs/agent-setup.md on GitHub).
         prompt: the text to paste into your agent to start it (Settings → Automations → Copy Setup Prompt).
         status: what is set today, in one snapshot.
+        install: adds (or, run again after an update, updates) the Claude Code plugin that ships inside the app, with your
+        own `claude`. It keeps a live connection, so events reach sessions that are already open. uninstall removes it.
+        --print shows the commands and runs nothing.
         """
 
     public static let backgroundHelp = """
@@ -461,10 +468,11 @@ public enum AutomationCLI {
     private static let helps = ["rule": ruleHelp, "hook": hookHelp, "run": runHelp, "runs": runsHelp, "automations": automationsHelp,
                                 "session": sessionHelp, "handler": handlerHelp, "activity": activityHelp, "targets": targetsHelp,
                                 "prompts": promptsHelp, "setup": setupHelp, "background": backgroundHelp, "drafts": draftsHelp,
-                                "settings": settingsHelp, "analytics": analyticsHelp, "accounts": accountsHelp, "pr": prHelp, "repos": reposHelp]
+                                "settings": settingsHelp, "analytics": analyticsHelp, "accounts": accountsHelp, "pr": prHelp, "repos": reposHelp,
+                                "live": LiveCLI.help]
 
     struct Usage: Error { let message: String }
-    struct Failure: Error { let message: String }
+    struct Failure: Error, LocalizedError { let message: String; var errorDescription: String? { message } }
     struct HelpRequested: Error {}
 
     /// The binary is both the app and `pullping`: a first argument without a leading `-` (or `--help`, `-h`), or `pullping` alone,
@@ -477,7 +485,7 @@ public enum AutomationCLI {
     private static let writeOptions: Set<String> = ["name", "on", "prompt", "prompt-file", "cwd", "scope", "repos", "actors", "my-review", "agent", "command",
                                                     "launcher", "custom-command", "repeat", "pr", "session", "expires", "by", "target", "background",
                                                     "focus"]
-    private static let writeFlags: Set<String> = ["ask", "auto", "enable", "disable", "close-when-done", "no-close-when-done", "json"]
+    private static let writeFlags: Set<String> = ["ask", "auto", "enable", "disable", "json"]
 
     /// `args` without the program name: `["rule", "add", …]`, `["runs"]` or `["--help"]`. `run` is `prepareRun` (the app launches).
     /// An unreadable file or a failed save is one stderr line and exit 1 whatever the command printed, also with `--quiet`.
@@ -504,6 +512,7 @@ public enum AutomationCLI {
             switch group {
             case "rule", "hook": return try automations(hook: group == "hook", command, rest, store: store, env: env, now: now, installed: installed)
             case "session": return try session(command, rest, store: store, env: env, now: now, state: state)
+            case "live": return try LiveCLI.run(Array(args.dropFirst()), store: store, env: env, now: now)
             case "handler": return (try handler(command, rest, store: store, env: env, now: now, installed: installed), "", 0)
             case "runs": return (try runs(Array(args.dropFirst()), store: store), "", 0)
             case "activity": return (try activity(Array(args.dropFirst()), env: env, now: now), "", 0)
@@ -580,7 +589,7 @@ public enum AutomationCLI {
         return PRRef(repo: repo, number: number)
     }
 
-    private static func ref(_ value: String?) throws -> PRRef? {
+    static func ref(_ value: String?) throws -> PRRef? {
         guard let value else { return nil }
         guard let ref = parseRef(value) else { throw Usage(message: "--pr: expected a pull request URL or owner/repo#number, got \(value)") }
         return ref
@@ -755,7 +764,7 @@ public enum AutomationCLI {
         if !hook, let session = values["session"], !["", Automation.linkedSession].contains(session) {
             throw Usage(message: "--session on a rule can only be linked (the pull request's linked session): a rule covers many pull requests")
         }
-        for (one, two) in [("ask", "auto"), ("enable", "disable"), ("close-when-done", "no-close-when-done")] where flags.contains(one) && flags.contains(two) {
+        for (one, two) in [("ask", "auto"), ("enable", "disable")] where flags.contains(one) && flags.contains(two) {
             throw Usage(message: "use --\(one) or --\(two), not both")
         }
         if let name = values["name"] { a.name = PromptTemplate.clean(name, max: 200) }
@@ -812,8 +821,6 @@ public enum AutomationCLI {
         if let raw = values["focus"] { a.focus = try focusChoice(raw, allowDefault: true) }
         if flags.contains("enable") { a.enabled = true }
         if flags.contains("disable") { a.enabled = false }
-        if flags.contains("close-when-done") { a.closesWhenDone = true }
-        if flags.contains("no-close-when-done") { a.closesWhenDone = false }
         func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         if blank(a.name) { throw Usage(message: "the name is empty") }
         if blank(a.prompt) { throw Usage(message: "the prompt is empty") }
@@ -926,7 +933,7 @@ public enum AutomationCLI {
             ("my review", a.myReview?.rawValue ?? "any"), ("mode", a.mode.rawValue), ("agent", a.agent.rawValue), ("command", a.agentCommand), ("target", a.target ?? "default"),
             ("launcher", a.launcher.rawValue), ("custom command", a.customCommand), ("cwd", a.workingDirectory), ("runs per PR", "\(a.maxRunsPerPR)"),
             ("pr", a.pr.map { "\($0.repo)#\($0.number)" } ?? ""), ("session", a.sessionID ?? ""), ("expires", a.expiresAt?.ISO8601Format() ?? ""),
-            ("focus", focus), ("close", a.closesWhenDone ? "when done" : "no"), ("source", a.source), ("by", a.by), ("created", a.createdAt.ISO8601Format()),
+            ("focus", focus), ("source", a.source), ("by", a.by), ("created", a.createdAt.ISO8601Format()),
         ]
         let rows = fields + (a.background.map { [("background", $0.rawValue)] } ?? []) + extra
         return (table(rows) + ["prompt:"] + a.prompt.split(separator: "\n", omittingEmptySubsequences: false).map { "  " + $0 }).joined(separator: "\n")
@@ -1017,12 +1024,9 @@ public enum AutomationCLI {
 
     /// `session resume` (args after it): the panel's Resume Session from the shell, as a handler run with the same gates and
     /// ledger, one line each, in this order: Run Automations, Handle with Agent, a link, a tracked pull request, the transcript,
-    /// no hand-off on this pull request in the last minute, not open elsewhere (changed < 2 min; `--force`). With Ghostex as the
-    /// handler's app, an open session is focused there (`focusRunning`, true = found; it only looks on Open Without Showing)
-    /// instead (`RunRequest.focused`). `--focus`: default the link's choice, else Settings' automatic-run default (agents hand off
+    /// no hand-off on this pull request in the last minute. Whether it is open is the router's business (`DeliveryDesk`). `--focus`: default the link's choice, else Settings' automatic-run default (agents hand off
     /// with this command, mostly from runs nobody clicked).
-    public static func prepareHandlerRun(_ args: [String], store: AutomationStore, state: TrackedState, env: [String: String], now: Date,
-                                         focusRunning: (SessionLink, OpenFocus) -> Bool = { _, _ in false }) throws -> RunRequest {
+    public static func prepareHandlerRun(_ args: [String], store: AutomationStore, state: TrackedState, env: [String: String], now: Date) throws -> RunRequest {
         let (parsed, flags, positional) = try parse(args, options: ["pr", "prompt", "prompt-file", "by", "target", "scenario", "focus"],
                                                     flags: ["force", "json", "no-prompt"])
         try noArguments(positional)
@@ -1039,28 +1043,19 @@ public enum AutomationCLI {
         guard let link = file.link(for: target.repo, number: target.number) else {
             throw Failure(message: "No session linked to \(target.repo) #\(target.number) (pullping session find --pr <url> --link)")
         }
-        // Never a hand-off to the caller itself, even with --force: that would be a second terminal on this very session.
+        // Never a hand-off to the caller itself: that would be a second terminal on this very session.
         if link.sessionID == env["CLAUDE_CODE_SESSION_ID"] { throw Failure(message: "Session \(link.sessionID.prefix(8))… is this session; continue here") }
         guard let pr = tracked(target, in: state) else {
             throw Failure(message: "PullPing is not tracking \(target.repo) #\(target.number) yet")
         }
         let transcript = SessionFinder.transcript(agent: link.agent, sessionID: link.sessionID, env: env)
         if transcript == nil, link.agent == .claude, !ClaudeSessions.projectDirectories(env: env).isEmpty { throw LaunchError.sessionGone(link.sessionID) }
-        let changed = transcript.flatMap { try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate] as? Date }
         // shortcut: a hand-off is a handler run labelled "(resume …)" (Store and finishRun both write it); a field on RunRecord if that label ever changes.
         if let last = file.runs.last(where: { $0.automationID == Automation.handlerID && $0.prID == pr.id && $0.ok && $0.label.contains(" (resume ") }),
            now.timeIntervalSince(last.at) < 60 {
             throw Failure(message: "Handed off \(max(0, Int(now.timeIntervalSince(last.at)))) s ago")
         }
-        var focused = false
-        let opens = file.target(for: file.handler, picked: values["target"]).target
         let focus = try values["focus"].flatMap { try focusChoice($0, allowDefault: false) } ?? link.focus ?? file.autoFocus
-        if !flags.contains("force"), let changed, now.timeIntervalSince(changed) < SessionFinder.openWithin {
-            guard opens.launcher == .ghostex, opens.reuseRunning, focusRunning(link, focus) else {
-                throw Failure(message: "Session \(link.sessionID.prefix(8))… appears to be open in another terminal (changed \(max(0, Int(now.timeIntervalSince(changed)))) s ago); continue there, or add --force")
-            }
-            focused = true
-        }
         var handler = file.handler
         handler.sessionID = Automation.linkedSession
         if let prompt = values["prompt"] { handler.prompt = prompt }
@@ -1069,7 +1064,7 @@ public enum AutomationCLI {
         let scenario = picked ?? Scenario.derive(events: [], pr: pr)
         return RunRequest(automation: resolved.automation, pr: pr, eventID: "manual:\(now.ISO8601Format())", dryRun: false, json: flags.contains("json"),
                           newSessionID: nil, folders: file.repoFolders, hints: [link.cwd], note: resolved.note + (by.isEmpty ? "" : " · by \(by)"), handoff: true,
-                          focused: focused, target: resolved.target, prompt: !flags.contains("no-prompt"), scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote,
+                          target: resolved.target, prompt: !flags.contains("no-prompt"), scenario: scenario, task: file.task(scenario), resumeNote: file.resumeNote,
                           focus: focus)
     }
 
@@ -1109,7 +1104,7 @@ public enum AutomationCLI {
     /// `error` nil = started, in `cwd`: a new Claude session (`request.newSessionID`) becomes the pull request's linked session.
     public static func finishRun(_ request: RunRequest, runID: String, error: String?, store: AutomationStore, now: Date,
                                  cwd: String? = nil) -> (output: String, error: String, status: Int32) {
-        let a = request.automation, pr = request.pr, detail = error ?? a.launcher.title + request.note
+        let a = request.automation, pr = request.pr, detail = error ?? (request.delivered ? "Live connection" : a.launcher.title) + request.note
         let name = runName(a, scenario: request.scenario, prompt: request.prompt)  // as the app records it
         store.mutate {
             $0.runs.append(RunRecord(automationID: a.id, prID: pr.id, eventID: request.eventID, at: now, ok: error == nil, detail: detail,
@@ -1120,12 +1115,8 @@ public enum AutomationCLI {
         }
         var object: [String: Any] = ["ok": error == nil, "runID": runID, "automation": a.id.uuidString, "pr": "\(pr.repo)#\(pr.number)", "detail": detail]
         if request.handoff { object["session"] = a.sessionID ?? "" }
-        let started = request.note.contains(GhostexSessions.runningNote)
-            ? "\(agentWord(a)) \((a.sessionID ?? "").prefix(8))… is open in \(a.launcher.title), not shown"
-                + (request.prompt ? "; sent it a line pointing at the prompt." : ".")
-            : request.note.contains(GhostexSessions.focusedNote)
-            ? "Focused \(agentWord(a)) \((a.sessionID ?? "").prefix(8))… in \(a.launcher.title)"
-                + (request.prompt ? "; sent it a line pointing at the prompt." : ".")
+        let started = request.delivered
+            ? "Sent to \(agentWord(a)) \((a.sessionID ?? "").prefix(8))…, which is open, for \(pr.repo) #\(pr.number)."
             : request.handoff
             ? "Resumed \(agentWord(a)) \((a.sessionID ?? "").prefix(8))… on \(pr.repo) #\(pr.number) in \(a.launcher.title) (\(tilde(cwd ?? a.workingDirectory, home: NSHomeDirectory())))."
             : "Started \(a.name) on \(pr.repo) #\(pr.number) in \(a.launcher.title)."
@@ -1342,7 +1333,7 @@ public enum AutomationCLI {
     private static func session(_ command: String, _ args: [String], store: AutomationStore, env: [String: String], now: Date,
                                 state: () -> TrackedState) throws -> (output: String, error: String, status: Int32) {
         let options: Set<String> = switch command {
-        case "set": ["pr", "session", "agent", "cwd", "by", "focus"]
+        case "set": ["pr", "session", "agent", "cwd", "by", "focus", "name"]
         case "find": ["pr", "days", "exclude", "by"]
         default: ["pr"]
         }
@@ -1365,10 +1356,12 @@ public enum AutomationCLI {
                 throw Failure(message: "not linked: this is a Ghostex coordinator session; link the thread that works on the pull request instead")
             }
             let agent: AgentKind = try values["agent"].map { try choice($0, "--agent") } ?? .claude
+            let live = Live.agent(holding: id, in: Live.directory(env: env))
             let found = values["cwd"] == nil && agent == .claude ? ClaudeSessions.launchDirectory(sessionID: id, env: env) : nil
-            let cwd = try directory(values["cwd"] ?? found ?? env["PWD"] ?? FileManager.default.currentDirectoryPath, hook: true, env: env)
+            let cwd = try directory(values["cwd"] ?? found ?? live.flatMap { $0.cwd.isEmpty ? nil : $0.cwd } ?? env["PWD"] ?? FileManager.default.currentDirectoryPath, hook: true, env: env)
             var link = SessionLink(pr: pr, agent: agent, sessionID: id, cwd: cwd, setAt: now, source: "cli",
                                    by: PromptTemplate.clean(values["by"] ?? env["CLAUDE_CODE_SESSION_ID"] ?? "", max: 64))
+            link.name = (values["name"] ?? live?.name).map { PromptTemplate.clean($0, max: 80) }.flatMap { $0.isEmpty ? nil : $0 }
             link.focus = try values["focus"].flatMap { try focusChoice($0, allowDefault: true) }
             // --focus default clears it; no --focus keeps the session's choice (`setLink`).
             link = store.mutate { file in
@@ -1384,15 +1377,17 @@ public enum AutomationCLI {
             if flags.contains("json") { return (try encode(link), "", 0) }
             return (table([("repo", link.pr.repo), ("number", "\(link.pr.number)"), ("agent", link.agent.rawValue), ("session", link.sessionID),
                            ("cwd", link.cwd), ("set", link.setAt.ISO8601Format()), ("source", link.source), ("by", link.by),
-                           ("focus", link.focus.map(focusWord) ?? "default")]).joined(separator: "\n"), "", 0)
+                           ("focus", link.focus.map(focusWord) ?? "default")] + (link.name.map { [("name", $0)] } ?? [])
+                          + [("state", DeliveryDesk.states([link], env: env, now: now)[link.sessionID] ?? "")]).joined(separator: "\n"), "", 0)
         case "list":
             let links = store.load().sessions.sorted { $0.setAt > $1.setAt }
             if flags.contains("json") { return (try encode(links), "", 0) }
             guard !links.isEmpty else { return ("No linked sessions.", "", 0) }
-            let home = env["HOME"] ?? NSHomeDirectory()
+            let home = env["HOME"] ?? NSHomeDirectory(), states = DeliveryDesk.states(links, env: env, now: now)
             return (links.map { link in
-                (["\(link.pr.repo) #\(link.pr.number)", link.agent.rawValue, "\(link.sessionID.prefix(8))…", tilde(link.cwd, home: home), stamp(link.setAt), link.source]
-                    + (link.focus.map { ["focus \($0.rawValue)"] } ?? [])).joined(separator: "  ")
+                (["\(link.pr.repo) #\(link.pr.number)", link.agent.rawValue, "\(link.sessionID.prefix(8))…", tilde(link.cwd, home: home), stamp(link.setAt), link.source,
+                  states[link.sessionID] ?? ""]
+                    + (link.name.map { ["\u{201C}\($0)\u{201D}"] } ?? []) + (link.focus.map { ["focus \($0.rawValue)"] } ?? [])).joined(separator: "  ")
             }.joined(separator: "\n"), "", 0)
         case "rm":
             let pr = try required()
@@ -1536,10 +1531,8 @@ public enum AutomationCLI {
                     guard t.launcher != .custom || !t.customCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         throw Usage(message: "--launcher custom needs --custom-command")
                     }
-                    if let reuse = values["reuse"] {
-                        guard ["on", "off"].contains(reuse) else { throw Usage(message: "--reuse must be on or off") }
-                        t.reuseRunning = reuse == "on"
-                    }
+                    // Accepted and ignored: released in older versions, so scripts still pass it.
+                    if let reuse = values["reuse"], !["on", "off"].contains(reuse) { throw Usage(message: "--reuse must be on or off") }
                     if let name = values["name"] { t.name = PromptTemplate.clean(name, max: 40) }
                     if t.name.isEmpty { t.name = t.launcher.title }
                     (t.source, t.by) = ("cli", by)
@@ -1579,10 +1572,12 @@ public enum AutomationCLI {
     /// `prompts list|show|set|reset`: Settings → Automations → Prompts.
     private static func prompts(_ command: String, _ args: [String], store: AutomationStore, env: [String: String]) throws -> String {
         let (values, flags, positional) = try parse(args, options: command == "set" ? ["text", "file"] : [], flags: ["json"])
-        // The scenarios' task texts, then `resume` ({resume_note}); all live in `scenarioPrompts`.
+        // The scenarios' task texts, then the notes (`AutomationFile.promptNotes`); all live in `scenarioPrompts`.
         typealias Entry = (key: String, label: String, builtIn: String)
-        let entries: [Entry] = Scenario.allCases.map { ($0.rawValue, $0.label, $0.builtIn) } + [(AutomationFile.resumeKey, "Resume note", Scenario.resumeNote)]
-        func text(_ e: Entry, _ file: AutomationFile) -> String { Scenario(rawValue: e.key).map(file.task) ?? file.resumeNote }
+        let entries: [Entry] = Scenario.allCases.map { ($0.rawValue, $0.label, $0.builtIn) } + AutomationFile.promptNotes.map { ($0.key, $0.label, $0.builtIn) }
+        func text(_ e: Entry, _ file: AutomationFile) -> String {
+            Scenario(rawValue: e.key).map(file.task) ?? AutomationFile.promptNotes.first { $0.key == e.key }.map(file.note) ?? e.builtIn
+        }
         func one() throws -> Entry {
             guard positional.count == 1 else { throw Usage(message: "\(command) takes one scenario (pullping prompts list)") }
             guard let e = entries.first(where: { $0.key == positional[0] }) else { throw Usage(message: "unknown scenario \(positional[0]) (pullping prompts list)") }
@@ -1626,12 +1621,24 @@ public enum AutomationCLI {
         }
     }
 
-    /// `setup guide|prompt|status`: the agent-guided setup (`AgentSetup`).
+    /// `setup guide|prompt|status|install|uninstall`: the agent-guided setup and the Claude Code plugin (`AgentSetup`).
     private static func setup(_ command: String, _ args: [String], store: AutomationStore, env: [String: String],
                               installed: (Launcher) -> Bool, version: String) throws -> String {
-        let (_, flags, positional) = try parse(args, options: [], flags: ["json"])
+        let change = command == "install" || command == "uninstall"
+        let (_, flags, positional) = try parse(args, options: [], flags: change ? ["claude", "print"] : ["json"])
         try noArguments(positional)
         switch command {
+        case "install", "uninstall":
+            let install = command == "install"
+            guard flags.contains("claude") else { throw Usage(message: "setup \(command) needs --claude (the only agent with a plugin)") }
+            let folder = AgentSetup.bundledPlugin()
+            guard folder != nil || !install else {
+                throw Failure(message: "no plugin inside this build: run the `pullping` of an installed or packaged PullPing.app")
+            }
+            if flags.contains("print") { return AgentSetup.pluginCommands(install: install, folder: folder ?? "") }
+            let ran = try AgentSetup.plugin(install: install, folder: folder ?? "", claude: AgentSetup.shellClaude(environment: env))
+            if !install { return ran.isEmpty ? "The plugin is not installed." : "Removed the PullPing plugin from Claude Code." }
+            return "Installed the PullPing plugin in Claude Code. New sessions connect by themselves; restart (or resume) running ones."
         case "guide": return AgentSetup.guide
         case "prompt": return AgentSetup.prompt
         case "status":
@@ -1641,6 +1648,7 @@ public enum AutomationCLI {
             let automatic = rules.filter { $0.enabled && $0.mode == .auto }
             let custom = Scenario.allCases.filter { file.task($0) != $0.builtIn }.map(\.rawValue)
                 + (file.resumeNote != Scenario.resumeNote ? [AutomationFile.resumeKey] : [])
+            let agents = AgentSetup.liveAgents(env: env), plugin = AgentSetup.pluginState(agents, app: version)
             let prompt = h.prompt == Automation.defaultHandlerPrompt ? "default" : h.prompt.contains("{task}") ? "custom" : "custom, no {task}"
             if flags.contains("json") {
                 let targets = (try? JSONSerialization.jsonObject(with: AutomationStore.encoder.encode(file.targets))) ?? []
@@ -1651,6 +1659,7 @@ public enum AutomationCLI {
                     "launchers": Launcher.allCases.filter(installed).map(\.rawValue),
                     "folders": ["roots": file.repoFolders.roots, "fallback": file.repoFolders.fallback, "clones": clones] as [String: Any],
                     "customPrompts": custom, "rules": rules.count, "hooks": file.automations.count - rules.count,
+                    "plugin": ["sessions": plugin.sessions, "versions": plugin.versions, "olderThanApp": plugin.older] as [String: Any],
                     "automaticRules": automatic.map { ["id": shortID($0), "name": $0.name] }, "linkedSessions": file.sessions.count,
                     "background": ["enabled": file.background.enabled, "dailyCap": file.background.dailyCap,
                                    "rules": rules.compactMap { $0.background?.rawValue }] as [String: Any],
@@ -1664,6 +1673,7 @@ public enum AutomationCLI {
                 "Look for earlier sessions: \(file.findSessions ? "on" : "off") · custom prompts: \(custom.isEmpty ? "none" : custom.joined(separator: ", "))",
                 "Rules: \(rules.count) (\(automatic.count) automatic) · hooks: \(file.automations.count - rules.count) · linked sessions: \(file.sessions.count)",
                 "Background runs: \(file.background.enabled ? "on" : "off") · at most \(file.background.dailyCap) a day · \(rules.filter { $0.background != nil }.count) background rules",
+                AgentSetup.pluginLine(agents, app: version),
             ].joined(separator: "\n")
         case "--help", "help": throw HelpRequested()
         default: throw Usage(message: "unknown setup command \(command)")

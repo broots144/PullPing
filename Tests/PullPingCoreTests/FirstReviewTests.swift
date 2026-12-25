@@ -38,14 +38,14 @@ final class FirstReviewTests: XCTestCase {
         RunRecord(automationID: first.id, prID: id, eventID: "rr:\(at.timeIntervalSince1970)", at: at, ok: ok, detail: "", head: head)
     }
 
-    struct Poll { var auto: [AutomationMatcher.Match], queued: [QueuedRun], skipped: [String], failed: [AutomationMatcher.Match], limited: Int, offers: Int }
+    struct Poll { var auto: [AutomationMatcher.Match], queued: [QueuedRun], skipped: [String], failed: [AutomationMatcher.Match], limited: Int, offers: Int, headsUp: [AutomationMatcher.Match] }
 
-    func poll(_ events: [PREvent] = [], _ prs: [TrackedPR], runs: [RunRecord], at now: Date, queue: [QueuedRun] = [], idle: Set<String> = [],
+    func poll(_ events: [PREvent] = [], _ prs: [TrackedPR], runs: [RunRecord], at now: Date, queue: [QueuedRun] = [],
               rules: [Automation]? = nil, budget: Int = 3) -> Poll {
         let byID = Dictionary(uniqueKeysWithValues: prs.map { ($0.id, $0) })
         let p = AutomationMatcher.plan(events: events, prs: byID, automations: rules ?? [first, after, approved], runs: runs, settingsEnabled: true, paused: false,
-                                       accounts: [account], now: now, queue: queue, budget: budget, stacked: Set(Stacks.keys(byID).keys), idle: idle)
-        return Poll(auto: p.auto, queued: p.queued, skipped: p.skipped.map { $0.1 }, failed: p.failed, limited: p.limited.count, offers: p.offers.count)
+                                       accounts: [account], now: now, queue: queue, budget: budget, stacked: Set(Stacks.keys(byID).keys))
+        return Poll(auto: p.auto, queued: p.queued, skipped: p.skipped.map { $0.1 }, failed: p.failed, limited: p.limited.count, offers: p.offers.count, headsUp: p.headsUp)
     }
 
     /// Two pushes during the review, saved and loaded in between.
@@ -83,33 +83,39 @@ final class FirstReviewTests: XCTestCase {
         XCTAssertEqual(unmatched.skipped, ["no re-review rule fits the review you posted"])
     }
 
-    /// Its session stopped and nothing was posted: the first review's rule runs again, once, on the newest commit.
+    /// 30 minutes after the last heads-up and nothing posted: the first review's rule runs again, once, on the newest commit.
     func testAReviewThatWasNeverPostedStartsAgainOnce() throws {
         let queue = try held()
-        let working = poll([], [pr("c3")], runs: [started()], at: minutes(25), queue: queue)
-        XCTAssertEqual(working.queued, queue, "its session works")
-        let stopped = poll([], [pr("c3")], runs: [started()], at: minutes(30), queue: queue, idle: ["PR_1"])
-        XCTAssertTrue(stopped.auto.isEmpty, "a review posted just now shows on the next check")
-        XCTAssertEqual(stopped.queued.first?.idleSince, minutes(30))
-        let busy = poll([], [pr("c3")], runs: [started()], at: minutes(32), queue: stopped.queued)
-        XCTAssertNil(busy.queued.first?.idleSince, "it only paused")
-        let gone = poll([], [pr("c3")], runs: [started()], at: minutes(33), queue: stopped.queued, idle: ["PR_1"])
+        XCTAssertEqual(queue.map(\.headsUp), [minutes(20)])
+        XCTAssertEqual(poll([], [pr("c3")], runs: [started()], at: minutes(49), queue: queue).queued, queue, "the clock restarted with the push")
+        let gone = poll([], [pr("c3")], runs: [started()], at: minutes(50), queue: queue)
         XCTAssertEqual(gone.auto.map(\.automation.id), [first.id])
         XCTAssertEqual(gone.auto.map(\.event.kind), [.reviewRequested])
         XCTAssertTrue(gone.queued.isEmpty)
-        let runs = [started(), started(at: minutes(33), head: "c3")]
-        let next = poll([], [pr("c3")], runs: runs, at: minutes(60), idle: ["PR_1"])
+        let runs = [started(), started(at: minutes(50), head: "c3")]
+        let next = poll([], [pr("c3")], runs: runs, at: minutes(90))
         XCTAssertTrue(next.auto.isEmpty && next.queued.isEmpty, "once")
     }
 
-    func testAReviewThatStoppedRightAwayWaitsOutTheCooldownAndKeepsTheLimits() {
+    func testEveryKindAReReviewRuleListsGivesAHeadsUp() throws {
+        let comment = PREvent(id: "comment:1", prID: "PR_1", kind: .comment, actor: "alice", at: minutes(15), summary: "", url: nil, isOwn: false)
+        let alone = poll([comment], [pr("a1")], runs: [started()], at: minutes(15))
+        XCTAssertEqual(alone.headsUp.map(\.event.id), ["comment:1"])
+        XCTAssertEqual(alone.headsUp.map(\.automation.id), [first.id], "for the session of the first review")
+        XCTAssertTrue(alone.auto.isEmpty && alone.queued.isEmpty, "only a push waits")
+        let both = poll([comment], [pr("c3")], runs: [started()], at: minutes(25), queue: try held())
+        XCTAssertEqual(both.queued.map(\.headsUp), [minutes(25)], "the clock starts over")
+        XCTAssertTrue(poll([comment], [pr("a1")], runs: [], at: minutes(15)).headsUp.isEmpty, "no first review")
+        XCTAssertTrue(poll([comment], [pr("a1")], runs: [started()], at: minutes(15), rules: [first, approved]).headsUp.isEmpty, "no rule lists it")
+    }
+
+    func testTheNewRunWaitsOutTheCooldownAndKeepsTheLimits() {
         let queue = poll([push("b2", minutes(2))], [pr("b2")], runs: [started()], at: minutes(2)).queued
-        var stopped = queue
-        stopped[0].idleSince = minutes(3)
-        XCTAssertEqual(poll([], [pr("b2")], runs: [started()], at: minutes(8), queue: stopped, idle: ["PR_1"]).queued, stopped)
-        XCTAssertEqual(poll([], [pr("b2")], runs: [started()], at: minutes(11), queue: stopped, idle: ["PR_1"]).auto.count, 1)
+        let runs = [started(), started(at: minutes(25))]
+        XCTAssertEqual(poll([], [pr("b2")], runs: runs, at: minutes(32), queue: queue).queued, queue)
+        XCTAssertEqual(poll([], [pr("b2")], runs: runs, at: minutes(35), queue: queue).auto.count, 1)
         first.maxRunsPerPR = 1
-        let full = poll([], [pr("b2")], runs: [started()], at: minutes(11), queue: stopped, idle: ["PR_1"])
+        let full = poll([], [pr("b2")], runs: [started()], at: minutes(32), queue: queue)
         XCTAssertEqual([full.auto.count, full.queued.count, full.limited], [0, 0, 1])
         // A re-review rule that ran here minutes ago keeps its own cooldown.
         let ran = RunRecord(automationID: after.id, prID: "PR_1", eventID: "x", at: minutes(5), ok: true, detail: "", head: "a1")
@@ -166,7 +172,7 @@ final class FirstReviewTests: XCTestCase {
         XCTAssertEqual(all.auto.count, 2, "to the stack's queue, past the budget")
         XCTAssertTrue(all.queued.isEmpty)
         let held = all.auto.map { WaitingRun(automationID: $0.automation.id, event: $0.event, sessionID: "", since: minutes(25)) }
-        let release = Stacks.release(held: held, state: { _ in .closed }, prs: Dictionary(uniqueKeysWithValues: done.map { ($0.id, $0) }), automations: [first, after, approved],
+        let release = Stacks.release(held: held, prs: Dictionary(uniqueKeysWithValues: done.map { ($0.id, $0) }), automations: [first, after, approved],
                                      runs: runs, settingsEnabled: true, paused: false, accounts: [account], now: minutes(26), sessions: [], count: 3)
         XCTAssertEqual(release.start.map(\.also.count), [1])
     }

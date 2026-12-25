@@ -1,0 +1,12 @@
+{
+  "name": "pullping",
+  "owner": { "name": "PullPing" },
+  "description": "The PullPing plugin that ships inside the app.",
+  "plugins": [
+    {
+      "name": "pullping",
+      "source": "./pullping",
+      "description": "Keeps a live connection to PullPing: new activity on a pull request reaches the session that handles it."
+    }
+  ]
+}
