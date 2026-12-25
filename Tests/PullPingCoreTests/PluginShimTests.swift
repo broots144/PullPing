@@ -59,6 +59,12 @@ final class PluginShimTests: XCTestCase {
         XCTAssertEqual([result.out, result.err, "\(result.status)"], ["live hook stop\n", "", "0"])
     }
 
+    /// Claude Code gives the plugin's folder to hooks only; the listener needs it for the version it registers.
+    func testTheAppLearnsThePluginsFolder() throws {
+        try executable("app", "#!/bin/sh\necho \"$CLAUDE_PLUGIN_ROOT\"\n")
+        for args in [["live", "listen"], ["live", "hook", "stop"]] { XCTAssertEqual(try run(args, bin: app).out, dir.path + "\n") }
+    }
+
     func testOtherCommands() throws {
         var result = try run(["pr", "list"], bin: "")
         XCTAssertEqual(result.status, 127)

@@ -385,7 +385,7 @@ pullping live test                  # sends a test event to this session
 pullping setup uninstall --claude
 ```
 
-Run `setup install` again after an app update, then restart the sessions that were open. Monitors need Claude Code
+Run `setup install` again after an app update. Open sessions usually connect within a minute; restart one that does not. Monitors need Claude Code
 2.1.105 or later and do not start in headless runs (`claude -p`).
 
 What happens to an event for a linked session:

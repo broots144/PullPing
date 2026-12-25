@@ -16,6 +16,9 @@ find_bin() {
     return $found
 }
 
+# Claude Code gives a plugin's hooks this folder, not its monitor: `live` reads the plugin's version there.
+[ -n "$CLAUDE_PLUGIN_ROOT" ] || case $0 in */bin/pullping) export CLAUDE_PLUGIN_ROOT="${0%/bin/pullping}" ;; esac
+
 case "$1 $2" in
 "live hook")
     # Never fail a session: exit 2 from a hook blocks it, and an app too old for `live` exits 2. Output only from a clean run.

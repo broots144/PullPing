@@ -1638,7 +1638,7 @@ public enum AutomationCLI {
             if flags.contains("print") { return AgentSetup.pluginCommands(install: install, folder: folder ?? "") }
             let ran = try AgentSetup.plugin(install: install, folder: folder ?? "", claude: AgentSetup.shellClaude(environment: env))
             if !install { return ran.isEmpty ? "The plugin is not installed." : "Removed the PullPing plugin from Claude Code." }
-            return "Installed the PullPing plugin in Claude Code. New sessions connect by themselves; restart (or resume) running ones."
+            return "Installed the PullPing plugin in Claude Code. New sessions connect by themselves, open ones usually within a minute; restart one that does not."
         case "guide": return AgentSetup.guide
         case "prompt": return AgentSetup.prompt
         case "status":

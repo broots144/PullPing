@@ -281,7 +281,8 @@ pullping setup install --claude
 pullping setup uninstall --claude          # to remove it later
 ```
 
-Run the install again after PullPing updates. A new session connects by itself; restart (or resume) a running one.
+Run the install again after PullPing updates. A new session connects by itself, an open one usually within a minute; restart (or
+resume) one that does not.
 
 Then ask: "Let Claude Code run `pullping live` commands without asking you each time? (default: no)". Only on a yes,
 add `Bash(pullping live:*)` to `permissions.allow` in `~/.claude/settings.json` with your own file tools. With Claude Code's
