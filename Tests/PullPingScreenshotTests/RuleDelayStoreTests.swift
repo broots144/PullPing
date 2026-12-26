@@ -108,9 +108,17 @@ final class RuleDelayStoreTests: StoreQACase {
         assertNoFailures()
     }
 
+    /// Looking for open sessions takes some milliseconds, as with real ones: else the check may be over before a test steps in between.
+    func slowLookup() throws {
+        let agents = sandbox.appendingPathComponent("live/agents")
+        try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
+        for i in 0..<2000 { try Data("{}".utf8).write(to: agents.appendingPathComponent("\(900_000 + i).json")) }
+    }
+
     /// `pullping run now|cancel` took it from the file after this check read it: the app must not start it too.
-    func testARunTakenByAnotherProcessDuringTheCheckDoesNotStart() async {
+    func testARunTakenByAnotherProcessDuringTheCheckDoesNotStart() async throws {
         let store = store([waits()])
+        try slowLookup()
         // Due, and still waiting with another event on this check.
         for due in [true, false] {
             await check(store, ["rr1-\(due)"])
@@ -132,8 +140,9 @@ final class RuleDelayStoreTests: StoreQACase {
     }
 
     /// Cancel in the app while the check waits for the open sessions, on the poll that looks for missed starts: it stays cancelled.
-    func testACancelDuringTheCheckIsNotCaughtUp() async {
+    func testACancelDuringTheCheckIsNotCaughtUp() async throws {
         let store = store([waits()])
+        try slowLookup()
         await check(store, ["rr1"])
         over(store)
         let id = queue(store)[0].delay!.id
