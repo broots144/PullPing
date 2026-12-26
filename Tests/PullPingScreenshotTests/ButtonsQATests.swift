@@ -1,3 +1,4 @@
+import PadinaDesignSystem
 import XCTest
 @testable import PullPing
 @testable import PullPingCore
@@ -16,7 +17,7 @@ final class ButtonsQATests: StoreQACase {
         let chevron = PanelAction(id: Automation.handlerMenuActionID, title: "More agent options", run: {}, menu: { NSMenu() })
         let store = Fixtures.sampleStore()
         let p = store.tracked.prs[Self.prID]!
-        func buttons(_ actions: [PanelAction]) -> [PopupAction] {
+        func buttons(_ actions: [PanelAction]) -> [PDNoticeAction] {
             let model = PanelModel(pr: p, events: Array(p.events.suffix(1)), alert: true, account: "@dana", actions: actions)
             let content = NotificationContent(model: model, onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }).content
             return [content.primary].compactMap { $0 } + content.actions  // the row as drawn: the agent's button leads

@@ -1,4 +1,5 @@
 import Foundation
+import PadinaDesignSystem
 import PullPingCore
 
 /// The open pop-up's words: the sentence in its header, the folded lines, and an opened row's details. Pure, plain sentences.
@@ -8,9 +9,7 @@ enum LookText {
         if !accounts { return "Welcome!" }
         if open == 0 && firstSync { return failed ? "Nothing loaded yet" : "Getting your pull requests" }
         if needs == 0 && failed { return "Clear, but not all loaded" }
-        if open == 0 { return "Nothing open" }
-        if needs == 0 { return "Nothing needs you" }
-        return "\(needs) of \(open) \(needs == 1 ? "needs" : "need") you"
+        return PDSentence.needsYou(needs, of: open)
     }
 
     /// A folded group's one line.
@@ -36,11 +35,6 @@ enum LookText {
         }
     }
 
-    struct Detail: Equatable {
-        let heading: String
-        let lines: [String]
-    }
-
     /// The next step in words ("Review it"); nil when it doesn't need me.
     static func step(_ pr: TrackedPR, counting: Set<NeedReason>) -> String? {
         guard let reason = Attention.needReason(pr, counting: counting) else { return nil }
@@ -50,11 +44,11 @@ enum LookText {
 
     /// An opened row: what happened last (unless the row says it), who reviews, the checks, the branch. `me`: the account's login, so
     /// my own review reads "You". `agent`: what an agent does or waits for on it.
-    static func details(_ pr: TrackedPR, counting: Set<NeedReason>, me: String?, agent: [String], now: Date) -> [Detail] {
-        var out: [Detail] = []
+    static func details(_ pr: TrackedPR, counting: Set<NeedReason>, me: String?, agent: [String], now: Date) -> [PDFact] {
+        var out: [PDFact] = []
         func add(_ heading: String, _ lines: [String?]) {
             let lines = lines.compactMap { $0 }.filter { !$0.isEmpty }
-            if !lines.isEmpty { out.append(Detail(heading: heading, lines: lines)) }
+            if !lines.isEmpty { out.append(PDFact(heading, lines)) }
         }
         if let last = pr.events.last, case let said = last.excerpt ?? PopupText.excerpt(last.summary), said != nil || pr.news(pr.pills(counting: counting)) != nil {
             add("Latest", ["\(last.line), \(relativeAge(last.at, now: now)).", said.map { "\u{201C}\($0)\u{201D}" }])

@@ -1,4 +1,5 @@
 import AppKit
+import PadinaDesignSystem
 import PullPingCore
 import SwiftUI
 
@@ -30,6 +31,16 @@ struct RunLine: Equatable {
     var text: String
     /// One line per update: a later line cancels an earlier one's dismissal.
     var id = UUID()
+
+    var progress: PDNotice.Progress {
+        let phase: PDNotice.Progress.Phase = switch self.phase {
+        case .waiting: .waiting
+        case .starting: .starting
+        case .running: .running
+        case .failed: .failed
+        }
+        return .init(phase, text, symbol: "apple.terminal")
+    }
 }
 
 /// What one panel shows; coalescing updates it in place.
@@ -48,7 +59,7 @@ struct RunLine: Equatable {
     /// The group block's items, newest first (each a pull request's or a note's model, as its own panel would have it).
     var rows: [PanelModel] = []
     /// The group block's open rows and room (Settings › Pop-ups › Updates in a group).
-    let block = PopupBlockState()
+    let block = PDNoticeBlock()
     /// The account's login: "@login" is highlighted in the quote.
     var me: String?
     /// Snoozed from the pop-up and back: when it was snoozed ("⏰ Snoozed 1 h ago").
@@ -65,25 +76,25 @@ struct RunLine: Equatable {
     }
 }
 
-/// Per-style geometry. Capsule and Island keep a fixed panel frame (the open size plus a transparent inset for their
-/// SwiftUI shadow); the shape opens inside it. The window server passes clicks through fully transparent pixels (MeetAlert
-/// spike 2026-12-09), so the empty area never blocks what is below. Never set `ignoresMouseEvents`: even `false` turns that off.
-/// The group block works the same way: its panel is sized for five open rows and the card grows downward inside it.
+/// The design system's shape for a saved style. Its window is fixed for its life and transparent around the card; never set
+/// `ignoresMouseEvents`: even `false` would make the empty area block clicks.
 extension AlertStyle {
-    var expanded: CGSize { CGSize(width: Theme.panelWidth, height: expandedHeight) }
-    var collapsed: CGSize? { collapsedHeight.map { CGSize(width: Theme.panelWidth, height: $0) } }
-    var panelSize: CGSize { CGSize(width: expanded.width + 2 * inset, height: expanded.height + inset) }
+    var notice: PDNoticeStyle {
+        switch self {
+        case .hairline: .hairline
+        case .capsule: .capsule
+        case .island: .island
+        case .digest: .group
+        }
+    }
+    var inset: CGFloat { notice.inset }
+    var panelSize: CGSize { notice.windowSize }
 }
 
 /// Custom chrome on purpose (PRN-5): a notification must not take focus or activate the app, and
 /// `UNUserNotificationCenter` would need a permission prompt. Never key (no `canBecomeKey` override), so
 /// typing in another app can never act on a panel; every action also lives in the status panel and menus.
 private final class NotificationNSPanel: NSPanel {}
-
-/// Clicks reach the buttons even though the panel never becomes key.
-final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
 
 /// One panel top-right, never more: a lone pop-up in its case's style, or, from the second item on, the group block (one card,
 /// a row per item, newest first). Nothing ever moves another window; while the pointer is on the pop-up, changes that would
@@ -101,7 +112,7 @@ final class NotificationPanels {
         var autoHide: Int
         /// The pointer is on it: the hide timer waits for it to leave (a row dropped or joined mid-read restarts nothing).
         var hovering = false
-        /// Where the pointer is: the pop-up, or its menu (`PopupFloatPanels`); `hovering` is either.
+        /// Where the pointer is: the pop-up, or its menu (`PDFloatPanels`); `hovering` is either.
         var onPopup = false, onChild = false
         var hide: Task<Void, Never>?
         /// Changes that arrived while the pointer was on it: they would move or resize what it points at, so they wait for it
@@ -124,7 +135,7 @@ final class NotificationPanels {
     private var runs: [String: RunLine] = [:]
     static let runDismissSeconds = 5
     /// Tooltips and the Snooze menu of the pop-up on screen.
-    private let floats = PopupFloatPanels()
+    private let floats = PDFloatPanels()
     private static let margin: CGFloat = 12
     private static let handlerIDs: Set<UUID> = [Automation.handlerID, Automation.handlerResumeActionID, Automation.handlerMenuActionID]
     /// Settings › Pop-ups' Preview panel.
@@ -157,7 +168,7 @@ final class NotificationPanels {
     /// A panel the hide timer leaves alone: an alert, a pinned one, or a block holding an alert or an offer to answer among the
     /// rows it shows (its Run button would go before it can be used; a lone panel with an offer starts pinned).
     static func staysUp(_ model: PanelModel) -> Bool {
-        model.alert || model.pinned || model.rows.prefix(PopupBlockLayout.maxRows).contains { $0.alert || hasOffer($0) || $0.run?.phase == .failed }
+        model.alert || model.pinned || model.rows.prefix(PDNoticeBlock.maxRows).contains { $0.alert || hasOffer($0) || $0.run?.phase == .failed }
     }
 
     /// Whether a change waits for the pointer to leave: it does while the pointer is on the pop-up, unless one of the pop-up's
@@ -496,7 +507,7 @@ final class NotificationPanels {
                 // Unpinned, the pointer is still on the pin: leaving the panel restarts the hide timer.
                 if model.pinned { entry.hide?.cancel() }
             })
-        let host = FirstMouseHostingView(rootView: content.environment(\.popupFloats, floats.floats))
+        let host = PDFirstMouseHostingView(rootView: content.environment(\.pdFloats, floats.floats))
         host.sizingOptions = []
         panel.contentView = host
         panel.alphaValue = 0
@@ -616,7 +627,7 @@ final class NotificationPanels {
     static func frame(_ style: AlertStyle, in visible: NSRect) -> NSRect {
         let size = style.panelSize
         let height = min(size.height, visible.height - 2 * margin)
-        return NSRect(x: visible.maxX - margin - style.expanded.width - style.inset, y: visible.maxY - margin - height,
+        return NSRect(x: visible.maxX - margin - PDNoticeStyle.width - style.inset, y: visible.maxY - margin - height,
                       width: size.width, height: height)
     }
 }
@@ -637,10 +648,7 @@ final class ClosureMenuItem: NSMenuItem {
 }
 
 
-/// The app's style enum is the pop-up kit's shape (PopupStyles.swift).
-typealias PopupShape = AlertStyle
-
-/// A notification panel: the pop-up kit's view (PopupStyles.swift) with this panel's content.
+/// A notification panel: the design system's view (`PDNoticeView`) with this panel's content.
 struct NotificationContent: View {
     let model: PanelModel
     let onOpen: () -> Void
@@ -663,9 +671,8 @@ struct NotificationContent: View {
     var forceExpanded = false
 
     var body: some View {
-        PopupView(shape: model.style, content: content, width: Theme.panelWidth, pinned: model.pinned, forceExpanded: forceExpanded,
-                  onTap: model.note == nil && model.rows.isEmpty ? onOpen : nil, onDismiss: onDismiss, onPin: onPin, onHover: onHover,
-                  block: model.block)
+        PDNoticeView(content, style: model.style.notice, pinned: model.pinned, forceExpanded: forceExpanded, block: model.block,
+                     onTap: model.note == nil && model.rows.isEmpty ? onOpen : nil, onDismiss: onDismiss, onPin: onPin, onHover: onHover)
     }
 
     /// The event that asks the most of me (`Notify.lead`): the panel's title, symbol and level, and its words.
@@ -694,12 +701,10 @@ struct NotificationContent: View {
     }
 
     /// Snooze ⌄'s menu: a time brings the same pop-up back then; When it changes waits for the next update; Mute silences it.
-    static func snoozeMenu(noun: String, _ pick: @escaping (Snooze?) -> Void, mute: @escaping () -> Void) -> [PopupMenuItem] {
-        [PopupMenuItem(title: "Hide now, show this pop-up again:", header: true)]
-            + Snooze.allCases.map { option in PopupMenuItem(title: option.menuTitle) { pick(option) } }
-            + [PopupMenuItem(title: "When it changes (next update only)") { pick(nil) },
-               PopupMenuItem(divider: true), PopupMenuItem(title: "Silence instead", header: true),
-               PopupMenuItem(title: "Mute this \(noun)…", run: mute)]
+    static func snoozeMenu(noun: String, _ pick: @escaping (Snooze?) -> Void, mute: @escaping () -> Void) -> [PDMenuItem] {
+        [.header("Hide now, show this pop-up again:")]
+            + Snooze.allCases.map { option in PDMenuItem(option.menuTitle) { pick(option) } }
+            + [PDMenuItem("When it changes (next update only)") { pick(nil) }, .divider, .header("Silence instead"), PDMenuItem("Mute this \(noun)…", run: mute)]
     }
 
     /// "riley pushed 4e1d0aa", "CI passed", "sam approved": another update in "+N more".
@@ -707,36 +712,34 @@ struct NotificationContent: View {
         event.kind == .newCommits && !event.summary.isEmpty ? "\(event.actor) \(event.summary)" : event.line
     }
 
-    var content: PopupContent {
+    var content: PDNotice {
         if !model.rows.isEmpty {
-            return PopupContent(
-                level: .info, symbol: "tray",
-                state: "\(model.rows.count) \(model.rows.count == 1 ? "update" : "updates")",
-                stateDetail: "newest first",
-                primary: PopupAction(title: "Open PullPing", symbol: "arrow.up.right.square", prominent: true,
-                                     help: "Open the PullPing window", run: onOpen),
-                behavior: .alwaysOpen,
-                rows: model.rows.map { row in
-                    let id = row.pr.id
-                    var line = NotificationContent(model: row, onOpen: { openPR(id) }, onSnooze: { snoozePR(id, $0) }, onMute: { mutePR(id) },
-                                                   onDismissItem: { dismissItem(id) }, onDismiss: { dismissPR(id) }, onHover: { _ in }).content
-                    line.close = PopupAction(title: "Close", symbol: "xmark", help: "Close this notification only", run: { dismissPR(id) })
-                    (line.id, line.urgent) = (id, NotificationPanels.isUrgent(row))
-                    return line
-                })
+            var group = PDNotice("\(model.rows.count) \(model.rows.count == 1 ? "update" : "updates")", role: .news, symbol: "tray")
+            group.stateDetail = "newest first"
+            group.primary = PDNoticeAction("Open PullPing", symbol: "arrow.up.right.square", prominent: true, tip: "Open the PullPing window", run: onOpen)
+            group.behavior = .alwaysOpen
+            group.rows = model.rows.map { row in
+                let id = row.pr.id
+                var line = NotificationContent(model: row, onOpen: { openPR(id) }, onSnooze: { snoozePR(id, $0) }, onMute: { mutePR(id) },
+                                               onDismissItem: { dismissItem(id) }, onDismiss: { dismissPR(id) }, onHover: { _ in }).content
+                line.close = PDNoticeAction("Close", symbol: "xmark", tip: "Close this notification only", run: { dismissPR(id) })
+                (line.id, line.urgent) = (id, NotificationPanels.isUrgent(row))
+                return line
+            }
+            return group
         }
         if let note = model.note {
-            return PopupContent(level: .needsYou, symbol: "bolt.fill", headline: note.title, state: note.title, detail: note.text, detailLines: 3,
-                                actions: model.actions.enumerated().map { i, action in
-                                    PopupAction(title: action.title, symbol: action.symbol ?? "gearshape", prominent: i == 0,
-                                                run: { action.run(); onDismiss() })
-                                },
-                                behavior: .alwaysOpen)
+            var notice = PDNotice(note.title, role: .turn, symbol: "bolt.fill")
+            (notice.headline, notice.quote, notice.behavior) = (note.title, note.text, .alwaysOpen)
+            notice.actions = model.actions.enumerated().map { i, action in
+                PDNoticeAction(action.title, symbol: action.symbol ?? "gearshape", prominent: i == 0, tip: action.help ?? action.title, run: { action.run(); onDismiss() })
+            }
+            return notice
         }
         // Run buttons need the room: the other buttons go icon-only (tooltips and VoiceOver keep their words), the account goes.
         let compact = !model.actions.isEmpty
         let pr = model.pr
-        var actions: [PopupAction] = []
+        var actions: [PDNoticeAction] = []
         let runs = model.actions.filter { $0.menu == nil }
         for (index, action) in runs.prefix(2).enumerated() {
             // New Session and Open Without Showing are in the chevron's menu too.
@@ -750,23 +753,22 @@ struct NotificationContent: View {
                 }
             }
             // The second (New Session) goes icon-only: the main one keeps its words beside Snooze ⌄.
-            actions.append(PopupAction(title: action.title, symbol: index == 0 ? "play.fill" : "plus.circle", display: index == 0 ? .titleAndIcon : .icon,
-                                       prominent: index == 0, padding: index == 0 ? 10 : 7, priority: 1,
-                                       help: action.help ?? Self.runHelp(action.title), run: answer(action.run),
-                                       short: index == 0 ? action.title.components(separatedBy: " ").first : nil, inMenu: index > 0 && inMenu))
+            actions.append(PDNoticeAction(action.title, symbol: index == 0 ? "play.fill" : "plus.circle", display: index == 0 ? .titleAndIcon : .icon,
+                                          prominent: index == 0, tip: action.help ?? Self.runHelp(action.title),
+                                          short: index == 0 ? action.title.components(separatedBy: " ").first : nil, inMenu: index > 0 && inMenu, run: answer(action.run)))
             // Open Without Showing, for the main run only: the same run, its session opened without bringing its app forward.
             if index == 0, let quiet = action.quiet {
-                actions.append(PopupAction(title: "\(action.title) Without Showing", symbol: "eye.slash", display: .icon, padding: 7, priority: 1,
-                                           help: "Open Without Showing: \(action.title.lowercased()), without bringing its app forward",
-                                           run: answer(quiet), inMenu: inMenu))
+                actions.append(PDNoticeAction("\(action.title) Without Showing", symbol: "eye.slash", display: .icon,
+                                              tip: "Open Without Showing: \(action.title.lowercased()), without bringing its app forward",
+                                              inMenu: inMenu, run: answer(quiet)))
             }
         }
         if runs.count > 2 {
-            actions.append(PopupAction(title: "+\(runs.count - 2)", help: "\(runs.count - 2) more in the pull request's menu"))
+            actions.append(PDNoticeAction("+\(runs.count - 2)", tip: "\(runs.count - 2) more in the pull request's menu"))
         }
         if let more = model.actions.first(where: { $0.menu != nil }) {
             // An AppKit menu at the mouse (a SwiftUI Menu doesn't open reliably in a panel that is never key).
-            actions.append(PopupAction(title: more.title, symbol: "chevron.down", display: .icon, padding: 4, help: "More agent choices", run: {
+            actions.append(PDNoticeAction(more.title, symbol: "chevron.down", display: .icon, tip: "More agent choices", run: {
                 if more.menu?().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) == true {
                     Analytics.ran(pr.id, more.id)
                     if !NotificationPanels.shared.showsRun(pr.id) { onDismiss() }
@@ -774,16 +776,16 @@ struct NotificationContent: View {
             }))
         }
         // The agent's button is the main one, on a closed pop-up too; Open stands beside it. Without one, Open is.
-        let open = PopupAction(title: "Open", symbol: "arrow.up.right.square", display: compact ? .icon : .titleAndIcon,
-                               prominent: !compact, padding: compact ? 7 : 10, help: "Open the \(short) on GitHub", run: onOpen)
+        let open = PDNoticeAction("Open", symbol: "arrow.up.right.square", display: compact ? .icon : .titleAndIcon,
+                                  prominent: !compact, tip: "Open the \(short) on GitHub", run: onOpen)
         let agent = runs.isEmpty ? nil : actions.removeFirst()
         if agent != nil { actions.append(open) }
-        actions.append(PopupAction(title: "Snooze", symbol: "moon.zzz", display: compact ? .icon : .titleAndIcon, padding: compact ? 7 : 10,
-                                   help: "Snooze: hide it now, show this pop-up again later",
-                                   menu: Self.snoozeMenu(noun: short, onSnooze, mute: onMute)))
+        actions.append(PDNoticeAction("Snooze", symbol: "moon.zzz", display: compact ? .icon : .titleAndIcon,
+                                      tip: "Snooze: hide it now, show this pop-up again later",
+                                      menu: Self.snoozeMenu(noun: short, onSnooze, mute: onMute)))
         // Mute is in Snooze ⌄.
-        actions.append(PopupAction(title: "Dismiss", symbol: "checkmark", display: compact ? .icon : .title, padding: compact ? 7 : 10,
-                                   help: "Dismiss: it leaves Needs Me until someone else does something new on it", run: onDismissItem))
+        actions.append(PDNoticeAction("Dismiss", symbol: "checkmark", display: compact ? .icon : .title,
+                                      tip: "Dismiss: it leaves Needs Me until someone else does something new on it", run: onDismissItem))
 
         // The words come from the lead event, the one the title is about; the rest are "+N more".
         let event = lead?.event
@@ -795,63 +797,47 @@ struct NotificationContent: View {
         let context = sentence == nil && said != nil ? event.flatMap { PopupText.context($0, pr: pr) } : nil
         let state = lead.map { asked?.panelTitle ?? PopupText.kindTitle($0.event, pr: pr) } ?? "Update"
         let others = model.events.reversed().filter { $0.id != event?.id }.map(Self.shortLine)
-        var checks: [(text: String, symbol: String)] = []
+        var checks: [PDNotice.Mark] = []
         if pr.isPullRequest, lead?.reason != .readyToMerge {  // that sentence has both
             let failed = pr.checks.filter { $0.state == .failure }.count, all = pr.checks.count
             switch pr.ci {
             case _ where all == 0 && [.ciPassed, .ciFailed].contains(event?.kind): break  // no count to add to the title
-            case .success: checks.append((all == 0 ? "Checks passed" : all == 1 ? "The check passed" : "All \(all) checks passed", "checkmark.seal"))
-            case .failure: checks.append((failed == 0 ? "A check failed" : "\(failed) of \(all) \(all == 1 ? "check" : "checks") failed", "xmark.octagon"))
-            case .pending: checks.append(("Checks running", "circle.dotted"))
+            case .success: checks.append(PDNotice.Mark(all == 0 ? "Checks passed" : all == 1 ? "The check passed" : "All \(all) checks passed", symbol: "checkmark.seal"))
+            case .failure: checks.append(PDNotice.Mark(failed == 0 ? "A check failed" : "\(failed) of \(all) \(all == 1 ? "check" : "checks") failed", symbol: "xmark.octagon"))
+            case .pending: checks.append(PDNotice.Mark("Checks running", symbol: "circle.dotted"))
             case .none: break
             }
             let approvals = pr.reviewers.filter { $0.state == "APPROVED" }.count
-            if approvals > 0 { checks.append(("\(approvals) approval\(approvals == 1 ? "" : "s")", "checkmark.circle")) }
+            if approvals > 0 { checks.append(PDNotice.Mark("\(approvals) approval\(approvals == 1 ? "" : "s")", symbol: "checkmark.circle")) }
         }
-        return PopupContent(
-            // A green check alone is news, not "ready to merge": that colour stays with what can be merged.
-            level: lead.map { asked?.look.level ?? ($0.event.kind == .ciPassed ? .info : $0.event.kind.level) } ?? .neutral,
-            symbol: lead.map { asked?.look.symbol ?? $0.event.kind.symbol } ?? "bell",
-            kind: pr.kind,
-            headline: sentence ?? context ?? event?.line,
-            state: state,
-            stateDetail: [model.events.count > 1 ? "\(model.events.count) updates" : nil,
-                          model.snoozedAt.map { "⏰ Snoozed \(Self.ago($0, now: now)) ago" }].compactMap { $0 }.joined(separator: " · ").nilIfEmpty,
-            title: pr.title,
-            meta: "\(pr.repo) #\(pr.number)",
-            branch: pr.isPullRequest ? pr.headRef : nil,
-            subMeta: pr.isPullRequest ? nil : ([pr.category] + ["opened by \(pr.authorLogin)"]).compactMap { $0 }.joined(separator: " · "),
-            who: event.map { [$0.actor == "CI" ? nil : $0.actor, Self.ago($0.at, now: now)].compactMap { $0 }.joined(separator: " · ") },
-            context: context,
-            detail: sentence == state ? nil : sentence ?? said ?? event?.line,
-            detailLines: model.starts == nil ? 3 : 2,
-            next: model.starts != nil ? nil : (model.run == nil ? model.waiting : nil) ?? event.flatMap { PopupText.next($0, reason: lead?.reason, pr: pr) }.flatMap { Self.plainSteps.contains($0) ? nil : $0 },
-            highlight: model.me.map { "@" + $0 },
-            others: others,
-            checks: checks,
-            badge: compact ? nil : model.account.map { ($0, "person.crop.circle") },
-            primary: agent ?? open,
-            actions: actions,
-            run: model.run ?? model.starts?.line,
-            runActions: model.starts?.actions.map { PopupAction(title: $0.title, symbol: $0.symbol, help: $0.symbol == nil ? "Cancel this run: a new event can start another" : "Run Now: do not wait any longer", run: $0.run) } ?? [],
-            id: pr.id)
-    }
-}
-
-extension PopupView {
-    /// A run that starts later ("Starts at 14:30 · Review") with its own buttons, above the item's.
-    func waitingRow(_ c: PopupContent, lines: Int, @ViewBuilder buttons: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(Image(systemName: "clock")).foregroundStyle(theme.hue(.waiting)).accessibilityHidden(true)
-                Text(verbatim: c.run?.text ?? "").foregroundStyle(theme.ink).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
-                    .popupTip(c.run?.text ?? "", floats: floats, pointer: false)
-                Spacer(minLength: 4)
-                ForEach(Array(c.runActions.enumerated()), id: \.offset) { _, action in button(action, plain: false).fixedSize() }
-            }
-            .font(theme.metaFont).frame(minHeight: 26)
-            buttons()
+        // A green check alone is news, not "ready to merge": that colour stays with what can be merged.
+        var notice = PDNotice(state, role: lead.map { asked?.look.role ?? ($0.event.kind == .ciPassed ? .news : $0.event.kind.role) } ?? .quiet,
+                              symbol: lead.map { asked?.look.symbol ?? $0.event.kind.symbol } ?? "bell")
+        notice.kind = pr.kind
+        notice.headline = sentence ?? context ?? event?.line
+        notice.stateDetail = [model.events.count > 1 ? "\(model.events.count) updates" : nil,
+                              model.snoozedAt.map { "⏰ Snoozed \(Self.ago($0, now: now)) ago" }].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
+        (notice.title, notice.place) = (pr.title, "\(pr.repo) #\(pr.number)")
+        if pr.isPullRequest {
+            (notice.code, notice.codeLabel) = (pr.headRef.map { PDNotice.Mark($0, symbol: "arrow.triangle.branch") }, "Branch")
+        } else {
+            notice.subtitle = [pr.category, "opened by \(pr.authorLogin)"].compactMap { $0 }.joined(separator: " · ")
         }
+        notice.who = event.map { [$0.actor == "CI" ? nil : $0.actor, Self.ago($0.at, now: now)].compactMap { $0 }.joined(separator: " · ") }
+        notice.context = context
+        notice.quote = sentence == state ? nil : sentence ?? said ?? event?.line
+        notice.quoteLines = model.starts == nil ? 3 : 2
+        notice.next = model.starts != nil ? nil : (model.run == nil ? model.waiting : nil) ?? event.flatMap { PopupText.next($0, reason: lead?.reason, pr: pr) }.flatMap { Self.plainSteps.contains($0) ? nil : $0 }
+        notice.highlight = model.me.map { "@" + $0 }
+        (notice.others, notice.pills) = (others, checks)
+        notice.badge = compact ? nil : model.account.map { PDNotice.Mark($0, symbol: "person.crop.circle") }
+        (notice.primary, notice.actions) = (agent ?? open, actions)
+        notice.progress = (model.run ?? model.starts?.line)?.progress
+        notice.progressActions = model.starts?.actions.map {
+            PDNoticeAction($0.title, symbol: $0.symbol, tip: $0.symbol == nil ? "Cancel this run: a new event can start another" : "Run Now: do not wait any longer", run: $0.run)
+        } ?? []
+        notice.id = pr.id
+        return notice
     }
 }
 

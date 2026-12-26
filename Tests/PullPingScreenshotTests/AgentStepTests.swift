@@ -2,6 +2,7 @@ import AppKit
 import PullPingCore
 import SwiftUI
 import XCTest
+@testable import PadinaDesignSystem
 @testable import PullPing
 
 extension Fixtures {
@@ -111,7 +112,7 @@ final class AgentStepTests: XCTestCase {
     /// The agent's button leads a notification, closed too; Open stands beside it. Without an agent Open leads.
     func test_notificationLeadsWithTheAgent() throws {
         let store = Fixtures.agentStore()
-        func content(_ id: String, _ actions: [PanelAction]) -> PopupContent {
+        func content(_ id: String, _ actions: [PanelAction]) -> PDNotice {
             let pr = store.tracked.prs[id]!
             return NotificationContent(model: PanelModel(pr: pr, events: Array(pr.events.suffix(1)), alert: true, account: "@dana", actions: actions),
                                        onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }).content
@@ -120,13 +121,13 @@ final class AgentStepTests: XCTestCase {
         let linked = content("PR_2", store.handlerActions(pr, event: nil, scenario: nil))
         XCTAssertEqual([linked.primary?.title, linked.primary?.short], ["Resume Session", "Resume"])
         XCTAssertEqual(linked.primary?.prominent, true)
-        XCTAssertEqual(linked.primary?.help, "Resume the Claude session linked to this pull request, in Terminal")
+        XCTAssertEqual(linked.primary?.tip, "Resume the Claude session linked to this pull request, in Terminal")
         XCTAssertEqual(linked.actions.filter(\.prominent).count, 0, "one filled button")
         XCTAssertTrue(linked.actions.contains { $0.title == "Open" })
         let plain = content("PR_2", [])
         XCTAssertEqual([plain.primary?.title, plain.primary?.short], ["Open", nil])
         XCTAssertFalse(plain.actions.contains { $0.title == "Open" })
-        for action in [linked.primary].compactMap({ $0 }) + linked.actions + plain.actions { XCTAssertFalse((action.help ?? "").isEmpty, action.title) }
+        for action in [linked.primary].compactMap({ $0 }) + linked.actions + plain.actions { XCTAssertFalse(action.tip.isEmpty, action.title) }
     }
 
     // MARK: On screen (offscreen windows)
@@ -183,7 +184,7 @@ final class AgentStepTests: XCTestCase {
             guard let card = found.first(where: { $0.role == "AXButton" && $0.label.contains("\(pr.title), ") }) else { XCTFail("no card for \(pr.title)"); continue }
             let agent = store.agentStep(pr), buttons = ["Handle with Agent", "Resume Session", "Run Now"]
             XCTAssertEqual(card.actions.filter(buttons.contains), agent?.run == nil ? [] : [agent!.title], pr.title)
-            if let state = agent?.spoken { XCTAssertTrue(card.label.contains(state), "\(pr.title): \(card.label)") }
+            if let state = agent?.words { XCTAssertTrue(card.label.contains(state), "\(pr.title): \(card.label)") }
         }
         let off = elements(host(Fixtures.agentStore(handler: false)))
         XCTAssertFalse(off.contains { $0.actions.contains("Handle with Agent") || $0.label == "Handle with Agent" })
@@ -227,8 +228,8 @@ final class AgentStepTests: XCTestCase {
 
     /// The agent's button is never cut: first the ones the chevron's menu has too go, then the rest takes a second line.
     func test_crowdedRowsKeepTheAgentWhole() {
-        typealias L = PopupBlockLayout
-        func row(_ model: PanelModel) -> PopupContent {
+        typealias L = PDNoticeLayout
+        func row(_ model: PanelModel) -> PDNotice {
             NotificationContent(model: model, onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }).content
         }
         let linked = row(crowded())
@@ -251,7 +252,7 @@ final class AgentStepTests: XCTestCase {
         let store = Fixtures.agentStore()
         func checks(_ id: String) -> [String] {
             let pr = store.tracked.prs[id]!
-            return NotificationContent(model: PanelModel(pr: pr, events: Array(pr.events.suffix(1)), alert: false, account: nil), onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }).content.checks.map(\.text)
+            return NotificationContent(model: PanelModel(pr: pr, events: Array(pr.events.suffix(1)), alert: false, account: nil), onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }).content.pills.map(\.text)
         }
         XCTAssertEqual(checks("PR_2"), ["1 of 2 checks failed"])
         XCTAssertEqual(checks("PR_1"), [], "ready to merge: its sentence says both")

@@ -2,9 +2,10 @@ import AppKit
 import PullPingCore
 import SwiftUI
 import XCTest
+@testable import PadinaDesignSystem
 @testable import PullPing
 
-/// Pop-up styles: the group block's geometry and accordion, and the themes' contrast. Pure, no windows.
+/// Pop-up styles: what is on screen, and what the group block's rows say. Pure, no windows. (The parts themselves are tested in PadinaDesignSystem.)
 @MainActor
 final class PopupStyleTests: XCTestCase {
     /// One item: its own panel in its case's style. A second (pull request or note) folds both into the group block; later ones
@@ -47,68 +48,23 @@ final class PopupStyleTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(block.block.shown(rows), 1)
         }
         let small = NotificationPanels.frame(.digest, in: screens[1])
-        let state = PopupBlockState(always: true)
+        let state = PDNoticeBlock(always: true)
         state.room = small.height - AlertStyle.digest.inset
         XCTAssertLessThan(state.shown(content(PanelModel.sampleDigest(6)).rows), 5, "a small screen folds open rows into +N more")
     }
 
-    /// At most five rows, the rest under "+N more"; the block grows a row at a time.
-    func test_blockRowsAndOverflow() {
-        typealias L = PopupBlockLayout
-        XCTAssertEqual(L.shown(Array(repeating: L.row, count: 6), room: .greatestFiniteMagnitude), 5)
-        XCTAssertEqual(L.shown(Array(repeating: L.row, count: 2), room: .greatestFiniteMagnitude), 2)
-        XCTAssertEqual(L.row, 72, "state line, title, repository")
-        XCTAssertEqual(L.height([L.row, L.row], shown: 2), 36 + 2 * 72 + 44)
-        XCTAssertEqual(L.shown([200, 200, 200], room: 36 + 2 * 200 + 44), 2, "only what fits")
-        XCTAssertEqual(L.shown([200, 200], room: 10), 1, "at least one row")
-        XCTAssertEqual(AlertStyle.digest.expandedHeight, L.maxHeight)
-        // Open: the title's lines, who said it where, the quote's lines (≤ 5), "+N more", the buttons.
-        var row = PopupContent(level: .needsYou, symbol: "at", state: "Mentioned", title: "Short", detail: "One line")
-        XCTAssertEqual(L.openHeight(row), 143, "72 + 15 + 12 around the quote + 8 + 26 + 10")
-        row.context = "sam mentioned you in a comment"
-        row.others = ["CI passed"]
-        row.title = String(repeating: "A long pull request title ", count: 4)
-        row.detail = String(repeating: "word ", count: 300)
-        XCTAssertEqual(L.titleLines(row), 2)
-        XCTAssertEqual(L.quoteLines(row), 5, "the quote stops at 5 lines")
-        XCTAssertEqual(L.openHeight(row), 257, "72 + 17 + 18 + 5 × 15 + 12 + 19 + 8 + 26 + 10")
-        row.branch = "feature/limits"
-        XCTAssertEqual(L.openHeight(row), 273, "and the branch, open rows only")
-        XCTAssertEqual(L.top(row, open: false), L.row)
-        XCTAssertEqual(L.lines(nil, font: .systemFont(ofSize: 12), width: 300, max: 5), 0)
+    /// The block's rows say what their pull request's own pop-up would.
+    func test_groupRows() {
         let six = content(PanelModel.sampleDigest(6))
         XCTAssertEqual(six.rows.count, 6)
         XCTAssertEqual(six.state, "6 updates")
-        XCTAssertEqual(PopupBlockState().shown(six.rows), 5, "+1 more")
-        XCTAssertEqual(six.rows.first?.meta, "acme/api #214")
+        XCTAssertEqual(PDNoticeBlock().shown(six.rows), 5, "+1 more")
+        XCTAssertEqual(six.rows.first?.place, "acme/api #214")
         XCTAssertEqual(six.rows.first?.who, "riley · now")
         XCTAssertEqual(six.rows[2].who, "jordan · 4 min")
         XCTAssertEqual(Set(six.rows.map(\.id)).count, 6, "rows keep their own identity")
         XCTAssertEqual(content(PanelModel.sampleDigest(1)).state, "1 update")
         XCTAssertEqual(NotificationContent.ago(Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 3 * 3600)), "3 h")
-    }
-
-    /// Click to expand: a click opens a row and closes the row a click opened before; a second click closes it. An urgent row
-    /// starts open and a click closes it. Only the block's height changes. Always expanded: every row is open.
-    func test_accordion() {
-        let rows = content(PanelModel.sampleDigest(4)).rows  // review, fix (urgent), direct, ready
-        let state = PopupBlockState()
-        let start = state.height(rows)
-        XCTAssertEqual(rows.map(state.isOpen), [false, true, false, false])
-        state.toggle(rows[0])
-        XCTAssertEqual(rows.map(state.isOpen), [true, true, false, false])
-        XCTAssertEqual(state.height(rows), start + PopupBlockLayout.openHeight(rows[0]) - PopupBlockLayout.row)
-        state.toggle(rows[2])
-        XCTAssertEqual(rows.map(state.isOpen), [false, true, true, false], "accordion: the open one closes")
-        state.toggle(rows[2])
-        XCTAssertEqual(rows.map(state.isOpen), [false, true, false, false])
-        XCTAssertEqual(state.height(rows), start)
-        state.toggle(rows[1])
-        XCTAssertEqual(rows.map(state.isOpen), [false, false, false, false], "an urgent row closes on a click")
-        state.toggle(rows[1])
-        XCTAssertEqual(rows.map(state.isOpen), [false, true, false, false])
-        state.always = true
-        XCTAssertEqual(rows.map(state.isOpen), [true, true, true, true])
     }
 
     /// "Dismiss All" runs every row's ✕ (the rows under "+N more" too) and leaves a row without one alone.
@@ -120,19 +76,8 @@ final class PopupStyleTests: XCTestCase {
         XCTAssertEqual(rows.count, 6)
         XCTAssertTrue(rows.allSatisfy { $0.close?.run != nil }, "every row has its ✕")
         rows[2].close = nil
-        PopupView.dismissAll(rows)
+        PDNoticeView.closeAll(rows)
         XCTAssertEqual(dismissed, model.rows.map(\.pr.id).enumerated().filter { $0.offset != 2 }.map(\.element))
-    }
-
-    /// A tooltip or menu sits under its button, above it when there is no room below.
-    func test_floatPlacement() {
-        typealias F = PopupFloatPanels
-        let visible = NSRect(x: 0, y: 0, width: 1470, height: 919)
-        let button = NSRect(x: 1400, y: 620, width: 60, height: 26)
-        let tip = F.below(CGSize(width: 200, height: 24), button, in: visible)
-        XCTAssertEqual(tip.maxY, button.minY - 6)
-        XCTAssertEqual(tip.maxX, visible.maxX - 8, "pulled in from the right edge")
-        XCTAssertEqual(F.below(CGSize(width: 200, height: 24), NSRect(x: 100, y: 10, width: 60, height: 26), in: visible).minY, 36 + 6, "above when no room")
     }
 
     /// While the pointer is on the pop-up, changes wait for it to leave; the pop-up's own buttons act at once.
@@ -148,7 +93,7 @@ final class PopupStyleTests: XCTestCase {
         XCTAssertEqual(model.events.last?.kind, .ciPassed, "the latest is not the lead")
         let c = content(model)
         XCTAssertEqual(c.state, "Mentioned")
-        XCTAssertEqual(c.detail, "@dana can you OK the migration? It runs on live data tonight.")
+        XCTAssertEqual(c.quote, "@dana can you OK the migration? It runs on live data tonight.")
         XCTAssertEqual(c.context, "jordan mentioned you in a comment")
         XCTAssertEqual(c.others, ["CI passed", "riley pushed 4e1d0aa"])
         XCTAssertEqual(c.who, "jordan · 2 min")
@@ -161,7 +106,7 @@ final class PopupStyleTests: XCTestCase {
         let note = PanelModel.sample(.note, id: "note:x")
         block.rows.insert(note, at: 0)
         XCTAssertEqual(content(block).rows.map(\.urgent), [true, false, true, false, false, true, false])
-        XCTAssertEqual(content(block).rows.map(PopupBlockState().isOpen), [true, false, true, false, false, true, false])
+        XCTAssertEqual(content(block).rows.map(PDNoticeBlock().isOpen), [true, false, true, false, false, true, false])
         let row = content(block).rows[1]
         XCTAssertEqual(row.close?.title, "Close", "every row can be dropped: its ✕, drawn in the row's top line")
         XCTAssertTrue(row.actions.contains { $0.title == "Snooze" && $0.menu != nil } && row.actions.contains { $0.title == "Dismiss" }, "the item's own actions")
@@ -172,13 +117,13 @@ final class PopupStyleTests: XCTestCase {
     func test_runLine() {
         let model = PanelModel.sample(.comments)
         model.actions = [PanelAction(id: Automation.handlerID, title: "Handle with Agent") {}]
-        func content(_ m: PanelModel) -> PopupContent {
+        func content(_ m: PanelModel) -> PDNotice {
             NotificationContent(model: m, onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }).content
         }
-        XCTAssertNil(content(model).run)
+        XCTAssertNil(content(model).progress)
         let starting = RunLine(phase: .starting, text: "Starting Handle with Agent…")
         NotificationPanels.apply(starting, to: model)
-        XCTAssertEqual(content(model).run, starting, "the line replaces the action row")
+        XCTAssertEqual(content(model).progress, starting.progress, "the line replaces the action row")
         XCTAssertTrue(model.pinned, "a Capsule or Island opens to show it")
 
         let running = RunLine(phase: .running, text: "Agent running · Handle with Agent in Ghostex")
@@ -193,7 +138,7 @@ final class PopupStyleTests: XCTestCase {
         XCTAssertFalse(NotificationPanels.isUrgent(row), "a plain row starts closed")
         XCTAssertTrue(NotificationPanels.apply(RunLine(phase: .running, text: "Agent running"), to: row))
         XCTAssertTrue(NotificationPanels.isUrgent(row), "its group row starts open")
-        XCTAssertEqual(content(digest).rows.map { $0.run != nil }, [false, false, true], "only that pull request's row")
+        XCTAssertEqual(content(digest).rows.map { $0.progress != nil }, [false, false, true], "only that pull request's row")
         XCTAssertFalse(NotificationPanels.staysUp(digest), "running: the hide timer may still take it")
         NotificationPanels.apply(RunLine(phase: .failed, text: "no terminal · Couldn't start Handle with Agent"), to: row)
         XCTAssertTrue(NotificationPanels.staysUp(digest), "a failure stays until closed")
@@ -231,7 +176,7 @@ final class PopupStyleTests: XCTestCase {
         XCTAssertEqual(AlertStyle.perCase, [.hairline, .capsule, .island])
     }
 
-    func content(_ model: PanelModel) -> PopupContent {
+    func content(_ model: PanelModel) -> PDNotice {
         NotificationContent(model: model, onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }).content
     }
 
@@ -240,56 +185,6 @@ final class PopupStyleTests: XCTestCase {
         for c in PopupCase.allCases where c != .note {
             let model = PanelModel.sample(c)
             XCTAssertEqual(Notify.popupCase(model.events, pr: model.pr), c, c.rawValue)
-        }
-    }
-
-    /// Every text of every theme reaches 4.5:1, light and dark, on each surface it is drawn on: the header's gradient (both
-    /// ends), cards, pills, circles and the filled button. A new theme is checked by adding it to `all`.
-    func test_themeContrast() {
-        var dark = EnvironmentValues()
-        dark.colorScheme = .dark
-        var light = EnvironmentValues()
-        light.colorScheme = .light
-        typealias RGB = (Double, Double, Double)
-        func rgb(_ color: Color, _ env: EnvironmentValues, over base: RGB) -> RGB {
-            let r = color.resolve(in: env)  // red/green/blue are gamma-encoded sRGB; blend there, as the screen does
-            let a = Double(r.opacity)
-            return (Double(r.red) * a + base.0 * (1 - a), Double(r.green) * a + base.1 * (1 - a), Double(r.blue) * a + base.2 * (1 - a))
-        }
-        func ratio(_ a: RGB, _ b: RGB) -> Double {
-            func lin(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-            func lum(_ c: RGB) -> Double { 0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2) }
-            let (x, y) = (lum(a), lum(b))
-            return (max(x, y) + 0.05) / (min(x, y) + 0.05)
-        }
-        XCTAssertEqual(ratio((1, 1, 1), (0, 0, 0)), 21, accuracy: 0.01, "the formula: white on black is 21:1")
-        XCTAssertEqual(ratio(rgb(.white, light, over: (0, 0, 0)), rgb(.black, light, over: (1, 1, 1))), 21, accuracy: 0.01)
-        XCTAssertNotEqual(rgb(Theme.needsYou, dark, over: (0, 0, 0)).0, rgb(Theme.needsYou, light, over: (0, 0, 0)).0, accuracy: 0.01,
-                          "dynamic hues resolve per environment")
-        for theme in PopupTheme.all {
-            for (mode, env) in [("light", light), ("dark", dark)] {
-                func check(_ name: String, _ text: Color, on background: Color) {
-                    let base = rgb(background, env, over: (1, 1, 1))
-                    XCTAssertGreaterThanOrEqual(ratio(rgb(text, env, over: base), base), 4.5, "\(theme.id) \(mode): \(name)")
-                }
-                let surfaces = [("window", theme.window), ("card", theme.surface), ("header top", theme.heroTop), ("header bottom", theme.heroBottom), ("soft", theme.soft)]
-                for (place, surface) in surfaces {
-                    check("ink on \(place)", theme.ink, on: surface)
-                    check("secondaryInk on \(place)", theme.secondaryInk, on: surface)
-                    check("primary on \(place)", theme.primary, on: surface)
-                }
-                for kind in [PopupKind.pullRequest, .issue, .discussion] {
-                    for (place, surface) in surfaces { check("\(kind.word) on \(place)", kind.hue, on: surface) }
-                    check("the icon on the \(kind.word) tile", kind.tileInk, on: kind.tile)
-                }
-                check("the filled button", theme.onPrimary, on: theme.primary)
-                for level in PopupLevel.allCases {
-                    check("\(level) on its pill", theme.hue(level), on: theme.pill(level))
-                    check("\(level) on a card", theme.hue(level), on: theme.surface)
-                    check("the icon in the \(level) circle", theme.circleInk, on: theme.pastel(level))
-                    check("onSignal on \(level)", theme.onSignal, on: theme.hue(level))
-                }
-            }
         }
     }
 }
@@ -310,10 +205,9 @@ extension ScreenshotRenderTests {
         }
         /// A panel on a desktop-like backdrop, `pad` around its whole (fixed) frame.
         @discardableResult
-        func shot(_ name: String, _ model: PanelModel, open: Bool, dark: Bool, appearance: NSAppearance.Name? = nil,
-                  theme: PopupTheme = .soft) throws -> NSBitmapImageRep {
+        func shot(_ name: String, _ model: PanelModel, open: Bool, dark: Bool, appearance: NSAppearance.Name? = nil) throws -> NSBitmapImageRep {
             let size = model.style.panelSize
-            return try render(content(model, open: open).environment(\.popupTheme, theme).padding(16).background(Self.backdrop(dark)),
+            return try render(content(model, open: open).padding(16).background(Self.backdrop(dark)),
                               size: NSSize(width: size.width + 32, height: size.height + 32), dark: dark, appearance: appearance, to: file(name))
         }
         func styled(_ c: PopupCase, _ style: AlertStyle, edit: (PanelModel) -> Void = { _ in }) -> PanelModel {
@@ -355,24 +249,23 @@ extension ScreenshotRenderTests {
         try render(VStack(alignment: .leading, spacing: 6) {
                        content(hovered, open: true).frame(height: 230, alignment: .top)
                        HStack(alignment: .top, spacing: 24) {
-                           PopupTipView(text: snooze.help ?? "")
-                           PopupMenuView(items: snooze.menu ?? [], pick: { _ in })
+                           TipBubble(text: snooze.tip)
+                           FloatingMenu(items: snooze.menu ?? [], pick: { _ in })
                        }.padding(.leading, 40)
                    }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Self.backdrop(true)),
                    size: NSSize(width: 720, height: 520), dark: true, to: file("text-tip-and-snooze-menu"))
         text.append("text-tip-and-snooze-menu")
         sections.insert(("Pop-up text", "The Island (the default for every case), open: who · age on the state line, repository and branch under the title, who said it where, the quote (markdown cleaned, your @login highlighted), \"+N more\". Then the group block of seven with one row opened by a click, and the Snooze tooltip and menu.", text), at: 0)
 
-        // Every theme × style × case, collapsed (c) and open (x): a new theme or shape is rendered here without edits.
-        for theme in PopupTheme.all {
+        // Every style × case, collapsed (c) and open (x).
         for style in AlertStyle.perCase {
             var images: [String] = []
             for c in PopupCase.allCases {
                 let states: [(String, Bool)] = style == .hairline || c == .note ? [("x", true)] : [("c", false), ("x", true)]
                 for (state, open) in states {
                     for (mode, dark) in modes {
-                        let name = "\(theme.id)-\(style.rawValue)-\(c.rawValue)-\(state)-\(mode)"
-                        try shot(name, styled(c, style), open: open, dark: dark, theme: theme)
+                        let name = "soft-\(style.rawValue)-\(c.rawValue)-\(state)-\(mode)"
+                        try shot(name, styled(c, style), open: open, dark: dark)
                         images.append(name)
                     }
                 }
@@ -380,21 +273,19 @@ extension ScreenshotRenderTests {
             for extra in ["offer", "long"] {
                 for (state, open) in style == .hairline || extra == "offer" ? [("x", true)] : [("c", false), ("x", true)] {
                     for (mode, dark) in modes {
-                        let name = "\(theme.id)-\(style.rawValue)-\(extra)-\(state)-\(mode)"
-                        try shot(name, extra == "offer" ? Self.offer(style) : Self.long(style), open: open, dark: dark, theme: theme)
+                        let name = "soft-\(style.rawValue)-\(extra)-\(state)-\(mode)"
+                        try shot(name, extra == "offer" ? Self.offer(style) : Self.long(style), open: open, dark: dark)
                         images.append(name)
                     }
                 }
             }
-            sections.append(("\(theme.name) · \(style.rawValue.capitalized)", "c = collapsed, x = open (forced; live it opens on hover or the pin). offer = Run buttons + Handle with Agent; long = long title, repo and \"Team review requested · 3 updates\".", images))
-        }
-
+            sections.append((style.rawValue.capitalized, "c = collapsed, x = open (forced; live it opens on hover or the pin). offer = Run buttons + Handle with Agent; long = long title, repo and \"Team review requested · 3 updates\".", images))
         }
 
         // The group block: 2, 4 and 7 items (a note on top), all closed but the urgent ones, one opened by a click, and Always
         // expanded; plus 6 on a short screen (open rows fold into "+N more").
         var digests: [String] = []
-        for theme in PopupTheme.all {
+        do {
             for (count, mode, room) in [(2, "click", CGFloat.greatestFiniteMagnitude), (4, "click", .greatestFiniteMagnitude), (4, "open1", .greatestFiniteMagnitude),
                                         (7, "click", .greatestFiniteMagnitude), (7, "always", .greatestFiniteMagnitude), (6, "always-short", 520)] {
                 for (appearance, dark) in modes {
@@ -404,8 +295,8 @@ extension ScreenshotRenderTests {
                     model.block.always = mode.hasPrefix("always")
                     model.block.room = room
                     if mode == "open1" { model.block.expanded = model.rows[0].pr.id }
-                    let name = "\(theme.id)-group-\(count)-\(mode)-\(appearance)"
-                    try shot(name, model, open: true, dark: dark, theme: theme)
+                    let name = "soft-group-\(count)-\(mode)-\(appearance)"
+                    try shot(name, model, open: true, dark: dark)
                     digests.append(name)
                 }
             }

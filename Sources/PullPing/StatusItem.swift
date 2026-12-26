@@ -1,4 +1,5 @@
 import AppKit
+import PadinaDesignSystem
 import PullPingCore
 import SwiftUI
 
@@ -11,7 +12,7 @@ final class StatusItem: NSObject, NSPopoverDelegate {
     private var item: NSStatusItem?
     let popover = NSPopover()
     /// Its tooltips, drawn by PullPing.
-    let floats = PopupFloatPanels()
+    let floats = PDFloatPanels()
     private var visibility: NSKeyValueObservation?
     /// While the popover is open: a click anywhere else or Escape closes it, even when the panel isn't key or focused
     /// (`.transient` and `onExitCommand` alone missed clicks in other apps and Escape without a focused view).
@@ -109,7 +110,7 @@ final class StatusItem: NSObject, NSPopoverDelegate {
         guard let store else { return }
         if popover.isShown { popover.performClose(nil); return }
         let room = (button.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? .greatestFiniteMagnitude
-        let host = NSHostingController(rootView: StatusPanelView(store: store, height: min(StatusPanelView.size.height, room - 40)).environment(\.popupFloats, floats.floats))
+        let host = NSHostingController(rootView: StatusPanelView(store: store, height: min(StatusPanelView.size.height, room - 40)).environment(\.pdFloats, floats.floats))
         host.sizingOptions = .preferredContentSize
         popover.contentViewController = host
         // User click only: arrows and Return need a key window. Not `activate()`: on macOS 14+ that is a request the front app

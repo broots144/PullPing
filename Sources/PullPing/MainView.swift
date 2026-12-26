@@ -1,3 +1,4 @@
+import PadinaDesignSystem
 import PullPingCore
 import SwiftUI
 
@@ -256,7 +257,7 @@ struct PRListView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if let notice = store.justDismissed {
-                UndoStrip(store: store, notice: notice).padding(.horizontal, 10).padding(.vertical, 6).background(.bar)
+                store.undoStrip(notice).padding(.horizontal, 10).padding(.vertical, 6).background(.bar)
             } else if store.offline {
                 Label(store.freshness, systemImage: "wifi.slash")
                     .font(.callout).foregroundStyle(.secondary)
@@ -422,16 +423,16 @@ struct PRRow: View {
     let account: String?
     let counting: Set<NeedReason>
     let now: Date
-    let dismiss: DismissStep
+    let dismiss: PDDismiss
 
     var body: some View {
-        let unread = Attention.unread(pr) > 0, state = LookState(pr, counting: counting), pills = pr.pills(counting: counting)
+        let unread = Attention.unread(pr) > 0, role = PDRole(pr, counting: counting), pills = pr.pills(counting: counting)
         HStack(alignment: .top, spacing: 9) {
-        LookTile(kind: pr.kind, size: 24).padding(.top, 2).help("\(pr.kind.word): \(state.sentence.lowercased())")
+        PDTile(pr.kind.mark ?? .circle, icon: pr.kind.icon, size: 24).padding(.top, 2).help("\(pr.kind.word): \(role.itemSentence.lowercased())")
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 HStack(spacing: 0) {
-                    KindWord(kind: pr.kind)
+                    pr.kind.label
                     ViewThatFits(in: .horizontal) {  // the owner goes first, the number never
                         ForEach([pr.repo, String(pr.repo.split(separator: "/").last ?? "")], id: \.self) { Text(verbatim: " · \($0) #\(pr.number)").lineLimit(1) }
                     }
@@ -440,7 +441,7 @@ struct PRRow: View {
                 if let account { Chip(text: account, symbol: "person.crop.circle") }
                 Spacer(minLength: 4)
                 if unread { NewDot() }
-                if state.needsMe || unread || pr.hidden { DismissButton(step: dismiss) }
+                if role.needsYou || unread || pr.hidden { PDDismissButton(dismiss) }
             }
             .font(.caption)
             Text(pr.title)
@@ -450,7 +451,7 @@ struct PRRow: View {
                 .help(pr.title)
             HStack(spacing: 4) {
                 ForEach(Array(pills.enumerated()), id: \.offset) { i, chip in
-                    LookPill(text: chip.text, symbol: chip.symbol, level: chip.level, strong: i == 0 && state.needsMe)
+                    PDPill(chip.text, symbol: chip.symbol, role: chip.role, filled: i == 0 && role.needsYou)
                 }
                 Spacer(minLength: 4)
                 if let last = pr.events.last {
@@ -831,7 +832,7 @@ struct PRDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                KindWord(kind: pr.kind)
+                pr.kind.label
                 Text(verbatim: "·").foregroundStyle(.secondary)
                 Link(pr.repo, destination: repoURL).help("Open the repository on GitHub")
                 Text(verbatim: "#\(pr.number)").foregroundStyle(.secondary)

@@ -1,4 +1,5 @@
 import AppKit
+import PadinaDesignSystem
 import PullPingCore
 import SwiftUI
 
@@ -19,64 +20,65 @@ private func rgb(_ hex: UInt32) -> NSColor {
     NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
 }
 
-/// Signal hues, the look's own (`PopupTheme.soft`): deep in light mode, pale in dark, so they pass as text at caption size.
+/// Signal hues, the design system's own (`PDTheme`): deep in light mode, pale in dark, so they pass as text at caption size.
 /// State is never carried by colour alone: every use has a symbol and a word.
 enum Theme {
-    static let needsYou = PopupTheme.soft.hue(.needsYou)  // amber
-    static let good = PopupTheme.soft.hue(.good)          // green
-    static let bad = PopupTheme.soft.hue(.bad)            // red
-    static let merged = PopupTheme.soft.hue(.merged)      // purple
+    static let look = PDTheme()
+    static let needsYou = look.tone(.turn).ink  // amber
+    static let good = look.tone(.ready).ink     // green
+    static let bad = look.tone(.fix).ink        // red
+    static let merged = look.tone(.done).ink    // purple
     static let neutral = Color.secondary
     /// Text on a filled signal button: white on the deep light fills, ink on the bright dark fills.
-    static let onSignal = PopupTheme.soft.onSignal
+    static let onSignal = look.onTone
     /// Ko-fi red, the support card's Tip button (MeetAlert's values).
     static let kofi = dyn(light: rgb(0xC8302D), dark: rgb(0xFF5E5B), hcLight: rgb(0xA32320), hcDark: rgb(0xFF8783))
     /// The support card's base tint over `.regularMaterial`: navy ink, not neutral black.
     static let cardInk = dyn(light: NSColor(white: 1, alpha: 0.45), dark: NSColor(srgbRed: 0.05, green: 0.07, blue: 0.13, alpha: 0.55))
 
-    static let panelWidth: CGFloat = 420
+    static let panelWidth = PDNoticeStyle.width
     /// The open Island's most, the default pop-up (`AlertStyle.expanded`); renders size their pictures with it.
     static let panelHeight: CGFloat = 345
 }
 
 extension EventKind {
     /// (Row verb, symbol, hue). The Settings label and panel kind word, `label`, is in Core.
-    private var look: (verb: String, symbol: String, level: PopupLevel) {
+    private var look: (verb: String, symbol: String, role: PDRole) {
         switch self {
-        case .comment: ("commented", "bubble.left", .neutral)
-        case .mentioned: ("mentioned you", "at", .needsYou)
-        case .reviewApproved: ("approved", "checkmark.circle", .good)
-        case .reviewChangesRequested: ("requested changes", "exclamationmark.bubble", .bad)
-        case .reviewCommented: ("reviewed", "text.bubble", .neutral)
-        case .reviewRequested: ("requested your review", "person.crop.circle.badge.exclamationmark", .needsYou)
-        case .assigned: ("assigned you", "person.crop.circle.badge.checkmark", .needsYou)
-        case .newCommits: ("pushed commits", "arrow.triangle.branch", .neutral)
-        case .ciPassed: ("CI passed", "checkmark.seal", .good)
-        case .ciFailed: ("CI failed", "xmark.octagon", .bad)
-        case .readyForReview: ("marked ready", "eye", .neutral)
-        case .convertedToDraft: ("converted to draft", "pencil.circle", .neutral)
-        case .merged: ("merged", "arrow.triangle.merge", .merged)
-        case .closed: ("closed", "xmark.circle", .neutral)
-        case .reopened: ("reopened", "arrow.uturn.left.circle", .neutral)
-        case .reviewDismissed: ("dismissed a review", "hand.raised.slash", .neutral)
-        case .retitled: ("renamed", "pencil", .neutral)
-        case .labeled: ("changed labels", "tag", .neutral)
-        case .reviewReminder: ("reminder", "bell.badge", .needsYou)
-        case .conflicts: ("Conflicts with base", "exclamationmark.triangle", .bad)
-        case .readyToMerge: ("Ready to merge", "checkmark.circle", .good)
-        case .reminder: ("reminded you", "alarm", .needsYou)
-        case .issueOpened: ("opened this issue", "plus.circle", .needsYou)
-        case .discussionOpened: ("started this discussion", "quote.bubble", .neutral)
-        case .pullOpened: ("opened this pull request", "plus.circle", .neutral)
-        case .answered: ("marked an answer", "checkmark.bubble", .good)
+        case .comment: ("commented", "bubble.left", .quiet)
+        case .mentioned: ("mentioned you", "at", .turn)
+        case .reviewApproved: ("approved", "checkmark.circle", .ready)
+        case .reviewChangesRequested: ("requested changes", "exclamationmark.bubble", .fix)
+        case .reviewCommented: ("reviewed", "text.bubble", .quiet)
+        case .reviewRequested: ("requested your review", "person.crop.circle.badge.exclamationmark", .turn)
+        case .assigned: ("assigned you", "person.crop.circle.badge.checkmark", .turn)
+        case .newCommits: ("pushed commits", "arrow.triangle.branch", .quiet)
+        case .ciPassed: ("CI passed", "checkmark.seal", .ready)
+        case .ciFailed: ("CI failed", "xmark.octagon", .fix)
+        case .readyForReview: ("marked ready", "eye", .quiet)
+        case .convertedToDraft: ("converted to draft", "pencil.circle", .quiet)
+        case .merged: ("merged", "arrow.triangle.merge", .done)
+        case .closed: ("closed", "xmark.circle", .quiet)
+        case .reopened: ("reopened", "arrow.uturn.left.circle", .quiet)
+        case .reviewDismissed: ("dismissed a review", "hand.raised.slash", .quiet)
+        case .retitled: ("renamed", "pencil", .quiet)
+        case .labeled: ("changed labels", "tag", .quiet)
+        case .reviewReminder: ("reminder", "bell.badge", .turn)
+        case .conflicts: ("Conflicts with base", "exclamationmark.triangle", .fix)
+        case .readyToMerge: ("Ready to merge", "checkmark.circle", .ready)
+        case .reminder: ("reminded you", "alarm", .turn)
+        case .issueOpened: ("opened this issue", "plus.circle", .turn)
+        case .discussionOpened: ("started this discussion", "quote.bubble", .quiet)
+        case .pullOpened: ("opened this pull request", "plus.circle", .quiet)
+        case .answered: ("marked an answer", "checkmark.bubble", .ready)
         }
     }
 
     var verb: String { look.verb }
     var symbol: String { look.symbol }
-    var level: PopupLevel { look.level }
+    var role: PDRole { look.role }
     /// Lists and chips keep the system's secondary for neutral; the panels use the theme's.
-    var hue: Color { look.level == .neutral ? Theme.neutral : PopupTheme.soft.hue(look.level) }
+    var hue: Color { look.role == .quiet ? Theme.neutral : Theme.look.tone(look.role).ink }
 }
 
 /// Small capsule: symbol in the hue plus a word, so the state never rests on colour.
@@ -84,8 +86,8 @@ struct Chip: View {
     let text: String
     let symbol: String
     var tint: Color = Theme.neutral
-    /// The open pop-up's pill takes its colours from this (`LookPill`).
-    var level = PopupLevel.neutral
+    /// The open pop-up's pill takes its colours from this (`LookRow.content`).
+    var role = PDRole.quiet
 
     var body: some View {
         HStack(spacing: 3) {
@@ -112,13 +114,13 @@ struct NewDot: View {
 }
 
 extension Attention.Lead.Tone {
-    var level: PopupLevel {
+    var role: PDRole {
         switch self {
-        case .needsYou: .needsYou
-        case .good: .good
-        case .bad: .bad
-        case .merged: .merged
-        case .neutral: .neutral
+        case .needsYou: .turn
+        case .good: .ready
+        case .bad: .fix
+        case .merged: .done
+        case .neutral: .quiet
         }
     }
 }
@@ -127,23 +129,23 @@ extension TrackedPR {
     /// The status chip of its bucket (`Attention.lead`), the reminder, Draft, CI and Muted, in reading order.
     var chips: [Chip] {
         var chips: [Chip] = []
-        func add(_ text: String, _ symbol: String, _ level: PopupLevel = .neutral) {
-            let plain = [.neutral, .waiting].contains(level)
-            chips.append(Chip(text: text, symbol: symbol, tint: plain ? Theme.neutral : PopupTheme.soft.hue(level), level: level))
+        func add(_ text: String, _ symbol: String, _ role: PDRole = .quiet) {
+            let plain = [.quiet, .waiting].contains(role)
+            chips.append(Chip(text: text, symbol: symbol, tint: plain ? Theme.neutral : Theme.look.tone(role).ink, role: role))
         }
         let lead = Attention.lead(self)
-        if let lead { add(lead.text, lead.symbol, lead.tone == .neutral ? (LookState(self) == .waiting ? .waiting : .neutral) : lead.tone.level) }
-        if answered == true { add("Answered", "checkmark.bubble", .good) }
+        if let lead { add(lead.text, lead.symbol, lead.tone == .neutral ? (PDRole(self) == .waiting ? .waiting : .quiet) : lead.tone.role) }
+        if answered == true { add("Answered", "checkmark.bubble", .ready) }
         if Attention.reminderDue(self) {
-            add("Reminder", "alarm", .needsYou)
+            add("Reminder", "alarm", .turn)
         } else if let remindAt {
             add("Remind " + Remind.label(remindAt, now: Date()), "alarm")
         }
         if state == .open && isDraft && Attention.bucket(self) != .draft { add("Draft", "circle.dashed") }
         if state == .open && !(lead?.text.hasPrefix("CI") ?? false) {  // the status chip may already be about CI
             switch ci {
-            case .success: add("CI passed", "checkmark.circle", .good)
-            case .failure: add("CI failed", "xmark.circle", .bad)
+            case .success: add("CI passed", "checkmark.circle", .ready)
+            case .failure: add("CI failed", "xmark.circle", .fix)
             case .pending: add("CI running", "circle.dotted", .waiting)
             case .none: break
             }
@@ -175,22 +177,22 @@ extension NeedReason {
     }
 
     /// A notification panel's symbol and hue: amber for a turn, red for something broken, green for ready.
-    var look: (symbol: String, level: PopupLevel) {
+    var look: (symbol: String, role: PDRole) {
         switch self {
-        case .toReview: ("eye", .needsYou)
-        case .reReview: ("arrow.triangle.2.circlepath", .needsYou)
-        case .teamToReview: ("person.3", .needsYou)
-        case .changesRequested: ("exclamationmark.bubble", .bad)
-        case .ciFailed: ("xmark.octagon", .bad)
-        case .conflicts: ("exclamationmark.triangle", .bad)
-        case .toTriage: ("plus.circle", .needsYou)
-        case .mentioned: ("at", .needsYou)
-        case .assigned: ("person.crop.circle.badge.checkmark", .needsYou)
-        case .newComments: ("bubble.left", .needsYou)
-        case .readyToMerge: ("checkmark.circle", .good)
-        case .reminder: ("alarm", .needsYou)
-        case .waitingReply: ("arrowshape.turn.up.left", .needsYou)
-        case .update: ("bell", .neutral)
+        case .toReview: ("eye", .turn)
+        case .reReview: ("arrow.triangle.2.circlepath", .turn)
+        case .teamToReview: ("person.3", .turn)
+        case .changesRequested: ("exclamationmark.bubble", .fix)
+        case .ciFailed: ("xmark.octagon", .fix)
+        case .conflicts: ("exclamationmark.triangle", .fix)
+        case .toTriage: ("plus.circle", .turn)
+        case .mentioned: ("at", .turn)
+        case .assigned: ("person.crop.circle.badge.checkmark", .turn)
+        case .newComments: ("bubble.left", .turn)
+        case .readyToMerge: ("checkmark.circle", .ready)
+        case .reminder: ("alarm", .turn)
+        case .waitingReply: ("arrowshape.turn.up.left", .turn)
+        case .update: ("bell", .quiet)
         }
     }
 }

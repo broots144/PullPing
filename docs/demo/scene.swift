@@ -4,6 +4,7 @@
 // launched: the Store is the memory-only fixture store (Fixtures.sampleStore, persist: false).
 import AppKit
 import SwiftUI
+import PadinaDesignSystem
 import PullPingCore
 @testable import PullPing
 
@@ -125,7 +126,7 @@ private let glyphSize: CGFloat = 18  // menubar.png is 18x18 pt; NSStatusBarButt
 // MARK: - scenes
 
 @MainActor func pullPingScenes() -> [Scene] {
-    PopupSourceTag.iconOverride = NSImage(contentsOfFile: ProcessInfo.processInfo.environment["PULLPING_ASSETS"]! + "/AppIcon.icns")  // this binary has no app icon
+    (PDApp.name, PDApp.icon) = ("PullPing", NSImage(contentsOfFile: ProcessInfo.processInfo.environment["PULLPING_ASSETS"]! + "/AppIcon.icns"))  // this binary has no app icon
     let calm = makeStore(arrived: false), busy = makeStore(arrived: true)
     let before = calm.badgeCount, after = busy.badgeCount  // Store.badgeCount: what needs me (review requests, changes requested, new comments...)
 
@@ -139,7 +140,7 @@ private let glyphSize: CGFloat = 18  // menubar.png is 18x18 pt; NSStatusBarButt
     let note = capture(NotificationContent(model: model, onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }),
                        size: model.style.panelSize)
     // NotificationPanels.frame: 12 pt margin, top right; the card sits `inset` in from the frame's sides, at its top.
-    let noteOrigin = CGPoint(x: W - 12 - model.style.expanded.width - model.style.inset, y: Demo.barHeight + 12)
+    let noteOrigin = CGPoint(x: W - 12 - model.style.panelSize.width + model.style.inset, y: Demo.barHeight + 12)
     let dismiss = dismissButtonCenter(note)
     let dismissAt = CGPoint(x: noteOrigin.x + dismiss.x, y: noteOrigin.y + dismiss.y)
 

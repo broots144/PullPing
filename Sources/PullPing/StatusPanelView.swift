@@ -1,4 +1,5 @@
 import AppKit
+import PadinaDesignSystem
 import PullPingCore
 import SwiftUI
 
@@ -23,11 +24,11 @@ struct StatusPanelView: View {
     static let fewItems = 5
     /// Decided once per list, so a check that adds or removes an item never opens or closes a group by itself.
     @State private var startsOpen: Bool?
-    @State private var scroll = LookScroll()
+    @State private var scroll = PDScroll()
     /// The filters' (and banners') height under the header.
     @State private var barHeight: CGFloat = 46
     @FocusState private var listFocused: Bool
-    @Environment(\.popupTheme) private var theme
+    @Environment(\.pdTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(DefaultsKey.panelFilter) private var filter = Filter.needsMe
     /// Account id, empty = All Accounts; `Store.panelScope` resolves it.
@@ -46,7 +47,12 @@ struct StatusPanelView: View {
             ZStack(alignment: .top) {
                 content(scope)
                 VStack(spacing: 0) {
-                    LookHeader(store: store, summary: LookSummary(store: store, scope: scope), scroll: scroll) { accountPicker(scope) } more: { moreButton }
+                    let summary = LookSummary(store: store, scope: scope)
+                    PDHeader(summary.headline, counts: summary.counts, tip: summary.breakdown, status: summary.status(store), scroll: scroll, refresh: { if !store.syncing { store.refresh() } }) {
+                        accountPicker(scope)
+                    } more: {
+                        moreButton
+                    }
                     bar(scope)
                         .background(theme.window)
                         .background(GeometryReader { g in Color.clear.onAppear { barHeight = g.size.height }.onChange(of: g.size.height) { barHeight = $1 } })
@@ -72,7 +78,7 @@ struct StatusPanelView: View {
                     ForEach(scopes, id: \.1) { name, option in segment(name, option, chosen: option == scope) }
                 }
                 .padding(2).background(Capsule().fill(theme.surface.opacity(0.65)))
-                PopUpMenuButton(chevron: true) {
+                PDMenuButton {
                     let menu = NSMenu()
                     for (name, option) in scopes {
                         let signal = store.signals(option).values.reduce(Signal(), +)
@@ -82,12 +88,15 @@ struct StatusPanelView: View {
                     }
                     return menu
                 } label: {
-                    Text(verbatim: scopes.first { $0.1 == scope }?.0 ?? "").font(Look.font(13, .bold)).foregroundStyle(theme.primary)
+                    HStack(spacing: 3) {
+                        Text(verbatim: scopes.first { $0.1 == scope }?.0 ?? "").font(PDType.heading).foregroundStyle(theme.accent)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+                    }
                 }
-                .tip("Choose whose items to show").accessibilityLabel("Account")
+                .pdTip("Choose whose items to show").accessibilityLabel("Account")
             }
         } else {
-            Text(verbatim: "PullPing" + (store.accounts.first.map { " · \($0.displayName)" } ?? "")).font(Look.font(13, .bold)).foregroundStyle(theme.primary)
+            Text(verbatim: "PullPing" + (store.accounts.first.map { " · \($0.displayName)" } ?? "")).font(PDType.heading).foregroundStyle(theme.accent)
                 .lineLimit(1)
         }
     }
@@ -97,31 +106,31 @@ struct StatusPanelView: View {
         let failed = store.errorAccounts.first { option == .account($0.id) }.flatMap { store.statuses[$0.id]?.word }
         return Button { account = option.key } label: {
             HStack(spacing: 4) {
-                Text(verbatim: signal.needs > 0 ? "\(name) \(signal.needs)" : name).font(Look.font(11.5, chosen ? .bold : .medium)).fixedSize()
+                Text(verbatim: signal.needs > 0 ? "\(name) \(signal.needs)" : name).font(PDType.font(11.5, chosen ? .bold : .medium)).fixedSize()
                 if failed != nil {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(chosen ? theme.onPrimary : theme.hue(.bad))
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(chosen ? theme.onAccent : theme.tone(.fix).ink)
                 } else if signal.new > 0 && !chosen {
-                    Circle().fill(theme.primary).frame(width: 5, height: 5)
+                    Circle().fill(theme.accent).frame(width: 5, height: 5)
                 }
             }
-            .foregroundStyle(chosen ? theme.onPrimary : theme.ink)
+            .foregroundStyle(chosen ? theme.onAccent : theme.ink)
             .padding(.horizontal, 8).frame(height: 20)
-            .background(Capsule().fill(chosen ? theme.primary : .clear)).contentShape(Capsule())
+            .background(Capsule().fill(chosen ? theme.accent : .clear)).contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .tip([option == .all ? "Show all accounts" : "Show \(name) only", failed, signal.spoken].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". "))
+        .pdTip([option == .all ? "Show all accounts" : "Show \(name) only", failed, signal.spoken].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". "))
         .accessibilityLabel([name, failed ?? "", signal.spoken].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     private var moreButton: some View {
-        PopUpMenuButton(chevron: false) {
+        PDMenuButton {
             StatusItem.shared.makeMenu() ?? NSMenu()
         } label: {
             // A menu, not Settings: no gear (SYM-2).
-            Image(systemName: "ellipsis.circle").font(.system(size: 16, weight: .semibold)).foregroundStyle(theme.primary).accessibilityLabel("More")
+            Image(systemName: "ellipsis.circle").font(.system(size: 16, weight: .semibold)).foregroundStyle(theme.accent).accessibilityLabel("More")
         }
-        .tip("More: Open Window, Pause Notifications, Settings, Quit")
+        .pdTip("More: Open Window, Pause Notifications, Settings, Quit")
     }
 
     // MARK: Filters and banners
@@ -130,8 +139,8 @@ struct StatusPanelView: View {
         let repo = store.activeRepo(store.panelRepoFilter, scope)
         return VStack(alignment: .leading, spacing: 7) {
             ForEach(store.errorAccounts) { account in
-                LookBanner(symbol: "exclamationmark.triangle.fill", text: "\(account.displayName): \((store.statuses[account.id] ?? .ok).word)", level: .bad) {
-                    Button("Fix in Settings…") { SettingsWindow.shared.show(tab: "Accounts") }.look(tip: "Sign in again or change the token, in Settings › Accounts")
+                PDBanner("\(account.displayName): \((store.statuses[account.id] ?? .ok).word)") {
+                    Button("Fix in Settings…") { SettingsWindow.shared.show(tab: "Accounts") }.pdButton(tip: "Sign in again or change the token, in Settings › Accounts")
                 }
             }
             if !store.accounts.isEmpty { filters(scope, repo: repo) }
@@ -140,9 +149,9 @@ struct StatusPanelView: View {
                     Image(systemName: "book.closed.fill").font(.system(size: 11, weight: .bold)).accessibilityHidden(true)
                     Text(verbatim: "Only \(repo)").lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
-                    Button("Show All") { store.panelRepoFilter = "" }.buttonStyle(.plain).foregroundStyle(theme.primary).tip("Show every repository again")
+                    Button("Show All") { store.panelRepoFilter = "" }.buttonStyle(.plain).foregroundStyle(theme.accent).pdTip("Show every repository again")
                 }
-                .font(Look.font(12, .bold)).foregroundStyle(theme.secondaryInk).padding(.horizontal, 4)
+                .font(PDType.font(12, .bold)).foregroundStyle(theme.secondaryInk).padding(.horizontal, 4)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
@@ -160,13 +169,13 @@ struct StatusPanelView: View {
                 let rest = shown.filter { !chips.contains($0) }
                 HStack(spacing: 6) {
                     ForEach(Array(chips), id: \.self) { chip($0, counts[$0] ?? 0, map) }
-                    PopUpMenuButton(chevron: false) {
+                    PDMenuButton {
                         FilterMenu.make(filters: shown, map: map, current: filter, repos: store.repos(scope), repo: repo,
                                         select: { choose($0) }, selectRepo: { store.panelRepoFilter = $0 })
                     } label: {
-                        LookChip(count: nil, title: "More", chosen: false, new: rest.contains { $0.signal(map).new > 0 }, chevron: true)
+                        PDChip("More", new: rest.contains { $0.signal(map).new > 0 }, chevron: true)
                     }
-                    .tip("More lists: " + (rest.map(\.title) + ["Repository"]).joined(separator: ", "))
+                    .pdTip("More lists: " + (rest.map(\.title) + ["Repository"]).joined(separator: ", "))
                     .accessibilityLabel("More filters")
                     .accessibilityValue(rest.filter { $0.signal(map).new > 0 }.map { "new activity in \($0.title)" }.joined(separator: ", "))
                 }
@@ -178,10 +187,10 @@ struct StatusPanelView: View {
     private func chip(_ option: Filter, _ count: Int, _ map: [Bucket: Signal]) -> some View {
         let signal = option.signal(map), loading = count == 0 && store.firstSync.contains(where: store.panelScope(account).covers)  // "0" would read as "found nothing"
         return Button { choose(option) } label: {
-            LookChip(count: loading ? nil : count, title: LookText.chip(option, count), chosen: option == filter, new: signal.new > 0)
+            PDChip(LookText.chip(option, count), count: loading ? nil : count, chosen: option == filter, new: signal.new > 0)
         }
         .buttonStyle(.plain)
-        .tip("Show \(option.title)" + (signal.spoken.isEmpty ? "" : ": \(signal.spoken)"))
+        .pdTip("Show \(option.title)" + (signal.spoken.isEmpty ? "" : ": \(signal.spoken)"))
         .accessibilityLabel(option.title)
         .accessibilityValue(["\(count) \(count == 1 ? "item" : "items")", signal.spoken].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(option == filter ? .isSelected : [])
@@ -195,13 +204,13 @@ struct StatusPanelView: View {
     private var footer: some View {
         Group {
             if let notice = store.justDismissed {
-                UndoStrip(store: store, notice: notice)
+                store.undoStrip(notice)
                     .background { Button("Undo") { store.undismiss(notice.prs) }.keyboardShortcut("z").opacity(0).accessibilityHidden(true) }
             } else {
                 HStack {
-                    Button("Open Window") { MainWindow.shared.show() }.look(tip: "Open the main window (⌘1): every list, with reviewers, checks and history")
+                    Button("Open Window") { MainWindow.shared.show() }.pdButton(tip: "Open the main window (⌘1): every list, with reviewers, checks and history")
                     Spacer()
-                    Button("Activity") { MainWindow.shared.showActivity() }.look(tip: "What happened lately, in the main window")
+                    Button("Activity") { MainWindow.shared.showActivity() }.pdButton(tip: "What happened lately, in the main window")
                 }
             }
         }
@@ -236,9 +245,9 @@ struct StatusPanelView: View {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     if ids.isEmpty || count == 0 && filter == .needsMe {  // also above the groups: Needs Me is empty
                         if let repo, case let hidden = self.sections(scope, repo: nil).reduce(0, { $0 + $1.prs.count }), hidden > 0, ids.isEmpty {
-                            LookEmpty(level: .info, symbol: "book.closed", title: "Nothing in \(repo)",
-                                      text: "\(filter.title) has \(hidden) \(hidden == 1 ? "item" : "items") in other repositories.") {
-                                Button("Show All Repositories") { store.panelRepoFilter = "" }.look(.filled, tip: "Show every repository again")
+                            PDEmpty("Nothing in \(repo)", text: "\(filter.title) has \(hidden) \(hidden == 1 ? "item" : "items") in other repositories.",
+                                    icon: "book.closed", role: .news) {
+                                Button("Show All Repositories") { store.panelRepoFilter = "" }.pdButton(.filled, tip: "Show every repository again")
                             }
                         } else {
                             LookEmptyState(store: store, filter: filter, scope: scope)
@@ -248,8 +257,8 @@ struct StatusPanelView: View {
                         if section.collapsed {
                             fold(section, scope, open: folds[section.title] ?? few, rows: rows)
                         } else {
-                            if !section.title.isEmpty { heading(section) }
-                            ForEach(section.prs) { pr in row(pr, scope, count: count, rows: rows, first: pr.id == first?.id).modifier(LookCard()).overlay { outline(pr) } }
+                            if !section.title.isEmpty { PDHeading(section.title, count: section.prs.count) }
+                            ForEach(section.prs) { pr in row(pr, scope, count: count, rows: rows, first: pr.id == first?.id).pdCard().pdSelected(selection.contains(pr.id)) }
                         }
                     }
                 }
@@ -257,17 +266,9 @@ struct StatusPanelView: View {
                 .frame(width: Self.size.width - 30).padding(.leading, 15).padding(.bottom, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .id("top")
-                .background(GeometryReader { g in
-                    let top = g.frame(in: .named("list")).minY
-                    Color.clear.onAppear { scroll.offset = 0 }
-                        .onChange(of: top) { _, top in scroll.offset = LookHeader<EmptyView, EmptyView>.full + barHeight - top }
-                })
+                .pdScrolls(scroll, bar: barHeight)
             }
-            // A fixed inset, whatever the header's height: the list never moves by itself, and a row the arrows reach is never under it.
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Color.clear.frame(height: LookHeader<EmptyView, EmptyView>.full + barHeight).allowsHitTesting(false)
-            }
-            .coordinateSpace(.named("list"))
+            .pdUnderHeader(bar: barHeight)
             .focusable(interactions: .edit).focusEffectDisabled().focused($listFocused)
             .onKeyPress(keys: [.upArrow, .downArrow, .home, .end], phases: [.down, .repeat]) { press in
                 move(press, rows: rows)
@@ -314,57 +315,36 @@ struct StatusPanelView: View {
     }
 
     /// Rows and groups open and close with a short slide, so the eye can follow what moved.
-    private var opening: Animation? { reduceMotion ? nil : .easeOut(duration: 0.18) }
-
-    private func heading(_ section: ListSection) -> some View {
-        HStack(spacing: 6) {
-            Text(verbatim: section.title).foregroundStyle(theme.ink)
-            Text(verbatim: "\(section.prs.count)").foregroundStyle(theme.secondaryInk)
-        }
-        .font(Look.font(13, .bold)).padding(.horizontal, 4).padding(.top, 8)
-        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-    }
+    private var opening: Animation? { PDMotion.open(reduceMotion) }
 
     /// A folded group: one line; opened, its rows share the card, divided by hairlines.
     private func fold(_ section: ListSection, _ scope: Scope, open: Bool, rows: [String]) -> some View {
         LazyVStack(spacing: 0) {
-            LookFold(section: section, open: open, now: store.now) { withAnimation(opening) { folds[section.title] = !open } }
+            PDFold(LookText.fold(section.title, section.prs.count), role: section.title == "Drafts" ? .quiet : .waiting,
+                   icon: section.title == "Drafts" ? "pencil" : section.title == "Reviewed" ? "checkmark" : "clock",
+                   new: section.prs.contains { Attention.isNew($0, now: store.now) }, open: open) { withAnimation(opening) { folds[section.title] = !open } }
             if open {
                 ForEach(section.prs) { pr in
-                    Rectangle().fill(theme.stroke).frame(height: 1).padding(.leading, 46)
-                    row(pr, scope, count: .max, rows: rows).overlay { outline(pr) }
+                    PDHairline()
+                    row(pr, scope, count: .max, rows: rows).pdSelected(selection.contains(pr.id))
                 }
             }
         }
-        .modifier(LookCard())
+        .pdCard()
         .padding(.top, 2)
     }
 
     private func row(_ pr: TrackedPR, _ scope: Scope, count: Int, rows: [String], first: Bool = false) -> some View {
         let account = scope == .all ? store.login(for: pr) : nil, counting = store.settings.badgeReasons
         let isOpen = expanded.contains(pr.id), chosen = selection.contains(pr.id)
-        let step = first ? LookText.step(pr, counting: counting) : nil, agent = store.agentStep(pr)
-        let dismiss = store.dismissStep(pr)
-        return LookRow(pr: pr, account: account, size: LookRow.size(pr, count: count, counting: counting), counting: counting, now: store.now,
-                       step: step, stepFilled: expanded.isDisjoint(with: rows), agent: agent, dismiss: dismiss,
-                       details: isOpen ? LookDetails(store: store, pr: pr) { store.open(pr.id) } : nil, click: { click(pr.id, rows: rows) }) { store.open(pr.id) }
+        let step = first ? LookText.step(pr, counting: counting) : nil
+        return PDRow(LookRow.content(pr, account: account, counting: counting, now: store.now), size: LookRow.size(pr, count: count, counting: counting),
+                     step: step, stepFilled: expanded.isDisjoint(with: rows), action: store.agentStep(pr)?.action, open: store.openAction(pr.id), dismiss: store.dismissStep(pr),
+                     details: isOpen ? LookDetails(store: store, pr: pr) : nil) { click(pr.id, rows: rows) }
             .id(pr.id)
             .contextMenu { PRMenuItems(store: store, ids: chosen ? selection : [pr.id]) }
-            .accessibilityElement(children: isOpen ? .contain : .ignore)
-            .accessibilityLabel(LookRow.spoken(pr, account: account, counting: counting, now: store.now) + ([agent?.spoken, step.map { "First: \($0)" }].compactMap { $0 }.map { ". " + $0 }.joined()))
-            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
-            .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { click(pr.id, rows: rows) }
-            .accessibilityAction(named: "Open in Browser") { store.open(pr.id) }
-            .accessibilityActions { if let agent, let run = agent.run { Button(agent.title, action: run) } }
+            .accessibilityAddTraits(chosen ? .isSelected : [])
             .accessibilityAction(named: store.readTitle([pr.id])) { store.toggleRead([pr.id]) }
-            .accessibilityAction(named: dismiss.title, dismiss.run)
-    }
-
-    @ViewBuilder private func outline(_ pr: TrackedPR) -> some View {
-        if selection.contains(pr.id) {
-            RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(theme.primary, lineWidth: 2).allowsHitTesting(false).accessibilityHidden(true)
-        }
     }
 
     // MARK: Selection
@@ -411,7 +391,7 @@ struct StatusPanelView: View {
 }
 
 /// The filter menu: the number = need you (a menu-item badge), a coloured dot = new, the words in the tooltip. AppKit, so
-/// both always render (SwiftUI's `.badge` on menu options dropped some) and `PopUpMenuButton` can open it after the click.
+/// both always render (SwiftUI's `.badge` on menu options dropped some) and `PDMenuButton` can open it after the click.
 /// Then Repository ▸ (the scope's `repos`, `repo` checked; "" = All Repositories) while there is a choice to make.
 enum FilterMenu {
     @MainActor static func make(filters: [Filter], map: [Bucket: Signal], current: Filter, repos: [String], repo: String?,
@@ -462,48 +442,5 @@ enum FilterMenu {
         }
         image.isTemplate = false
         return image
-    }
-}
-
-/// A borderless button that opens an AppKit menu below itself on click (SwiftUI's `Menu` closed on the panel's first click).
-struct PopUpMenuButton<Label: View>: View {
-    let chevron: Bool
-    let menu: () -> NSMenu
-    @ViewBuilder let label: () -> Label
-    @State private var anchor = Anchor()
-
-    var body: some View {
-        Button {
-            guard let view = anchor.view else { return }
-            let menu = menu(), at = NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 4 : -4)
-            let front = { NSWorkspace.shared.frontmostApplication == .current }
-            let wasFront = front(), opened = Date()
-            if menu.popUp(positioning: nil, at: at, in: view) { return }
-            // shortcut: if PullPing still wasn't active, opening the menu activates it and that closes the menu at once (traced):
-            // reopen it once. Drop when the panel's activation is reliable on every macOS PullPing supports.
-            if !wasFront, front(), Date().timeIntervalSince(opened) < 0.5 {
-                DispatchQueue.main.async { menu.popUp(positioning: nil, at: at, in: view) }
-            }
-        } label: {
-            HStack(spacing: 3) {
-                label()
-                if chevron { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true) }
-            }
-        }
-        .buttonStyle(.borderless)
-        .fixedSize()
-        .background(AnchorView(anchor: anchor))
-    }
-
-    final class Anchor { weak var view: NSView? }
-
-    struct AnchorView: NSViewRepresentable {
-        let anchor: Anchor
-        func makeNSView(context: Context) -> NSView {
-            let view = NSView()
-            anchor.view = view
-            return view
-        }
-        func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+@testable import PadinaDesignSystem
 @testable import PullPing
 @testable import PullPingCore
 
@@ -295,7 +296,7 @@ final class ClickedRunTests: StoreQACase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         (window.alphaValue, window.ignoresMouseEvents) = (0, true)
-        let floats = PopupFloatPanels(), tip = floats.floats.tip
+        let floats = PDFloatPanels(), tip = floats.floats.tip
         window.orderBack(nil)
         floats.attach(window)
         window.orderOut(nil)

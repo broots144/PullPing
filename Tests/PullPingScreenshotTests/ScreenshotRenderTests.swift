@@ -1,4 +1,5 @@
 import AppKit
+import PadinaDesignSystem
 import PullPingCore
 import SwiftUI
 import XCTest
@@ -235,7 +236,7 @@ final class ScreenshotRenderTests: XCTestCase {
         pr.events = [PREvent(id: "M1", prID: pr.id, kind: .merged, actor: "alice", at: Date(), summary: "", url: nil, isOwn: false)]
         let content = NotificationContent(model: PanelModel(pr: pr, events: pr.events, alert: false, account: nil),
                                           onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }).content
-        XCTAssertEqual([content.state, content.detail, content.next], ["Merged", "alice merged it", "Nothing to do"])
+        XCTAssertEqual([content.state, content.quote, content.next], ["Merged", "alice merged it", "Nothing to do"])
     }
 
     /// Every sidebar row's sections from the fixtures (one pull request per bucket), and the Notifications table's reasons.
@@ -782,8 +783,8 @@ final class ScreenshotRenderTests: XCTestCase {
     @discardableResult
     func render(_ view: some View, size: NSSize, dark: Bool, scrollToEnd: Bool = false, transparent: Bool = false,
                 appearance: NSAppearance.Name? = nil, to url: URL) throws -> NSBitmapImageRep {
-        if PopupSourceTag.iconOverride == nil {  // the test runner has no app icon: show PullPing's
-            PopupSourceTag.iconOverride = NSImage(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Assets/icons/AppIcon.icns"))
+        if PDApp.icon == nil {  // the test runner has no app icon: show PullPing's
+            (PDApp.name, PDApp.icon) = ("PullPing", NSImage(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Assets/icons/AppIcon.icns")))
         }
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height)
             .background(transparent ? Color.clear : Color(nsColor: .windowBackgroundColor))  // cacheDisplay skips the window background

@@ -215,16 +215,16 @@ final class RuleDelayStoreTests: StoreQACase {
         let m = PanelModel(pr: pr(store), events: queue(store).map(\.event), alert: false, account: nil)
         m.starts = store.startsLine(Self.prID)
         let c = NotificationContent(model: m, onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }).content
-        XCTAssertEqual(c.run?.phase, .waiting)
-        XCTAssertEqual(c.runActions.map(\.title), ["Run Now", "Cancel"])
+        XCTAssertEqual(c.progress?.phase, .waiting)
+        XCTAssertEqual(c.progressActions.map(\.title), ["Run Now", "Cancel"])
         XCTAssertNotNil(c.primary)
         XCTAssertFalse(NotificationPanels.staysUp(m), "it hides like any banner")
-        c.runActions[1].run?()
+        c.progressActions[1].run?()
         XCTAssertTrue(queue(store).isEmpty)
         // A run that starts takes the line's place.
         NotificationPanels.apply(RunLine(phase: .starting, text: "Starting Review…"), to: m)
         let started = NotificationContent(model: m, onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }).content
-        XCTAssertEqual(started.run?.phase, .starting)
+        XCTAssertEqual(started.progress?.phase, .starting)
     }
 }
 

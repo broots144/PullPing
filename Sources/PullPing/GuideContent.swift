@@ -1,4 +1,5 @@
 import AppKit
+import PadinaDesignSystem
 import PullPingCore
 import SwiftUI
 
@@ -221,19 +222,19 @@ struct GuidePicture: View {
     // MARK: pictures
 
     private func row(_ pr: TrackedPR) -> some View {
-        LookRow(pr: pr, account: nil, size: .dense, counting: Set(NeedReason.counted), now: Self.now) {}.modifier(LookCard())
+        PDRow(LookRow.content(pr, account: nil, counting: Set(NeedReason.counted), now: Self.now), size: .dense).pdCard()
     }
 
     /// A list section's heading, "To Review 1".
     private func header(_ title: String, _ count: Int) -> some View {
-        (Text(title) + Text(verbatim: "  \(count)").foregroundStyle(Look.theme.secondaryInk)).font(Look.font(13, .heavy)).foregroundStyle(Look.theme.ink)
+        (Text(title) + Text(verbatim: "  \(count)").foregroundStyle(Theme.look.secondaryInk)).font(PDType.font(13, .heavy)).foregroundStyle(Theme.look.ink)
     }
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
-            .background(Look.theme.window)
+            .background(Theme.look.window)
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Look.theme.stroke))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.look.stroke))
     }
 
     private var menuBar: some View {
@@ -253,12 +254,12 @@ struct GuidePicture: View {
             card {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 10) {
-                        LookRing(counts: [(.fix, 1), (.turn, 1), (.ready, 1)], size: 34)
-                        Text(verbatim: LookText.headline(needs: prs.count, open: 5, accounts: true, firstSync: false, failed: false)).font(Look.font(15, .heavy))
-                            .foregroundStyle(Look.theme.ink)
+                        PDRing([PDCount(.fix, 1), PDCount(.turn, 1), PDCount(.ready, 1)], size: 34)
+                        Text(verbatim: LookText.headline(needs: prs.count, open: 5, accounts: true, firstSync: false, failed: false)).font(PDType.font(15, .heavy))
+                            .foregroundStyle(Theme.look.ink)
                         Spacer()
                     }
-                    .padding(.horizontal, 10).frame(height: 46).background(Look.hero)
+                    .padding(.horizontal, 10).frame(height: 46).background(Theme.look.hero)
                     VStack(alignment: .leading, spacing: 5) {
                         header("To Review", 1)
                         row(Self.review)
@@ -445,7 +446,7 @@ struct GuidePicture: View {
         let view = NotificationContent(model: model, onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in })
         model.block.expanded = open.map { model.rows[$0].pr.id }
         // An open card sizes to its text inside the panel's frame: the sample's card is under 215 pt.
-        let height = style == .digest ? model.block.height(view.content.rows) : style.collapsed?.height ?? 215
+        let height = style == .digest ? model.block.height(view.content.rows) : style.notice.collapsedHeight ?? 215
         return view
             .frame(width: Theme.panelWidth, height: height, alignment: .top)
             .scaleEffect(scale, anchor: .topLeading)

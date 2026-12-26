@@ -1,4 +1,5 @@
 import AppKit
+import PadinaDesignSystem
 import PullPingCore
 import SwiftUI
 import XCTest
@@ -26,12 +27,12 @@ final class LookTests: XCTestCase {
 
     /// The colour is whose turn it is, the icon the kind; the header's number is the Needs Me list's and the menu bar's.
     func test_statesAndKinds() {
-        XCTAssertEqual(["PR_2", "PR_1", "PR_3", "PR_10", "PR_8", "PR_4", "PR_7", "PR_6"].map { LookState(pr($0)) },
+        XCTAssertEqual(["PR_2", "PR_1", "PR_3", "PR_10", "PR_8", "PR_4", "PR_7", "PR_6"].map { PDRole(pr($0)) },
                        [.fix, .ready, .turn, .waiting, .waiting, .quiet, .done, .quiet])
-        XCTAssertEqual(["PR_2", "PR_3", "I_1", "D_1"].map { pr($0).kind.symbol }, [PullGlyph.symbol, PullGlyph.symbol, "exclamationmark", "quote.opening"])
+        XCTAssertEqual(["PR_2", "PR_3", "I_1", "D_1"].map { pr($0).kind.mark }, [.circle, .circle, .square, .bubble])
         XCTAssertEqual(["PR_2", "PR_3", "I_1", "D_1"].map { pr($0).kind.word }, ["Pull request", "Pull request", "Issue", "Discussion"])
         let summary = LookSummary(store: store, scope: .all), needs = store.prs(.all, .needsMe).count
-        XCTAssertEqual(summary.counts.filter(\.state.needsMe).reduce(0) { $0 + $1.count }, needs)
+        XCTAssertEqual(summary.counts.filter(\.role.needsYou).reduce(0) { $0 + $1.count }, needs)
         XCTAssertEqual(summary.headline, "\(needs) of \(summary.counts.reduce(0) { $0 + $1.count }) need you")
         XCTAssertLessThanOrEqual(summary.counts.count, 5, "more arcs than that are unreadable")
         let calm = Fixtures.sampleStore()
@@ -55,7 +56,7 @@ final class LookTests: XCTestCase {
         XCTAssertEqual(store.dismissTitle(["I_5"]), "Dismiss")
         store.toggleDismissed(["I_5", "I_6"])
         XCTAssertEqual(store.prs(.all, .needsMe).count, before - 2)
-        XCTAssertEqual(LookSummary(store: store, scope: .all).counts.filter(\.state.needsMe).reduce(0) { $0 + $1.count }, before - 2, "the ring too")
+        XCTAssertEqual(LookSummary(store: store, scope: .all).counts.filter(\.role.needsYou).reduce(0) { $0 + $1.count }, before - 2, "the ring too")
         XCTAssertEqual(Set(store.prs(.all, .mutedHidden).filter(\.hidden).map(\.id)), ["PR_16", "I_5", "I_6"])
         XCTAssertEqual(store.dismissTitle(["I_5"]), "Bring Back")
         XCTAssertEqual(store.justDismissed?.text, "Dismissed 2 items")
@@ -70,8 +71,8 @@ final class LookTests: XCTestCase {
     /// Every item that needs me says why in words, not only by its colour.
     func test_needsMeAlwaysHasAPill() {
         for pr in store.prs(.all, .needsMe) {
-            let state = LookState(pr)
-            XCTAssertTrue(pr.pills(counting: Set(NeedReason.counted)).contains { $0.level == state.level }, "\(pr.id): \(state)")
+            let role = PDRole(pr)
+            XCTAssertTrue(pr.pills(counting: Set(NeedReason.counted)).contains { $0.role == role }, "\(pr.id): \(role)")
         }
         XCTAssertEqual(pr("I_6").pills(counting: Set(NeedReason.counted)).first?.text, "Reply needed")
         XCTAssertEqual(pr("PR_10").pills(counting: Set(NeedReason.counted)).map(\.text), pr("PR_10").chips.map(\.text), "nothing added when it waits on others")
@@ -104,23 +105,6 @@ final class LookTests: XCTestCase {
         mention.events = [PREvent(id: "M", prID: mention.id, kind: .mentioned, actor: "bob", at: Date(), summary: "", url: nil, isOwn: false)]
         XCTAssertEqual(mention.news(mention.pills(counting: Set(NeedReason.counted))), mention.events[0].line, "what no pill says stays")
         XCTAssertEqual(pr("PR_9").pills(counting: Set(NeedReason.counted)).first?.text, "Re-review · 2 pushes")
-    }
-
-    /// With something to do, only that is coloured; the calm states close the ring when nothing is.
-    func test_ringShowsWhatNeedsMe() {
-        XCTAssertEqual(LookRing.colored([(.fix, 1), (.turn, 8), (.waiting, 5), (.quiet, 2)]).map(\.state), [.fix, .turn])
-        XCTAssertEqual(LookRing.colored([(.waiting, 5), (.quiet, 2)]).map(\.state), [.waiting, .quiet])
-    }
-
-    /// The arcs fill the circle in order, and a small share still shows.
-    func test_ringArcs() {
-        let arcs = LookRing.arcs([1, 200, 3])
-        XCTAssertEqual(arcs.count, 3)
-        XCTAssertTrue(arcs.allSatisfy { $0.to - $0.from > 0.01 })
-        XCTAssertTrue(zip(arcs, arcs.dropFirst()).allSatisfy { $0.to < $1.from })
-        XCTAssertLessThanOrEqual(arcs.last!.to, 1)
-        XCTAssertTrue(LookRing.arcs([]).isEmpty)
-        XCTAssertEqual(LookRing.arcs([4]).first?.to, 1, "one state: a closed ring")
     }
 
     func test_rangeSelection() {

@@ -1,6 +1,6 @@
 import AppKit
+import PadinaDesignSystem
 import PullPingCore
-import SwiftUI
 
 /// What an agent can do on an item, or does already: the open pop-up shows it on every card, closed and open. The same choice as
 /// Handle with Agent's menu: start, resume the linked (or a found) session, or, instead, the run that waits or goes on.
@@ -25,8 +25,15 @@ struct AgentStep {
     /// Every other choice (`HandlerMenu`).
     var menu: (@MainActor () -> NSMenu)?
 
-    /// For VoiceOver: the state in words, when there is one.
-    var spoken: String? { words }
+    /// The card's button or state (PadinaDesignSystem).
+    var action: PDAction {
+        PDAction(title, short: short, symbol: "play.fill", tip: help,
+                 state: state == .offer ? nil : .init(words ?? "", line: line, symbol: state == .starts ? "clock" : "apple.terminal"),
+                 ended: state == .offer ? words.map { .init($0, line: line, brief: brief, symbol: "checkmark.circle") } : nil,
+                 runTip: state == .starts ? "Start it now instead of waiting" : nil,
+                 extra: cancel.map { .init("Cancel", tip: "Cancel this run: a new event can start another", run: $0) },
+                 menu: menu.map { .init("More agent choices", tip: "More agent choices: new session, without showing it, in the background", make: $0) }, run: run)
+    }
 }
 
 extension Store {
@@ -87,70 +94,5 @@ extension Store {
         }
         return AgentStep(state: .offer, title: "Handle with Agent", short: "Handle", help: "Start a new \(handler.agent.title) session on this \(noun), in \(place)",
                          run: { [weak self] in self?.runHandler(prID: id, mode: .handle, event: nil) }, menu: menu)
-    }
-}
-
-/// The agent on a closed card: a small button with its icon and a short word, or the state of a run in its place.
-struct AgentChip: View {
-    let agent: AgentStep
-
-    var body: some View {
-        if agent.state == .offer, let run = agent.run {
-            HStack(spacing: 5) {
-                if agent.brief != nil {  // no room for both words
-                    AgentState(agent: agent, brief: true)
-                    Button(action: run) { Image(systemName: "play.fill") }.look(.tinted, small: true, tip: agent.help).accessibilityLabel(agent.title)
-                } else {
-                    Button(agent.short, systemImage: "play.fill", action: run).look(.tinted, small: true, tip: agent.help).accessibilityLabel(agent.title)
-                }
-            }
-        } else {
-            AgentState(agent: agent)
-        }
-    }
-}
-
-/// "Starts at 14:30", "Agent running"; `full`: the whole line.
-struct AgentState: View {
-    let agent: AgentStep
-    var full = false, brief = false
-
-    var body: some View {
-        LookPill(text: (full ? agent.line : brief ? agent.brief : nil) ?? agent.words ?? "", symbol: agent.state == .starts ? "clock" : agent.state == .offer ? "checkmark.circle" : "apple.terminal", level: agent.state == .offer ? .neutral : .waiting)
-            .fixedSize(horizontal: !full, vertical: false).tip(agent.state == .offer ? agent.line ?? "" : agent.help)
-    }
-}
-
-/// The agent's buttons where there is room (the first card, an open card), its main one filled (`filled`), then Open, which is the
-/// filled one only when there is no agent's button. `more` (an open card): the other choices, and Cancel for a run that waits; the
-/// run's state is a line of its own there.
-struct AgentButtons: View {
-    let agent: AgentStep?
-    var filled = true
-    var more = false
-    let open: () -> Void
-
-    var body: some View {
-        if let agent {
-            if agent.state != .offer, !more { AgentState(agent: agent) }
-            if let run = agent.run {
-                Button(agent.title, systemImage: "play.fill", action: run)
-                    .look(filled ? .filled : .tinted, tip: agent.state == .starts ? "Start it now instead of waiting" : agent.help)
-            }
-            if more, let cancel = agent.cancel { Button("Cancel", action: cancel).look(tip: "Cancel this run: a new event can start another") }
-            if agent.run != nil { choices }
-        }
-        Button("Open", systemImage: "arrow.up.right.square", action: open).look(filled && agent?.run == nil ? .filled : .quiet, tip: "Open in the browser (↩)")
-        if agent?.run == nil { choices }
-    }
-
-    @ViewBuilder private var choices: some View {
-        if more, let menu = agent?.menu {
-            PopUpMenuButton(chevron: false, menu: menu) {
-                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(Look.theme.ink)
-                    .frame(width: 30, height: 26).background { ZStack { Capsule().fill(Look.theme.stroke); Capsule().inset(by: 1).fill(Look.theme.soft) } }
-            }
-            .tip("More agent choices: new session, without showing it, in the background").accessibilityLabel("More agent choices")
-        }
     }
 }
