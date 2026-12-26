@@ -151,5 +151,18 @@ final class CompatibilityTests: XCTestCase {
         let accounts = try JSONDecoder().decode([Account].self, from: fixture("old-format-accounts"))
         XCTAssertEqual(accounts.map(\.login), ["dana"])
         XCTAssertEqual(accounts.first?.tokenService, Keychain.service(for: accounts[0].id))
+        XCTAssertNil(accounts.first?.clientID)
+    }
+
+    /// 0.16.0 and older must still load an account that signed in through another GitHub app: a plain extra key, and a kind it knows.
+    func testAnAccountsClientIsAnExtraKey() throws {
+        let account = Account(login: "dana", authKind: .oauth, clientID: "client-2")
+        let data = try JSONEncoder().encode(account)
+        XCTAssertEqual(try JSONDecoder().decode(Account.self, from: data), account)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["clientID"] as? String, "client-2")
+        XCTAssertEqual(json["authKind"] as? String, "oauth")
+        let old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Account(login: "dana", authKind: .oauth))) as? [String: Any]
+        XCTAssertEqual(Set(json.keys).subtracting(try XCTUnwrap(old).keys), ["clientID"])
     }
 }
