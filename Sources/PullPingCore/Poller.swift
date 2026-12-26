@@ -328,8 +328,10 @@ public actor Poller {
                         pr.keepChoices(of: previous)
                         Attention.endDismissal(&pr, by: new, ownLogins: ownLogins)  // as in `diff`
                     }
-                    // Nobody waited for this CI when it ended. A rule added since must not start on it.
-                    if pr.isListOnly, let end = snapshot.ciEndedAt, end < lastPoll {
+                    // The CI that was running ended when nobody waited for it. A rule added since must not start on it; a hook is
+                    // put on what PullPing showed as running, so it hears.
+                    if pr.isListOnly, let entry, entry.ci == .pending, entry.headOID == pr.headOID, let end = snapshot.ciEndedAt, end < lastPoll,
+                       !followers.contains(where: { $0.isHook && $0.pr!.matches(pr) }) {
                         new.removeAll { ci.contains($0.kind) }
                         pr.events.removeAll { ci.contains($0.kind) && $0.at == t }
                     }

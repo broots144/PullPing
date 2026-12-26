@@ -84,7 +84,7 @@ final class ReviewFixesTests: XCTestCase {
         XCTAssertEqual(r.status, 0, r.error)
         XCTAssertTrue(prefs.settings.updateKinds.contains(.pullOpened), "a 0.15.1 export could not know it")
         // A part someone wrote by hand means what it says.
-        try Data(#"{"format":"\#(o["format"]!)","version":\#(o["version"]!),"settings":{"updateKinds":["merged"]}}"#.utf8).write(to: file)
+        try Data(#"{"format":"\#(o["format"]!)","version":\#(o["version"]!),"settings":{"trackDiscussions":true,"updateKinds":["merged"]}}"#.utf8).write(to: file)
         XCTAssertEqual(run(["settings", "import", file.path]).status, 0)
         XCTAssertEqual(prefs.settings.updateKinds, [.merged])
     }

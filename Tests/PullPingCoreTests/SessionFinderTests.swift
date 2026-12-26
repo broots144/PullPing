@@ -197,7 +197,7 @@ final class SessionFinderTests: XCTestCase {
             ("pullping", prompt("PullPing (Changes requested): Changes requested by @bob on \(url) (octo-org/widgets #12, issue: false).\nWork.")),
             ("stack", prompt("PullPing (stack): this one run covers 2 pull requests.\n- https://github.com/octo-org/widgets/pull/11\n- \(url) (head abc)\n\nPullPing automation")),
             ("live", prompt("<task-notification>\n<event>PullPing: Comment on \(url)</event>\n</task-notification>")),
-            ("command", ran("cd /x && gh pr review 12 --approve") + "\n" + output("Approved pull request octo-org/widgets#12")),
+            ("command", ran("cd /x/widgets && gh pr review 12 --approve") + "\n" + output("Approved pull request octo-org/widgets#12")),
         ] {
             try claude(name, [line], age: 60)
             XCTAssertEqual(tiers, ["\(name) worked"])

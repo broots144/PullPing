@@ -81,9 +81,10 @@ struct SessionEvidence {
             while let hit = data.firstOffset(of: needle, from: from) {
                 from = hit + needle.count
                 if from < data.count, (48...57).contains(data[data.startIndex + from]) { continue }  // #12 in #123
-                let before = data.subdata(in: Swift.max(0, hit - owner.count - 1)..<hit).map { (65...90).contains($0) ? $0 + 32 : $0 }
+                let before = data.subdata(in: Swift.max(0, hit - owner.count - 2)..<hit).map { (65...90).contains($0) ? $0 + 32 : $0 }
                 let isWord = { (c: UInt8) in (48...57).contains(c) || (97...122).contains(c) || c == 45 || c == 95 || c == 46 }
-                guard before.suffix(owner.count).elementsEqual(owner), before.count == owner.count || !isWord(before[0]) else { return false }
+                let lead = before.dropLast(owner.count)  // `\n` in the JSON is a line's end, not a letter
+                guard before.suffix(owner.count).elementsEqual(owner), lead.last.map({ !isWord($0) || (lead.count == 2 && lead.first == 92) }) ?? true else { return false }
             }
         }
         return true
@@ -238,19 +239,35 @@ struct SessionEvidence {
         text = text.replacingOccurrences(of: #""(?:[^"\\]|\\.)*\s(?:[^"\\]|\\.)*"|'[^']*\s[^']*'"#, with: " ", options: .regularExpression)
         text.removeAll { $0 == "\"" || $0 == "'" }
         let name = String(repo.split(separator: "/").last ?? "")
-        let folders = [cwd] + text.matches(of: #/(?:\bcd\s+|\s-C\s+|\bGH_REPO=)([^\s;&|)]+)/#).map { String($0.1) }
-        let inFolder = byNumber && folders.contains { $0.split(separator: "/").contains { $0.caseInsensitiveCompare(name) == .orderedSame } }
+        var folder = cwd
+        func isIn(_ path: String) -> Bool { byNumber && path.split(separator: "/").contains { $0.caseInsensitiveCompare(name) == .orderedSame } }
         return text.split(whereSeparator: { ";&|()`\n".contains($0) }).compactMap { segment -> Level? in
             let words = segment.split(whereSeparator: \.isWhitespace).map(String.init)
+            if let at = words.firstIndex(of: "cd"), words[..<at].allSatisfy(Self.lead.contains) {
+                if at + 1 < words.count { folder = Self.path(words[at + 1], from: folder) }
+                return nil
+            }
             guard let at = words.firstIndex(where: { ["gh", "pullping", "git"].contains(($0 as NSString).lastPathComponent) }),
                   words[..<at].enumerated().allSatisfy({ i, word in Self.lead.contains(word) || word.contains("=") || (i > 0 && words[i - 1] == "-u") }) else { return nil }
-            let args = Array(words[(at + 1)...])
+            var args = Array(words[(at + 1)...])
             switch (words[at] as NSString).lastPathComponent {
-            case "gh": return gh(args, inFolder: inFolder)
-            case "git": return inFolder && !discussion && args.contains { Self.holds($0, "pull/\(digits)/") } ? .worked : nil
+            case "gh":
+                if let other = words[..<at].last(where: { $0.hasPrefix("GH_REPO=") }) { args += ["-R", String(other.dropFirst(8))] }  // its own -R comes first
+                return gh(args, inFolder: isIn(folder))
+            case "git":
+                let there = args.firstIndex(of: "-C").flatMap { $0 + 1 < args.count ? Self.path(args[$0 + 1], from: folder) : nil } ?? folder
+                return isIn(there) && !discussion && args.contains { Self.holds($0, "pull/\(digits)/") } ? .worked : nil
             default: return !["activity", "session", "pr", "dismiss", "undismiss"].contains(args.first ?? "") && args.contains(where: isAddress) ? .worked : nil
             }
         }.max()
+    }
+
+    /// Where `cd` or `git -C` leads from `folder`.
+    private static func path(_ target: String, from folder: String) -> String {
+        guard !target.hasPrefix("/"), !target.hasPrefix("~") else { return target }
+        return target.split(separator: "/").reduce(into: folder.split(separator: "/")) { path, part in
+            if part == ".." { _ = path.popLast() } else if part != "." { path.append(part) }
+        }.joined(separator: "/")
     }
 
     private static let lead: Set<String> = ["env", "-u", "command", "exec", "time", "nice", "sudo", "then", "do", "else", "if", "while", "until", "!", "{", "$"]

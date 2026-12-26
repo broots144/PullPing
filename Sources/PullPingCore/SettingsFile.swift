@@ -124,8 +124,9 @@ struct SettingsFile {
     /// All of the file on `state`, or an error with every problem in it. Returns what to tell besides the changes.
     func apply(to state: inout ConfigState, replaceRules: Bool, _ context: SettingContext) throws -> [String] {
         var settings = settings
-        // A 0.15 export (every setting but the newer `trackPullRequests`) could not tick New pull requests: on, as after an update.
-        if settings["trackDiscussions"] != nil, settings["trackPullRequests"] == nil {
+        // A 0.15 export could not tick New pull requests: on, as after an update. An export has the rules and most settings; a part
+        // written by hand means what it says.
+        if rules != nil, settings.count > Setting.all.count / 2, settings["trackDiscussions"] != nil, settings["trackPullRequests"] == nil {
             func tick(_ key: String, _ isOld: (Set<String>) -> Bool) {
                 if let list = settings[key] as? [String], isOld(Set(list)) { settings[key] = list + [EventKind.pullOpened.rawValue] }
             }

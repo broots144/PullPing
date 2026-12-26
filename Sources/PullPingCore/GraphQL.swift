@@ -41,7 +41,7 @@ enum GraphQL {
           commits(last: 1) { nodes { commit { oid committedDate author { user { login } name } } } }
           statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename
             ... on CheckRun { name conclusion status detailsUrl startedAt completedAt checkSuite { status workflowRun { runNumber event workflow { id } } } }
-            ... on StatusContext { context state targetUrl } } } }
+            ... on StatusContext { context state targetUrl createdAt } } } }
           timelineItems(first: 50, since: $since, after: $after, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, REVIEW_DISMISSED_EVENT, RENAMED_TITLE_EVENT, LABELED_EVENT, UNLABELED_EVENT]) {
             pageInfo { hasNextPage endCursor }
             nodes { __typename
@@ -209,7 +209,7 @@ struct RawPR: Decodable {
         }
         var __typename: String
         var name: String?, conclusion: String?, detailsUrl: String?, startedAt: Date?, completedAt: Date?, checkSuite: Suite?  // CheckRun
-        var context: String?, state: String?, targetUrl: String?  // StatusContext
+        var context: String?, state: String?, targetUrl: String?, createdAt: Date?  // StatusContext
     }
     struct Timeline: Decodable {
         var pageInfo: PageInfo
