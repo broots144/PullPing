@@ -2048,8 +2048,8 @@ final class Store {
     // MARK: Accounts
 
     /// Stores the token (and a Sign in with GitHub refresh token) in the keychain, then polls the new account (its first sync is silent).
-    func addAccount(_ viewer: Viewer, token: String, refreshToken: String, kind: AuthKind) {
-        let account = Account(login: viewer.login, avatarURL: viewer.avatarURL, authKind: kind)
+    func addAccount(_ viewer: Viewer, token: String, refreshToken: String, kind: AuthKind, clientID: String?) {
+        let account = Account(login: viewer.login, avatarURL: viewer.avatarURL, authKind: kind, clientID: clientID)
         Keychain.set(account.tokenService, token)
         Keychain.set(account.refreshService, refreshToken)
         accounts.append(account)

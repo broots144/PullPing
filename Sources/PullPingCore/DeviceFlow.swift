@@ -69,7 +69,7 @@ public enum DeviceFlow {
 
     /// Trades a refresh token for new tokens. Both old ones stop working, so save the new pair at once.
     /// No client secret: GitHub does not need one for tokens from the device flow.
-    public static func refresh(_ refreshToken: String, clientID: String = GitHubOAuth.clientID, transport: GraphQLTransport) async throws -> OAuthTokens {
+    public static func refresh(_ refreshToken: String, clientID: String, transport: GraphQLTransport) async throws -> OAuthTokens {
         let data = try await post("https://github.com/login/oauth/access_token", [
             "client_id": clientID, "grant_type": "refresh_token", "refresh_token": refreshToken,
         ], transport)

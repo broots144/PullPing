@@ -10,8 +10,12 @@ public struct Account: Identifiable, Codable, Sendable, Equatable {
     public var enabled: Bool
     public var authKind: AuthKind
     public var tokenService: String
+    /// Client ID of the OAuth App or GitHub App that Sign in with GitHub went through: only that one can renew the tokens. nil = a personal
+    /// access token, or a sign-in from before this field (`GitHubOAuth.clientID`). Not an `AuthKind` case: an older version could not read it
+    /// and would load no accounts.
+    public var clientID: String?
 
-    public init(id: UUID = UUID(), login: String, avatarURL: URL? = nil, label: String = "", enabled: Bool = true, authKind: AuthKind = .pat) {
+    public init(id: UUID = UUID(), login: String, avatarURL: URL? = nil, label: String = "", enabled: Bool = true, authKind: AuthKind = .pat, clientID: String? = nil) {
         self.id = id
         self.login = login
         self.avatarURL = avatarURL
@@ -19,6 +23,7 @@ public struct Account: Identifiable, Codable, Sendable, Equatable {
         self.enabled = enabled
         self.authKind = authKind
         self.tokenService = Keychain.service(for: id)
+        self.clientID = clientID
     }
 
     /// Keychain item of the Sign in with GitHub refresh token, next to the access token.

@@ -222,7 +222,8 @@ struct AddAccountSheet: View {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         // Kind and refresh token follow where the token came from (not the picker): only the signed-in access token is OAuth.
         let oauth = signedIn?.access == token
-        store.addAccount(viewer, token: token, refreshToken: oauth ? signedIn?.refresh ?? "" : "", kind: oauth ? .oauth : .pat)
+        store.addAccount(viewer, token: token, refreshToken: oauth ? signedIn?.refresh ?? "" : "", kind: oauth ? .oauth : .pat,
+                         clientID: oauth ? GitHubOAuth.clientID : nil)
         dismiss()
     }
 }
