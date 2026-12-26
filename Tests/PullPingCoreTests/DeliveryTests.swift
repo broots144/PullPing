@@ -210,14 +210,15 @@ final class DeliveryTests: QACase {
         XCTAssertFalse(DeliveryDesk.running(id, agent: .claude, env: env, now: Date()))
         func start(_ arguments: [String]) throws -> Process {
             let p = Process()
-            (p.executableURL, p.arguments) = (URL(fileURLWithPath: "/bin/sh"), arguments)
+            (p.executableURL, p.arguments, p.standardInput) = (URL(fileURLWithPath: "/bin/sh"), arguments, Pipe())
             try p.run()
             return p
         }
         let quoting = try start(["-c", "sleep 20 # \(id)"])
         defer { quoting.terminate() }
         XCTAssertFalse(DeliveryDesk.running(id, agent: .claude, env: env, now: Date()), "a command that only quotes the id")
-        let agent = try start(["-c", "sleep 20; :", "claude", "--resume", id])
+        // `read` is built in: a forked child would carry the same arguments until it runs its own program.
+        let agent = try start(["-c", "read line", "claude", "--resume", id])
         defer { agent.terminate() }
         XCTAssertTrue(DeliveryDesk.running(id, agent: .claude, env: env, now: Date()))
         XCTAssertTrue(DeliveryDesk.running(id, agent: .codex, env: env, now: Date()))
