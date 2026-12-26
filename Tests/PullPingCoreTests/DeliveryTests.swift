@@ -210,7 +210,8 @@ final class DeliveryTests: QACase {
         XCTAssertFalse(DeliveryDesk.running(id, agent: .claude, env: env, now: Date()))
         func start(_ arguments: [String]) throws -> Process {
             let p = Process()
-            (p.executableURL, p.arguments, p.standardInput) = (URL(fileURLWithPath: "/bin/sh"), arguments, Pipe())
+            // Not /bin/sh: it starts bash in its place, and for a moment its arguments can't be read.
+            (p.executableURL, p.arguments, p.standardInput) = (URL(fileURLWithPath: "/bin/bash"), arguments, Pipe())
             try p.run()
             return p
         }
