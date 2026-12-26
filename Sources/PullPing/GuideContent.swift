@@ -37,9 +37,9 @@ enum GuideApp {
                   title: "Add your GitHub accounts",
                   text: "In Settings › Accounts, click Add Account… and choose Sign in with GitHub or Personal Access Token. Add a work account too and give each one a label. Tokens are stored in your login keychain.",
                   picture: "Settings, Accounts: a personal and a work account, both connected, and the Add Account button.", art: .accounts),
-        GuidePage(tour: "needs-me", introduced: "0.8.0", updated: "0.15.0", changed: "New: Waiting for My Reply. These issues and discussions count in the menu bar number too.",
+        GuidePage(tour: "needs-me", introduced: "0.8.0", updated: "0.16.0", changed: "New: Dismiss takes an item off the list until something new happens on it.",
                   title: "Needs Me shows whose turn it is",
-                  text: "Needs Me lists what waits on you: reviews asked of you, your pull requests to fix or merge, mentions, assignments, and issues in your repositories waiting for your reply. A dot marks what you haven't opened yet.",
+                  text: "Needs Me lists what waits on you: reviews asked of you, your pull requests to fix or merge, mentions, assignments, and issues waiting for your reply. A dot marks what you haven't opened. Dismiss takes one off until something new happens.",
                   picture: "Needs Me: a review request, a pull request with changes requested and one ready to merge.", art: .needsMe),
         GuidePage(tour: "notifications", introduced: "0.8.0", updated: "0.15.0", changed: "Updates tell you when someone else merges, closes or reopens your pull request or issue.",
                   title: "A notification means it needs you",
@@ -49,9 +49,9 @@ enum GuideApp {
                   title: "Choose how notifications look",
                   text: "Every notification is an Island: a card with the repository, branch, what was said and the checks. Two or more at once share one card. Pick Hairline or Capsule per case in Settings › Pop-ups.",
                   picture: "The default styles, each with the cases it covers, next to Settings › Pop-ups with a style and a Preview button per case and Updates in a group set to Click to expand.", art: .popupLadder),
-        GuidePage(tour: "window", introduced: "0.8.0", updated: "NEXT", changed: "Settings › Repositories: follow new items in a repository, or everything there.",
+        GuidePage(tour: "window", introduced: "0.8.0", updated: "0.16.0", changed: "Settings › Repositories: follow new items in a repository, or everything there.",
                   title: "Every list in one window",
-                  text: "Open Window at the bottom of the panel shows Needs Me, My Pull Requests, Reviews, Issues, Watching and Closed, for all accounts and for each one. Activity lists everything PullPing saw and did.",
+                  text: "Open Window at the bottom of the panel shows Needs Me, My Pull Requests, Reviews, Issues, Watching and Closed, for all accounts and each one. Activity lists all PullPing saw. Watching can hold whole repositories (Settings › Repositories).",
                   picture: "The Pull Requests window: the sidebar's lists and two pull requests in Needs Me.", art: .window),
         GuidePage(tour: "remind-me", introduced: "0.8.0",
                   title: "Put a pull request off until later",
@@ -66,10 +66,18 @@ enum GuideApp {
     /// What's New pages, one per feature worth showing after an update. The adoption release starts with the
     /// standard page that points existing users at the tour.
     static let news: [GuidePage] = [
-        GuidePage(news: "new-look", introduced: "0.15.0",
-                  title: "A new look for the panel and pop-ups",
-                  text: "Each item's tile and first word say what it is: pull request, issue or discussion. The first pill says why it needs you. Dismiss takes it off the list until someone else does something new on it.",
+        GuidePage(news: "new-look", introduced: "0.15.0", updated: "0.16.0", changed: "Pull requests, issues and discussions each have their own tile.",
+                  title: "What it is, and why it needs you",
+                  text: "Each item's tile and first word say what it is: pull request, issue or discussion. The first pill, filled in its colour, says why it needs you: red to fix, yellow for your turn, green for ready.",
                   picture: "The menu bar icon with 3 waiting, and its panel with a review request and a pull request to fix.", art: .menuBar, guide: "menu-bar"),
+        GuidePage(news: "dismiss", introduced: "0.16.0",
+                  title: "Dismiss what you are done with",
+                  text: "Dismiss takes an item out of Needs Me and the menu bar number until someone else does something new on it. It is on items and their notifications, with Undo, and on the key D in a list. It replaces Hide.",
+                  picture: "A notification panel: a review request, with Open, Snooze and Dismiss.", art: .notifications, guide: "needs-me"),
+        GuidePage(news: "watch-repositories", introduced: "0.16.0",
+                  title: "Follow whole repositories",
+                  text: "Settings › Repositories › Track Pull Requests lists every open one there, not only yours. Set a repository to Everything to hear what others do on them too. They stay out of Needs Me, and your rules leave them alone until you say so.",
+                  picture: "Settings, Repositories: My Repositories set to New Items, and a repository set to Everything.", art: .repositories, guide: "window"),
         GuidePage(news: "waiting-reply", introduced: "0.15.0",
                   title: "See what waits for your reply",
                   text: "Needs Me now lists open issues and discussions in your repositories where someone else wrote last, until you reply. The menu bar number can go up once with this update. Settings › Menu Bar can turn them off.",
@@ -84,20 +92,10 @@ enum GuideApp {
                   text: "Two or more notifications share one card, newest first, and nothing moves under your pointer. Click a row to see its buttons; fixes and Run offers start open. Settings › Pop-ups › Updates in a group can keep every row open.",
                   picture: "A group of four pull request updates: the review request opened by a click, with Snooze and Dismiss; the changes-requested row open on its own; two rows closed; and Open PullPing.",
                   art: .popupDigest, guide: "pop-up-style"),
-        GuidePage(news: "style-per-case", introduced: "0.9.0", updated: "0.11.0", changed: "Every case starts as an Island; Hairline and Capsule stay a choice.",
-                  title: "A style for each case",
-                  text: "Every case opens as an Island, with the repository, branch and what was said. Pick Hairline or Capsule for any case in Settings › Pop-ups, with Preview and Restore Defaults. Two or more at once share one card.",
-                  picture: "The default styles, each with the cases it covers, next to Settings › Pop-ups with a style and a Preview button per case and Updates in a group set to Click to expand.", art: .popupLadder,
-                  guide: "pop-up-style"),
-        GuidePage(news: "snooze-back", introduced: "0.11.0",
-                  title: "Snoozed pop-ups come back",
-                  text: "Snooze ⌄ on a pop-up hides it and shows the same pop-up again in 15 minutes, an hour, three hours or tomorrow at 9:00. When it changes waits for the next update; Mute this PR… silences it.",
-                  picture: "A notification panel: a review request, with Open, Snooze and Mute PR.", art: .notifications,
-                  guide: "remind-me"),
         GuidePage(news: "discussions", introduced: "0.15.0",
                   title: "Discussions have a list of their own",
                   text: "Turn on Track Discussions in Settings › Repositories to follow the discussions in the repositories you watch. New ones are a banner; replies notify where you take part. Your agent can draft a reply, and only you post it.",
-                  picture: "A notification: a reply to a discussion, with Open, Snooze and Mute Discussion.", art: .discussion, guide: "notifications"),
+                  picture: "A notification: a reply to a discussion, with Open, Snooze and Dismiss.", art: .discussion, guide: "notifications"),
         GuidePage(news: "updates", introduced: "0.15.0",
                   title: "Know when someone merges or closes it",
                   text: "Someone else merging, closing or reopening your pull request or issue now shows a banner. Settings › Notifications › Updates picks the events, such as pushes and CI results, or turns them off.",
@@ -114,15 +112,15 @@ enum GuideApp {
                   title: "Open without showing",
                   text: "Automatic runs open their session without bringing its app forward. The eye button on a pop-up and Open Without Showing in the menus do the same for a click. Settings › Automations › Automatic runs can show it instead.",
                   picture: "A notification with Handle with Agent and, next to it, the eye button that opens the session without showing it.", art: .openWithoutShowing),
-        GuidePage(news: "fixes", introduced: "0.13.2", updated: "0.15.1", changed: "Lists the fixes in this update",
+        GuidePage(news: "fixes", introduced: "0.13.2", updated: "0.16.0", changed: "Lists the fixes in this update",
                   title: "Fixes in this update",
-                  text: "The menu-bar panel no longer comes back empty. A click on an agent button says at once that it starts, and later when the agent is done. A push soon after a run is no longer lost.",
+                  text: "Resume is offered only for a session that worked on the item, and New Session always starts a new one. A check replaced by a newer run no longer shows as CI failed. The Snooze menu works from the keyboard.",
                   picture: "The Handle with Agent switch, and a notification with a Handle with Agent button.", art: .agents)
     ]
 }
 
 /// One picture per page; a What's New page adds its case here and its view in `GuidePicture`.
-enum GuideArt: CaseIterable { case menuBar, accounts, needsMe, notifications, window, remindMe, agents, popupStyles, popupLadder, popupDigest, openWithoutShowing, discussion, merged, ruleDelay, waitingReply }
+enum GuideArt: CaseIterable { case menuBar, accounts, needsMe, notifications, window, remindMe, agents, popupStyles, popupLadder, popupDigest, openWithoutShowing, discussion, merged, ruleDelay, waitingReply, repositories }
 
 /// One page's picture: PullPing's own rows and notification panels with made-up pull requests, or a drawn copy of a
 /// menu, the sidebar or a form with the app's real labels. Never the user's accounts or pull requests, inert, fits 512 × 250.
@@ -145,6 +143,7 @@ struct GuidePicture: View {
             PanelAction(id: Automation.handlerID, title: "Run Now", run: {}, symbol: "play.fill"), PanelAction(id: Automation.handlerID, title: "Cancel", run: {}),
         ]))
         case .waitingReply: waitingReply
+        case .repositories: repositories
         case .popupStyles: popupStyles
         case .popupLadder: popupLadder
         case .popupDigest: popup(.review, .digest, scale: 0.35, rows: 4, open: 0)
@@ -296,6 +295,31 @@ struct GuidePicture: View {
         .frame(width: 460)
     }
 
+    /// The Watched Repositories rows of Settings › Repositories.
+    private var repositories: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Watched Repositories").font(.headline)
+            VStack(spacing: 0) {
+                repositoryRow("My Repositories", level: "New Items")
+                Divider().padding(.leading, 10)
+                repositoryRow("acme/web-app", level: "Everything")
+            }
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
+        }
+        .frame(width: 440)
+    }
+
+    private func repositoryRow(_ name: String, level: String) -> some View {
+        HStack(spacing: 8) {
+            Text(verbatim: name)
+            Spacer(minLength: 8)
+            Picker("Notify about", selection: .constant(level)) { Text(verbatim: level).tag(level) }.labelsHidden().fixedSize()
+            Button("Events…") {}
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+    }
+
     private func accountRow(_ login: String, label: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "person.crop.circle.fill").font(.title2).foregroundStyle(.secondary).frame(width: 24)
@@ -400,7 +424,7 @@ struct GuidePicture: View {
             card { row(Self.fix).padding(.horizontal, 10).padding(.vertical, 6) }
                 .frame(width: 320)
             menu([("Open in Browser", false, false), ("Mark as Read", false, false), ("Remind Me", true, true),
-                  ("Mute", false, false), ("Mute acme/web-app", false, false),
+                  ("Mute", false, false), ("Mute acme/web-app", false, false), ("Dismiss", false, false),
                   ("Snooze Notifications", true, false), ("Run Automation", true, false), ("—", false, false),
                   ("Stop Tracking", false, false)], dimmed: ["Run Automation"])  // dimmed without rules
                 .frame(width: 190)
