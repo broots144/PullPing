@@ -214,7 +214,8 @@ app is never interrupted. Everything else is listed in [Activity](#activity) wit
   ticked under **Settings → Notifications → Updates**. **Events…** gives a repository a list of its own.
 
 A repository's own entry wins over `owner/*`, and both win over My Repositories. What was open before you started watching is
-listed quietly, your own actions never notify, and a bot's are only listed. From the command line:
+listed quietly, and your own actions never notify. A bot's pull requests, discussions and updates are only listed; its issues, and
+its comments on watched issues, notify as before unless Ignore bots is on. From the command line:
 
 ```bash
 pullping settings set trackPullRequests true
