@@ -320,10 +320,10 @@ extension ScreenshotRenderTests {
         let changed = Fixtures.sampleStore()
         changed.settings.alertStyles = [.comments: .capsule]
         for (mode, dark) in modes {
-            for (name, view, height) in [("settings-popups", AnyView(PopupStyleTab(store: Fixtures.sampleStore())), PopupStyleTab.height),
-                                         ("settings-popups-changed", AnyView(PopupStyleTab(store: changed)), PopupStyleTab.height),
-                                         ("settings-notifications-650", AnyView(NotificationsTab(store: Fixtures.sampleStore())), NotificationsTab.height),
-                                         ("settings-general-650", AnyView(GeneralTab(store: Fixtures.sampleStore())), GeneralTab.height)] {
+            for (name, view, height) in [("settings-popups", AnyView(PopupStyleTab(store: Fixtures.sampleStore())), 600),
+                                         ("settings-popups-changed", AnyView(PopupStyleTab(store: changed)), 600),
+                                         ("settings-notifications-650", AnyView(NotificationsTab(store: Fixtures.sampleStore())), 860),
+                                         ("settings-general-650", AnyView(GeneralTab(store: Fixtures.sampleStore())), 900)] {
                 try render(view, size: NSSize(width: 650, height: height), dark: dark, to: file("\(name)-\(mode)"))
                 settings.append("\(name)-\(mode)")
             }

@@ -1,3 +1,4 @@
+import PadinaDesignSystem
 import PullPingCore
 import ServiceManagement
 import SwiftUI
@@ -45,39 +46,45 @@ struct WelcomeView: View {
     let onDone: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Welcome to PullPing").font(.title2.bold())
+                    Text("Welcome to PullPing").font(PDType.sentence)
                     Text("Pull request emails get buried and reviews wait on you without you knowing. PullPing tracks every pull request and issue you are part of, across your GitHub accounts, and tells you when something happens.")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(Theme.look.secondaryInk).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            row("arrow.triangle.pull", "PullPing lives in the menu bar.",
-                "Click its icon for what needs you: reviews to do, your pull requests to fix or merge. A number shows how many.")
-            row("bell.badge", "Notifications stay out of your way.",
-                "A small panel appears at the top right only when something needs you. Everything else is listed in Activity.")
-            row("questionmark.circle", "Icon missing?",
-                "Open PullPing again from Applications to get the window, or check System Settings > Menu Bar.")
-            LaunchAtLoginToggle()
-            SupportBox()
-            HStack {
-                Button("Add Account…", action: onAddAccount)
-                Spacer()
-                Button("Done", action: onDone).keyboardShortcut(.defaultAction)
+            .padding(24).frame(maxWidth: .infinity, alignment: .leading).background(Theme.look.hero)
+            VStack(alignment: .leading, spacing: 16) {
+                row("arrow.triangle.pull", "PullPing lives in the menu bar.",
+                    "Click its icon for what needs you: reviews to do, your pull requests to fix or merge. A number shows how many.")
+                row("bell.badge", "Notifications stay out of your way.",
+                    "A small panel appears at the top right only when something needs you. Everything else is listed in Activity.")
+                row("questionmark.circle", "Icon missing?",
+                    "Open PullPing again from Applications to get the window, or check System Settings > Menu Bar.")
+                PDGroup { LaunchAtLoginToggle() }
+                SupportBox()
+                HStack {
+                    Button("Add Account…", action: onAddAccount).pdButton(tip: "Sign in with GitHub or a token, in Settings")
+                    Spacer()
+                    Button("Done", action: onDone).pdButton(.filled, tip: "Close this window (↩)").keyboardShortcut(.defaultAction)
+                }
             }
+            .padding(24)
         }
-        .padding(24)
+        .font(PDType.font(13)).foregroundStyle(Theme.look.ink).tint(Theme.look.accent)
         .frame(width: 440)
+        .background(Theme.look.window)
+        .environment(\.pdFloats, .system)
     }
 
     private func row(_ symbol: String, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol).font(.title2).foregroundStyle(.tint).frame(width: 28).accessibilityHidden(true)
+            Image(systemName: symbol).font(.title2).foregroundStyle(Theme.look.accent).frame(width: 28).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(title).font(PDType.title)
+                Text(detail).foregroundStyle(Theme.look.secondaryInk).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -86,22 +93,15 @@ struct WelcomeView: View {
 /// Free-and-open-source note with the Ko-fi link; the welcome window's own next step stays the primary action.
 struct SupportBox: View {
     var body: some View {
-        GroupBox {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Free and open source").font(.headline)
-                    Text("If PullPing saves you time, a coffee on Ko-fi keeps the next one coming.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
-                Link("Support on Ko-fi ☕", destination: AboutInfo.kofi).buttonStyle(.bordered)
+        PDGroup {
+            PDLine("Free and open source", caption: "If PullPing saves you time, a coffee on Ko-fi keeps the next one coming.", strong: true) {
+                Link("Support on Ko-fi ☕", destination: AboutInfo.kofi).pdButton(small: true, tip: "Open ko-fi.com in the browser")
             }
-            .padding(4)
         }
     }
 }
 
-/// Settings > General and the welcome window (MBX-17): user action only, status re-read on activation.
+/// Settings > General and the welcome window (MBX-17): user action only, status re-read on activation. Lines of a `PDGroup`.
 struct LaunchAtLoginToggle: View {
     @State private var status = SMAppService.mainApp.status
 
@@ -109,17 +109,15 @@ struct LaunchAtLoginToggle: View {
     static func set(_ on: Bool) { try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("Open at Login", isOn: Binding(
+        Group {
+            PDToggle("Open at Login", caption: status == .notFound ? "Move PullPing to Applications to open it at login." : "", isOn: Binding(
                 get: { status == .enabled },
                 set: { on in
                     Self.set(on)
                     status = SMAppService.mainApp.status
                 }))
             if status == .requiresApproval {
-                Button("Allow in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
-            } else if status == .notFound {
-                Text("Move PullPing to Applications to open it at login.").font(.callout).foregroundStyle(.secondary)
+                PDBlock { Button("Allow in Login Items…") { SMAppService.openSystemSettingsLoginItems() }.pdButton(small: true, tip: "Opens System Settings, where macOS asks for your OK") }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

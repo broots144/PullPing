@@ -507,14 +507,11 @@ struct GuidePicture: View {
                 }
             }
             .padding(.top, 22)  // level with the form's first row
-            Form {
-                Section { PopupStyleRows(styles: .constant([:])) }
-                Section { GroupRowsPicker(rows: .constant(.clickToExpand)) }
+            VStack(spacing: 14) {
+                PDGroup { PopupStyleRows(styles: .constant([:])) }
+                PDGroup { GroupRowsPicker(rows: .constant(.clickToExpand)) }
             }
-            .formStyle(.grouped)
-            .scrollDisabled(true)
-            .scrollContentBackground(.hidden)
-            .frame(width: 560, height: 450)
+            .frame(width: 560, height: 450, alignment: .top)
             .scaleEffect(0.54, anchor: .topLeading)
             .frame(width: 560 * 0.54, height: 450 * 0.54, alignment: .topLeading)
         }

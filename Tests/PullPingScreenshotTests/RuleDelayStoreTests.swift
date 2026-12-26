@@ -263,8 +263,8 @@ extension ScreenshotRenderTests {
         (rule.mode, rule.delayMinutes) = (.auto, 120)
         var ask = rule
         ask.mode = .ask
-        try render(RuleEditorSheet(store: store, rule: rule), size: NSSize(width: 560, height: 1000), dark: false, to: dir.appendingPathComponent("delay-editor-auto.png"))
-        try render(RuleEditorSheet(store: store, rule: ask), size: NSSize(width: 560, height: 1000), dark: true, to: dir.appendingPathComponent("delay-editor-ask-dark.png"))
+        try render(SettingsLook.editor(store: store, rule: rule), size: NSSize(width: 560, height: 1000), dark: false, to: dir.appendingPathComponent("delay-editor-auto.png"))
+        try render(SettingsLook.editor(store: store, rule: ask), size: NSSize(width: 560, height: 1000), dark: true, to: dir.appendingPathComponent("delay-editor-ask-dark.png"))
         store.mutateAutomationFile { file in
             file.automations = [rule]
             file.queuedRuns = [QueuedRun(automationID: rule.id, event: pr.events[0], delay: .init(since: Date(), rule: rule.name, item: pr.ref))]

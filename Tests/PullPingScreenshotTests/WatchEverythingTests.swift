@@ -62,9 +62,8 @@ final class WatchEverythingTests: XCTestCase {
         let store = Fixtures.sampleStore()
         store.settings.watchedIssueRepos = ["octo-org/website"]
         store.settings.excludedIssueRepos = ["octo-org/legacy"]
-        let tabs = SettingsTabs(), host = NSHostingController(rootView: RepositoriesTab(store: store).frame(width: 650, height: 700))
-        tabs.addTabViewItem(NSTabViewItem(viewController: host))
-        let window = NSWindow(contentViewController: tabs)  // never shown
+        let host = NSHostingController(rootView: RepositoriesTab(store: store).frame(width: 650, height: 700))
+        let window = NSWindow(contentViewController: host)  // never shown
         window.isReleasedWhenClosed = false
         host.view.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
@@ -95,7 +94,7 @@ final class WatchEverythingTests: XCTestCase {
                 try ScreenshotRenderTests().render(view, size: size, dark: dark, to: URL(fileURLWithPath: dir).appendingPathComponent("\(name)\(dark ? "-dark" : "").png"))
             }
             try save("settings-repositories", RepositoriesTab(store: store), NSSize(width: 650, height: 860))
-            try save("settings-repositories-live", RepositoriesTab(store: store), NSSize(width: 650, height: RepositoriesTab.height))
+            try save("settings-repositories-live", RepositoriesTab(store: store), NSSize(width: 650, height: 660))
             try save("repository-events", RepoEvents(store: store, title: "acme/*", patterns: ["acme/*"]), NSSize(width: 320, height: 410))
             try save("repository-events-common", RepoEvents(store: store, title: "octo-org/website", patterns: ["octo-org/website"]), NSSize(width: 320, height: 410))
             try save("settings-notifications", NotificationsTab(store: store), NSSize(width: 650, height: 1500))
@@ -106,7 +105,7 @@ final class WatchEverythingTests: XCTestCase {
             try save("notification", ScreenshotRenderTests().panel(model), NSSize(width: Theme.panelWidth + 40, height: Theme.panelHeight + 40))
             var rule = Automation(name: "Look at new pull requests", kinds: [.pullOpened], workingDirectory: "{repo_dir}")
             rule.appliesTo = [.watched]
-            try save("rule-editor", RuleEditorSheet(store: store, rule: rule), NSSize(width: 560, height: 1100))
+            try save("rule-editor", SettingsLook.editor(store: store, rule: rule), NSSize(width: 560, height: 1100))
         }
     }
 }

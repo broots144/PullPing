@@ -1,4 +1,5 @@
 import AppKit
+import PadinaDesignSystem
 import SwiftUI
 
 enum AboutInfo {
@@ -35,15 +36,15 @@ struct AboutView: View {
                 .accessibilityHidden(true)  // decorative; the title below names the app
 
             VStack(spacing: 2) {
-                Text("PullPing").font(.title.bold())
+                Text("PullPing").font(PDType.sentence)
                 Text("Version \(info["CFBundleShortVersionString"] as? String ?? "") (\(info["CFBundleVersion"] as? String ?? ""))")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Button("Check for Updates…") { Updates.check() }.padding(.top, 4)
+                    .font(PDType.meta)
+                    .foregroundStyle(Theme.look.secondaryInk)
+                Button("Check for Updates…") { Updates.check() }.pdButton(tip: "Look for a newer version").padding(.top, 4)
             }
 
             VStack(spacing: 8) {
-                Text("Made by Roy Padina").font(.headline)
+                Text("Made by Roy Padina").font(PDType.title)
                 Text("I'm a software engineer from Israel who builds small, focused Mac tools to fix the little annoyances in my own day — then shares them free and open source.")
                 Text("If this app saves you time, a coffee on Ko-fi keeps the next one coming. ☕")
             }
@@ -54,30 +55,28 @@ struct AboutView: View {
                 Link(destination: AboutInfo.kofi) {
                     Text("Support on Ko-fi ☕").frame(minWidth: 140)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .pdButton(.filled, tip: "Open ko-fi.com in the browser")
 
                 Link(destination: AboutInfo.github) {
                     Text("GitHub").frame(minWidth: 70)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .pdButton(tip: "Open the source code in the browser")
             }
 
             Link("Report an issue", destination: AboutInfo.github.appendingPathComponent("issues"))
-                .font(.callout)
+                .font(PDType.meta).foregroundStyle(Theme.look.accent)
             Button("PullPing Guide") { GuideWindow.showTour() }
-                .buttonStyle(.link)
-                .font(.callout)
+                .buttonStyle(.plain)
+                .font(PDType.meta).foregroundStyle(Theme.look.accent)
                 .help("A short tour of the panel, accounts, notifications, the window, reminders and agents")
 
             Divider()
 
             VStack(spacing: 8) {
-                Text("Have an idea, or want to help build it?").font(.headline)
+                Text("Have an idea, or want to help build it?").font(PDType.title)
                 Text("Feature requests and pull requests are welcome. Ko-fi supporters go to the front of the queue.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(PDType.meta)
+                    .foregroundStyle(Theme.look.secondaryInk)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -85,20 +84,23 @@ struct AboutView: View {
                     Link(destination: URL(string: "https://github.com/roypadina/PullPing/issues/new?template=feature_request.yml")!) {
                         Text("Request a feature").frame(minWidth: 120)
                     }
-                    .buttonStyle(.bordered)
+                    .pdButton(tip: "Open a form on GitHub")
 
                     Link(destination: URL(string: "https://github.com/roypadina/PullPing/blob/main/CONTRIBUTING.md")!) {
                         Text("Contribute").frame(minWidth: 90)
                     }
-                    .buttonStyle(.bordered)
+                    .pdButton(tip: "How to help, on GitHub")
                 }
             }
 
             Text("© Roy Padina · MIT")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(PDType.small)
+                .foregroundStyle(Theme.look.secondaryInk)
         }
+        .font(PDType.font(13)).foregroundStyle(Theme.look.ink)
         .padding(24)
         .frame(width: 380)
+        .background(Theme.look.window)
+        .environment(\.pdFloats, .system)
     }
 }

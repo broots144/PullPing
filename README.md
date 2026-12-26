@@ -189,7 +189,7 @@ app is never interrupted. Everything else is listed in [Activity](#activity) wit
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/notification-digest-dark.png"><img src="docs/screenshots/notification-digest.png" width="460" alt="A group of five pull request updates, newest first: each row with its state, repository and title; the changes-requested and Run Deploy Preview rows open with their buttons; Open PullPing at the bottom"></picture></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-popups-dark.png"><img src="docs/screenshots/settings-popups.png" width="560" alt="Settings, Pop-ups tab: a style and a Preview button for each kind of notification, the Updates in a group choice (Click to expand), and Restore Defaults"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-popups-dark.png"><img src="docs/screenshots/settings-popups.png" width="560" alt="Settings, the Pop-ups page: a style and a Preview button for each kind of notification, the Updates in a group choice (Click to expand), and Restore Defaults"></picture></p>
 
 - **On each panel:** **Open** (opens the pull request and marks it read), **Snooze ⌄** (hides it now and shows the same pop-up again in 15 minutes, 1 hour, 3 hours or tomorrow at 9:00, marked "Snoozed … ago"; **When it changes** waits for the next update; **Mute this PR…**), **Dismiss** (the item leaves Needs Me until someone else does something new on it), and ✕, which closes only the notification. Every button has a tooltip.
 - **Review reminders:** while a review or re-review waits on you (a team request too, while its notification is on), the panel shows again every 15, 30, 60 (default), 120 or 240 minutes, or never. It stops when you review, the request is removed, the pull request is merged or closed, or you mute or snooze it. Once a review rule of yours has started an agent at the current head commit, reminders for that pull request come at most once a day (PullPing sees the session start, not finish); new commits, a new review request or a new comment bring back the usual interval. There is none while it is the author's turn, that is when your last review or comment is newer than the latest commit, review request and author's comment or reply (a question you asked, say): the pull request stays in Needs Me, and reminders come back with the author's next commit, request, comment or reply. A reminder comes right after PullPing checks GitHub, and a review panel left on screen closes by itself once you have reviewed.
@@ -301,7 +301,7 @@ your version; it never turns on automatic runs or the search through your agent 
 
 ### Rules, hooks and Handle with Agent
 
-- **Rules**, in **Settings → Automations → Add Rule…**: the kinds of event (comment, CI failed, review approved, …),
+- **Rules**, in **Settings → Rules** (+ adds one): the kinds of event (comment, CI failed, review approved, …),
   which pull requests (Any, Mine, Others, optionally only some repositories `owner/name` or `owner/*`, `!owner/name` or
   `!owner/*` to leave some out, only events by some logins, and **My review**: only while your own review is none,
   changes requested, approved (also for a push after your review was dismissed: GitHub keeps no verdict of a dismissed one), commented, or changes requested or commented), a prompt, a working directory (default `{repo_dir}`, below), the agent and where it opens (the
@@ -323,9 +323,9 @@ your version; it never turns on automatic runs or the search through your agent 
   "resume this session when the pull request is approved or commented on". A hook runs once and is then removed;
   an unused one expires after 14 days.
 
-<img src="docs/screenshots/settings-automations.png" alt="Settings, Automations tab: the Copy Setup Prompt note, Run Automations on, Automatic runs set to Open Without Showing, Handle with Agent on, three rules, Open With with Terminal (the default) and Ghostex, and Background Runs off" width="340">
+<img src="docs/screenshots/settings-automations.png" alt="Settings, the Automations page: the Copy Setup Prompt note, Run Automations on, Automatic runs set to Open Without Showing, Handle with Agent on, Open With with Terminal (the default) and Ghostex, and Background Runs off" width="560">
 &nbsp;
-<img src="docs/screenshots/rule-editor.png" alt="The rule editor from the top: name, events, which pull requests (Mine, octo-org/widgets), Ask mode, then agent, command, where it opens, working directory {worktree_dir} and the pull request's linked session as the session" width="420">
+<img src="docs/screenshots/rule-editor.png" alt="Settings, the Rules page: Handle with Agent and three rules in a list, and beside it the chosen rule's editor with its name, events, which pull requests (Mine, octo-org/widgets), Ask mode, Revert and Save" width="560">
 
 **Ask or run.** An automation asks by default: the notification gets a **Run …** button (and stays until you act),
 and the pull request's right-click menu and the main window's toolbar get **Run Automation**. **Run automatically**

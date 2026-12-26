@@ -642,7 +642,7 @@ final class Store {
             PanelAction(id: a.id, title: "Run Anyway", run: { [weak self] in
                 self?.run(a, prID: m.pr.id, event: m.event, pastLimit: pastLimit)
             }, symbol: "play.fill"),
-            PanelAction(id: Automation.backgroundID, title: "Open Settings", run: { SettingsWindow.shared.show(tab: "Automations") }),
+            PanelAction(id: Automation.backgroundID, title: "Open Settings", run: { SettingsWindow.shared.show(a) }),
         ]
         if let limitSink { limitSink(title, text, actions) } else { NotificationPanels.shared.show(note: text, title: title, id: UUID(), actions: actions) }
     }
@@ -869,7 +869,7 @@ final class Store {
             NotificationPanels.shared.show(
                 note: "Added from the command line\(by). PullPing \(does) without asking\(wait) \(kinds) arrives on \(place).",
                 title: "\(a.name) runs automatically", id: a.id,
-                actions: [PanelAction(id: a.id, title: "Open Settings") { SettingsWindow.shared.show(tab: "Automations") }])
+                actions: [PanelAction(id: a.id, title: "Open Settings") { SettingsWindow.shared.show(a) }])
         }
     }
 

@@ -172,7 +172,7 @@ public enum AutomationCLI {
 
         A rule starts an agent when one of its events arrives on a pull request, issue or (--applies-to) discussion it
         covers: Any, Mine or Others, optionally only some repositories and logins. The same rules as Settings →
-        Automations → Rules.
+        Rules.
 
         Commands:
           add      --name <text> --on <kind,…> [options]
