@@ -81,4 +81,47 @@ final class DeviceFlowTests: XCTestCase {
         XCTAssertFalse(GitHubOAuth.clientID.isEmpty)
         XCTAssertTrue(GitHubOAuth.isAvailable)
     }
+
+    func testOnlyTheReadOnlyClientMakesAnAccountReadOnly() {
+        XCTAssertTrue(Account(login: "dana", authKind: .oauth, clientID: GitHubOAuth.readOnlyClientID).isReadOnly)
+        XCTAssertFalse(Account(login: "dana", authKind: .oauth, clientID: GitHubOAuth.clientID).isReadOnly)
+        XCTAssertFalse(Account(login: "dana").isReadOnly)
+    }
+
+    /// A read-only account never posts; the same person's other account does, unless it is off.
+    func testADraftIsPostedByAnAccountThatMayWrite() {
+        let own = Account(login: "dana", authKind: .oauth, clientID: GitHubOAuth.readOnlyClientID)
+        let other = Account(login: "erin"), off = Account(login: "dana", enabled: false), writes = Account(login: "Dana")
+        XCTAssertEqual(DraftPost.account(own.id, in: [own, other, off]), own)
+        XCTAssertEqual(DraftPost.account(own.id, in: [own, other, off, writes]), writes)
+        let signedIn = Account(login: "dana", authKind: .oauth, clientID: GitHubOAuth.clientID)
+        XCTAssertEqual(DraftPost.account(own.id, in: [own, writes, signedIn]), signedIn, "a token may be unable to write")
+        XCTAssertEqual(DraftPost.account(off.id, in: [writes, off]), off, "one that may write posts itself")
+        XCTAssertNil(DraftPost.account(UUID(), in: [own, writes]))
+    }
+
+    func testInstallations() async throws {
+        func found(_ status: Int, _ body: String, _ headers: [String: String] = [:]) async throws -> [GitHubClient.Installation] {
+            let fake = FakeTransport { _ in (status, headers, Data(body.utf8)) }
+            let found = try await GitHubClient(transport: fake, token: "ghu_x").installations()
+            XCTAssertEqual(fake.requests.first?.url?.path, "/user/installations")
+            XCTAssertEqual(fake.requests.first?.value(forHTTPHeaderField: "Authorization"), "bearer ghu_x")
+            XCTAssertEqual(fake.requests.first?.cachePolicy, .reloadIgnoringLocalCacheData)
+            return found
+        }
+        let none = try await found(200, #"{"total_count":0,"installations":[]}"#)
+        XCTAssertEqual(none, [])
+        let some = try await found(200, #"{"total_count":4,"installations":[{"account":{"login":"octo-org"},"suspended_at":null},{"account":{"login":"dana"}},{"account":{"login":"old-org"},"suspended_at":"2026-01-01T00:00:00Z"},{"account":{"slug":"octo-enterprise"}}]}"#)
+        XCTAssertEqual(some.map(\.owner), ["dana", "octo-enterprise", "octo-org", "old-org"])
+        XCTAssertEqual(some.filter(\.suspended).map(\.owner), ["old-org"])
+        // Not knowing must not look like "not installed".
+        let sso = ["X-GitHub-SSO": "partial-results; organizations=1"]
+        for (status, body, headers, expected) in [(401, "{}", [:], AccountStatus.badToken), (403, "{}", [:], .failed("HTTP 403")), (200, "{}", [:], .failed("Empty response")),
+                                                  (200, #"{"installations":[]}"#, sso, .ssoRequired)] {
+            do {
+                _ = try await found(status, body, headers)
+                XCTFail("\(status)")
+            } catch { XCTAssertEqual(error as? AccountStatus, expected) }
+        }
+    }
 }

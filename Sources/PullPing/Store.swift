@@ -219,7 +219,7 @@ final class Store {
     /// What was dismissed a moment ago: the lists show it with Undo.
     private(set) var justDismissed: JustDismissed?
     /// false = demo and screenshots: accounts and settings are never written to UserDefaults.
-    @ObservationIgnored private let persist: Bool
+    @ObservationIgnored let persist: Bool
     @ObservationIgnored private var poller: Poller?
     @ObservationIgnored private var clock: Timer?
     @ObservationIgnored private var configObserver: NSObjectProtocol?
@@ -2015,7 +2015,7 @@ final class Store {
                                   forKey: DefaultsKey.postConfirmedLogins)
     }
 
-    /// The draft window's Post, the only path that writes to GitHub: one review with the account that tracks the pull request,
+    /// The draft window's Post, the only path that writes to GitHub: one review with the account that tracks the pull request (`DraftPost.account`),
     /// the edited body and the chosen event, pinned to the draft's commit (`DraftPost.refusal`, checked again against a fresh
     /// head right before); a triage draft posts one comment on its issue or in its discussion, nothing else. nil = posted (the draft is used up);
     /// else why not, and the draft stays. `askedNow`: the user just
@@ -2026,7 +2026,8 @@ final class Store {
         let triage = draft.action == .triage, event = triage ? .comment : event
         guard askedNow || postConfirmed(draft.login) else { return "PullPing has not posted as @\(draft.login) before: confirm it first." }
         let body = BackgroundPlanner.clean(body)  // what the window showed: draft.json may have been edited since
-        guard let account = account(draft.accountID) else { return "@\(draft.login) is no longer an account in PullPing." }
+        guard let account = DraftPost.account(draft.accountID, in: accounts) else { return "@\(draft.login) is no longer an account in PullPing." }
+        guard !account.isReadOnly else { return DraftPost.readOnlyRefusal(account.login) }
         let pr = tracked.prs[draft.prID]
         if let reason = DraftPost.refusal(event, body: body, draftHead: draft.head, head: pr?.headOID ?? draft.head, open: (pr?.state ?? .open) == .open, issue: triage) {
             return reason

@@ -172,6 +172,14 @@ code, approve it on github.com, and PullPing gets a token (scopes `repo` and `re
 creating one. Organizations that restrict OAuth apps block this token until an
 owner approves PullPing. Use a personal access token if a repository stays invisible.
 
+**Read-Only**, a second choice there, signs in through a GitHub App instead. It can read pull requests with their diffs, issues,
+discussions, checks and Actions runs, but not the rest of your code, and it can't change anything. Then
+[install it](https://github.com/apps/pullping-read-only/installations/new) on your account or organization and choose the
+repositories; an organization owner may have to approve it. Until it is installed you only see public repositories, and
+Settings → Accounts says so. For an organization with SAML SSO, start its SSO session in the browser before you sign in.
+Drafted reviews and replies can't be posted with this sign-in: add the same account again with **Read and Write** or a
+token that may write, and PullPing posts with that one.
+
 ## Notifications
 
 When something on a pull request you are tracking needs you, PullPing shows a small panel at the
@@ -544,7 +552,7 @@ and the verdict it suggests, and **Review Draft…**, **Open Session** and **Dis
 **Review Draft…** opens the draft in a window: you edit the text, pick **Comment**, **Request changes** or
 **Approve** (the agent's suggestion is preselected; when the diff was cut at 400 KB the window says how much the agent
 saw and preselects Comment), and click Post. PullPing posts it as one review with the account
-that tracks the pull request, pinned to the commit the agent reviewed. Return only ever posts a comment; Approve and
+that tracks the pull request (when that one is [read-only](#accounts-and-tokens), with another account of the same person), pinned to the commit the agent reviewed. Return only ever posts a comment; Approve and
 Request changes are refused once the pull request moved past that commit (**Run Again** drafts a new review). The
 first post per account asks once, since until then PullPing only read from GitHub. **Open Session** resumes the
 agent's session in a terminal, without a prompt, where you can ask it more.
@@ -752,7 +760,7 @@ Rules, hooks, Handle with Agent and linked sessions (session ids and their folde
 ## Permissions
 
 None. (On GitHub, PullPing only reads, except what you post from a background run's draft window: one review, or one
-comment on an issue or discussion, per click, with the account's own token.) PullPing asks macOS for no permission: no Accessibility, no notification
+comment on an issue or discussion, per click, with the account's own token, or another account of the same person when that one is read-only.) PullPing asks macOS for no permission: no Accessibility, no notification
 authorization (the panels are PullPing's own), no Full Disk Access. Tokens are stored in your login keychain
 through macOS's `security` tool, which does not prompt either. Launch at login is optional, and
 only through the toggle you turn on yourself.
@@ -762,7 +770,7 @@ only through the toggle you turn on yourself.
 - **Polling, not push.** PullPing asks GitHub every 1 to 15 minutes (3 by default), so an event can arrive up to one interval late. Refresh now (⌘R) checks immediately, at most once every 10 seconds. It also checks after wake and when the network comes back.
 - **Focus and Do Not Disturb are not detected.** macOS offers no API for it, so panels appear even during a Focus. Turn off notifications in Settings → Notifications to silence PullPing.
 - **Fine-grained tokens and CI.** CI status may be incomplete with fine-grained tokens, and without Actions: Read a check that a newer run cancelled and replaced may still count as failed; use a classic token when CI matters.
-- **Sign in with GitHub** tokens can be blocked by organizations that restrict OAuth apps until an owner approves PullPing. Personal access tokens always work.
+- **Sign in with GitHub** (Read and Write) tokens can be blocked by organizations that restrict OAuth apps until an owner approves PullPing. Personal access tokens always work.
 - **GitHub.com only.** GitHub Enterprise Server is not supported yet.
 - **Watched repositories.** At most 20 added ones and 20 Excluded Repositories. When the watched repositories hold more than 500 open issues, PullPing starts with the 500 newest and then follows every newer one; older ones are not listed. The same goes for pull requests. For discussions it is the 500 last updated.
 - **Rate limit.** GitHub gives each token a budget of 5,000 API points per hour; PullPing uses a small fraction. When a token runs low it pauses refreshing until the limit resets and shows "Rate limited" on the account.

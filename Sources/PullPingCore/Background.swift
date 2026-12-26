@@ -101,7 +101,7 @@ public struct BackgroundDraft: Codable, Sendable, Equatable, Identifiable {
     public var number: Int
     public var url: URL
     public var title: String
-    /// The account that tracks the pull request: its token fetched the context and posts the review.
+    /// The account that tracks the pull request: its token fetched the context and posts the review (`DraftPost.account`).
     public var accountID: UUID
     public var login: String
     /// The head commit the diff was fetched at: a post is pinned to it.
@@ -543,6 +543,19 @@ public enum DraftPost {
 
     /// GitHub's limit on a review body.
     public static let bodyLimit = 65_536
+
+    /// The account that posts a draft: the one that tracks its item (`id`) or, when that one is read-only, another of the same person;
+    /// a Read and Write sign-in before a token, which may be unable to write.
+    public static func account(_ id: UUID, in accounts: [Account]) -> Account? {
+        guard let own = accounts.first(where: { $0.id == id }) else { return nil }
+        guard own.isReadOnly else { return own }
+        let others = accounts.filter { $0.enabled && !$0.isReadOnly && $0.login.lowercased() == own.login.lowercased() }
+        return others.first { $0.authKind == .oauth } ?? others.first ?? own
+    }
+
+    public static func readOnlyRefusal(_ login: String) -> String {
+        "@\(login) is signed in read-only, so PullPing can't post this. In Settings → Accounts, add or turn on @\(login) with the Read and Write sign-in or a token that may write."
+    }
 
     /// Why this post is refused, or nil. Approve and Request Changes need the pull request open and still at the draft's commit;
     /// a comment is pinned to that commit even when it moved. `issue`: a triage reply.

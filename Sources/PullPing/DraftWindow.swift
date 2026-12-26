@@ -55,7 +55,10 @@ struct DraftView: View {
 
     private var pr: TrackedPR? { store.tracked.prs[draft.prID] }
     private var head: String { pr.map { $0.headOID.isEmpty ? draft.head : $0.headOID } ?? draft.head }
-    private var refusal: String? { DraftPost.refusal(event, body: text, draftHead: draft.head, head: head, open: (pr?.state ?? .open) == .open, issue: triage) }
+    private var refusal: String? {
+        if let account = DraftPost.account(draft.accountID, in: store.accounts), account.isReadOnly { return DraftPost.readOnlyRefusal(account.login) }
+        return DraftPost.refusal(event, body: text, draftHead: draft.head, head: head, open: (pr?.state ?? .open) == .open, issue: triage)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

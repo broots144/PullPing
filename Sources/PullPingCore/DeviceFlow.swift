@@ -1,10 +1,15 @@
 import Foundation
 
-/// OAuth App for "Sign in with GitHub". Empty client id hides the option; no client secret is needed.
+/// The apps for "Sign in with GitHub": an OAuth App, and a GitHub App that can only read. An empty `clientID` hides the option; no client
+/// secret is needed.
 public enum GitHubOAuth {
     public static let clientID = "Ov23lixF3eKwgYprABzQ"
     public static let scopes = "repo read:org"
     public static var isAvailable: Bool { !clientID.isEmpty }
+
+    public static let readOnlyClientID = "Iv23lilJq9XpP9LjC2gv"
+    /// Where people choose the account or organization, and its repositories, that the read-only app may read.
+    public static let installURL = URL(string: "https://github.com/apps/pullping-read-only/installations/new")!
 }
 
 public struct DeviceCode: Decodable, Sendable, Equatable {
@@ -43,7 +48,7 @@ public struct OAuthTokens: Sendable, Equatable {
 /// GitHub device flow: `start` gets the user code, `poll` waits for approval and returns the tokens.
 public enum DeviceFlow {
     public static func start(clientID: String = GitHubOAuth.clientID, transport: GraphQLTransport) async throws -> DeviceCode {
-        let data = try await post("https://github.com/login/device/code", ["client_id": clientID, "scope": GitHubOAuth.scopes], transport)
+        let data = try await post("https://github.com/login/device/code", ["client_id": clientID, "scope": GitHubOAuth.scopes], transport)  // a GitHub App has permissions and ignores the scope
         if let code = try? JSONDecoder().decode(DeviceCode.self, from: data) { return code }
         throw error(try? JSONDecoder().decode(TokenResponse.self, from: data))
     }

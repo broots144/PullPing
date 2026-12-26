@@ -29,6 +29,9 @@ public struct Account: Identifiable, Codable, Sendable, Equatable {
     /// Keychain item of the Sign in with GitHub refresh token, next to the access token.
     public var refreshService: String { "\(tokenService).refresh" }
 
+    /// Signed in through the read-only GitHub App: it can't post, and reads private repositories only where that app is installed.
+    public var isReadOnly: Bool { clientID == GitHubOAuth.readOnlyClientID }
+
     /// The name the user gave the account in Settings, else `@login`.
     public var displayName: String { label.trimmingCharacters(in: .whitespaces).isEmpty ? "@\(login)" : label }
 }

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Read-only Sign in with GitHub.** Add Account → Sign in with GitHub has a second choice, Read-Only: PullPing can then read pull requests with their diffs, issues, discussions and checks, but not the rest of your code, and can't change anything. Install its GitHub App on your account or organization to choose the repositories; Settings → Accounts says when that is missing. Drafted reviews and replies still need the Read and Write sign-in or a token. Going back to 0.16.0 or older: a read-only account may have to be added again.
 - **Limits: every number that decides how often an agent runs is now a setting.** Settings → Automations → Limits has the defaults: runs per pull request, time between runs, failed starts, how long a run waits for its session, a stack or a first review, when a missed review is caught up, runs started per check, and for background runs how long, how many at once, how many waiting and how many a day. Any whole number in the range works.
 - **A rule can have its own numbers** (Settings → Rules → Limits), or **Use the default**: then a change of the default changes that rule too. Agent hooks and Handle with Agent can have theirs as well.
 - **No limit** for runs per pull request, as the default or for one rule. Every matching event then starts an agent, which uses your agent plan.
@@ -16,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Runs per pull request is 10 by default** (was 3) for new rules. Your rules keep the number they have, and a new hook still runs once.
 - The notice at the limit says the number and whether it is the rule's own or the default, and its button goes there. Activity says it too.
+
+### Fixed
+- Add Account: when a sign-in code expires or the connection drops you can start again without closing the window, and a token edited while it was being verified is no longer added unverified.
 
 ## [0.17.0] - 2026-12-27
 

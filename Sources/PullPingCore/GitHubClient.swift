@@ -59,6 +59,34 @@ public final class GitHubClient {
         return Viewer(login: data.viewer.login, avatarURL: data.viewer.avatarUrl, scopes: scopes, status: Self.scopeStatus(scopes) ?? .ok)
     }
 
+    /// An account or organization where a GitHub App is installed; a suspended installation gives no access.
+    public struct Installation: Sendable, Equatable {
+        public var owner: String
+        public var suspended: Bool
+    }
+
+    /// Where the GitHub App of this token is installed. None: it sees only public repositories. Throws when GitHub doesn't tell (all).
+    public func installations() async throws -> [Installation] {
+        struct Reply: Decodable {
+            struct Item: Decodable {
+                struct Account: Decodable { var login: String?, slug: String? }  // an enterprise has no login
+                var account: Account?, suspended_at: String?
+            }
+            var installations: [Item]
+        }
+        // Not from the cache, where GitHub's answer may stay for a minute: the user comes back right after installing it.
+        var request = URLRequest(url: URL(string: "https://api.github.com/user/installations?per_page=100")!, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue("bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, http) = try await send(request)
+        guard http.statusCode == 200, let reply = try? JSONDecoder().decode(Reply.self, from: data) else {
+            throw Self.status(http, errors: [], hasData: false) ?? .failed("HTTP \(http.statusCode)")
+        }
+        if http.value(forHTTPHeaderField: "X-GitHub-SSO") != nil { throw AccountStatus.ssoRequired }  // some were left out
+        return reply.installations.map { Installation(owner: $0.account?.login ?? $0.account?.slug ?? "an enterprise", suspended: $0.suspended_at != nil) }
+            .sorted { $0.owner < $1.owner }
+    }
+
     /// A GraphQL POST with this client's token.
     func request(_ query: String, _ variables: [String: Any]) throws -> URLRequest {
         var request = URLRequest(url: Self.endpoint)

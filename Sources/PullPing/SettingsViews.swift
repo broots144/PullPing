@@ -15,7 +15,7 @@ struct AccountsTab: View {
             PDGroup("Accounts", caption: "Tokens are stored in your login keychain.") {
                 if store.accounts.isEmpty { PDNothing("No accounts yet.", symbol: "person.2") }
                 ForEach($store.accounts) { $account in
-                    AccountRow(account: $account, status: store.statuses[account.id]) { removing = account }
+                    AccountRow(account: $account, status: store.statuses[account.id], persist: store.persist) { removing = account }
                 }
             } trailing: {
                 Button("Add Account…") { adding = true }.pdButton(small: true, tip: "Sign in with GitHub or a token")
@@ -34,32 +34,39 @@ struct AccountsTab: View {
 private struct AccountRow: View {
     @Binding var account: Account
     let status: AccountStatus?
+    let persist: Bool
     let onRemove: () -> Void
 
     var body: some View {
         PDBlock {
-            HStack(spacing: 10) {
-                Avatar(url: account.avatarURL).scaleEffect(1.5).frame(width: 24, height: 24)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: "@\(account.login)").font(PDType.rowTitle).lineLimit(1)
-                    HStack(spacing: 3) {
-                        Image(systemName: statusSymbol).accessibilityHidden(true)
-                        Text(statusWord).lineLimit(1)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Avatar(url: account.avatarURL).scaleEffect(1.5).frame(width: 24, height: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: "@\(account.login)").font(PDType.rowTitle).lineLimit(1)
+                        HStack(spacing: 3) {
+                            Image(systemName: statusSymbol).accessibilityHidden(true)
+                            Text(statusWord).lineLimit(1)
+                        }
+                        .font(PDType.font(11.5)).foregroundStyle(account.enabled && status?.isError == true ? Theme.bad : Theme.look.secondaryInk)
+                        .help(statusWord)
                     }
-                    .font(PDType.font(11.5)).foregroundStyle(account.enabled && status?.isError == true ? Theme.bad : Theme.look.secondaryInk)
-                    .help(statusWord)
+                    Spacer(minLength: 8)
+                    TextField("Label", text: $account.label, prompt: Text("Work").foregroundStyle(Theme.look.secondaryInk).fontWeight(.regular))
+                        .labelsHidden()
+                        .pdField(width: 120)
+                    Toggle("Enabled", isOn: $account.enabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .help(account.enabled ? "Checking this account" : "Not checking this account")
+                    Button("Remove…", role: .destructive, action: onRemove)
+                        .pdButton(small: true, tip: "Delete its token and take its pull requests off the list").accessibilityLabel(Text(verbatim: "Remove @\(account.login)…"))
                 }
-                Spacer(minLength: 8)
-                TextField("Label", text: $account.label, prompt: Text("Work").foregroundStyle(Theme.look.secondaryInk).fontWeight(.regular))
-                    .labelsHidden()
-                    .pdField(width: 120)
-                Toggle("Enabled", isOn: $account.enabled)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .help(account.enabled ? "Checking this account" : "Not checking this account")
-                Button("Remove…", role: .destructive, action: onRemove)
-                    .pdButton(small: true, tip: "Delete its token and take its pull requests off the list").accessibilityLabel(Text(verbatim: "Remove @\(account.login)…"))
+                if account.isReadOnly, account.enabled {
+                    let service = persist ? account.tokenService : nil
+                    InstallNote(login: account.login) { service.flatMap(Keychain.get) }.padding(.leading, 34)  // under the name
+                }
             }
         }
     }
@@ -80,6 +87,48 @@ private extension Text {
     func explaining() -> some View { font(PDType.font(11.5)).foregroundStyle(Theme.look.secondaryInk).fixedSize(horizontal: false, vertical: true) }
 }
 
+/// Where the read-only GitHub App is installed, with the link to install it. Sign-in works without that, but private repositories would just be
+/// missing. Checked each time its window becomes the key one, so also when the user comes back from the browser.
+struct InstallNote: View {
+    let login: String
+    /// Runs in the background (it may read the keychain).
+    let token: @Sendable () -> String?
+    /// nil: not known.
+    @State private var installed: [GitHubClient.Installation]?
+    @Environment(\.controlActiveState) private var windowState
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            if let missing {
+                Label(missing, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.needsYou)
+            } else {
+                let owners = (installed ?? []).filter { !$0.suspended }.map(\.owner)
+                Text(verbatim: "Read-only" + (owners.isEmpty ? "" : " · installed on \(owners.formatted(.list(type: .and)))")).foregroundStyle(Theme.look.secondaryInk)
+            }
+            Spacer(minLength: 8)
+            Button(installed?.isEmpty == true ? "Install…" : "Repositories…") { NSWorkspace.shared.open(GitHubOAuth.installURL) }
+                .pdButton(small: true, tip: "Choose on GitHub what PullPing may read")
+                .accessibilityLabel("\(installed?.isEmpty == true ? "Install" : "Repositories") for @\(login)")
+        }
+        .font(PDType.font(11.5)).fixedSize(horizontal: false, vertical: true)
+        .task(id: windowState == .key) { if windowState == .key { await check() } }
+    }
+
+    private var missing: String? {
+        guard let installed, installed.allSatisfy(\.suspended) else { return nil }
+        return installed.isEmpty
+            ? "Not installed on GitHub yet, so private repositories are missing. Install it on your account or organization; an organization owner may have to approve it."
+            : "Suspended on GitHub for \(installed.map(\.owner).formatted(.list(type: .and))), so private repositories are missing. Unsuspend it there."
+    }
+
+    private func check() async {
+        let token = token
+        guard let token = await Task.detached(operation: { token() }).value, !token.isEmpty else { return }
+        let found = try? await GitHubClient(transport: URLSessionTransport(), token: token).installations()
+        if !Task.isCancelled { installed = found }
+    }
+}
+
 /// PAT (first-class) or, when an OAuth client id is set, GitHub device flow. Add stays off until a token verifies.
 struct AddAccountSheet: View {
     let store: Store
@@ -91,8 +140,12 @@ struct AddAccountSheet: View {
     @State var viewer: Viewer?
     @State var error: String?
     @State var deviceCode: DeviceCode?
-    @State private var signedIn: OAuthTokens?
+    @State var readOnly = false
+    /// With the client they came from: only that one can renew them.
+    @State private var signedIn: (tokens: OAuthTokens, clientID: String)?
     @State private var flow: Task<Void, Never>?
+    /// The token is the one from the sign-in, not a pasted one.
+    private var isSignedIn: Bool { signedIn?.tokens.access == token }
 
     var body: some View {
         PDSetupSheet("Add Account") {
@@ -109,8 +162,12 @@ struct AddAccountSheet: View {
                     }
                 }
             }
-            if method == .pat { tokenForm } else { deviceForm }
-            result
+            // At their full height: a group would otherwise shrink and cut its text.
+            Group {
+                if method == .pat { tokenForm } else { deviceForm }
+                result
+            }
+            .fixedSize(horizontal: false, vertical: true)
         } buttons: {
             Button("Cancel") { flow?.cancel(); dismiss() }.pdButton(tip: "Close without adding (Esc)").keyboardShortcut(.cancelAction)
             Button("Add") { add() }.pdButton(.filled, tip: "Add this account (↩)").keyboardShortcut(.defaultAction).disabled(viewer == nil)
@@ -137,29 +194,45 @@ struct AddAccountSheet: View {
 
     private var deviceForm: some View {
         PDGroup {
-            PDBlock {
-                if let code = deviceCode {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(code.userCode).font(.system(.largeTitle, design: .monospaced).weight(.semibold)).textSelection(.enabled)
-                            Spacer(minLength: 8)
-                            Button("Copy Code and Open GitHub") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(code.userCode, forType: .string)
-                                NSWorkspace.shared.open(code.verificationURI)
-                            }
-                            .pdButton(.tinted, tip: "Paste the code on the page that opens")
-                        }
-                        if viewer == nil && error == nil {
-                            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Waiting for approval…") }
-                        }
-                    }
-                } else {
-                    Button("Sign in with GitHub") { startDeviceFlow() }.pdButton(.tinted, tip: "Get a code to approve on github.com")
-                }
+            PDPicker("Access", radio: true, selection: $readOnly) {
+                Text("Read and Write").tag(false)
+                Text("Read-Only").tag(true)
             }
+            .disabled(verifying)
+            .onChange(of: readOnly) {  // a code or token of the other app is no use
+                flow?.cancel()
+                if isSignedIn { token = "" }  // a pasted token stays
+                (deviceCode, signedIn, viewer, error) = (nil, nil, nil, nil)
+            }
+            if !(isSignedIn && (verifying || viewer != nil)) { signInStep }  // else done: it would hide the next step
             PDBlock {
-                Text("Organizations that restrict OAuth apps block this token until an owner approves PullPing. Use a personal access token if a repository stays invisible.").explaining()
+                Text(readOnly
+                    ? "PullPing can read pull requests with their diffs, issues, discussions and checks, but not the rest of your code, and can't change anything. You choose the repositories by installing PullPing's GitHub App on your account or organization. Reviews and replies drafted by your agent can't be posted with this sign-in."
+                    : "Organizations that restrict OAuth apps block this token until an owner approves PullPing. Use a personal access token if a repository stays invisible.").explaining()
+            }
+        }
+    }
+
+    private var signInStep: some View {
+        PDBlock {
+            if let code = deviceCode {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(code.userCode).font(.system(.largeTitle, design: .monospaced).weight(.semibold)).textSelection(.enabled)
+                        Spacer(minLength: 8)
+                        Button("Copy Code and Open GitHub") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(code.userCode, forType: .string)
+                            NSWorkspace.shared.open(code.verificationURI)
+                        }
+                        .pdButton(.tinted, tip: "Paste the code on the page that opens")
+                    }
+                    if viewer == nil && error == nil {
+                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Waiting for approval…") }
+                    }
+                }
+            } else {
+                Button("Sign in with GitHub") { startDeviceFlow() }.pdButton(.tinted, tip: "Get a code to approve on github.com").disabled(verifying)
             }
         }
     }
@@ -177,7 +250,11 @@ struct AddAccountSheet: View {
                             Avatar(url: viewer.avatarURL)
                             Text(verbatim: "Signed in as @\(viewer.login)").font(PDType.rowTitle)
                         }
-                        Text(viewer.scopes.map { "Scopes: \($0.isEmpty ? "none" : $0.joined(separator: ", "))" } ?? "Fine-grained or GitHub App token (GitHub lists no scopes)").explaining()
+                        if isSignedIn, signedIn?.clientID == GitHubOAuth.readOnlyClientID {
+                            InstallNote(login: viewer.login) { [token] in token }
+                        } else {
+                            Text(viewer.scopes.map { "Scopes: \($0.isEmpty ? "none" : $0.joined(separator: ", "))" } ?? "Fine-grained or GitHub App token (GitHub lists no scopes)").explaining()
+                        }
                         if viewer.status != .ok {
                             Label(viewer.status.word, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.needsYou)
                         }
@@ -195,28 +272,37 @@ struct AddAccountSheet: View {
         verifying = true
         error = nil
         Task {
-            do { viewer = try await GitHubClient(transport: URLSessionTransport(), token: token).me() } catch {
-                self.error = GitHubClient.status(for: error).word
-            }
+            let result: Result<Viewer, Error>
+            do { result = .success(try await GitHubClient(transport: URLSessionTransport(), token: token).me()) } catch { result = .failure(error) }
             verifying = false
+            guard token == self.token.trimmingCharacters(in: .whitespacesAndNewlines) else { return }  // edited meanwhile: not the one verified
+            switch result {
+            case .success(let found): viewer = found
+            case .failure(let failure):
+                error = GitHubClient.status(for: failure).word
+            }
         }
     }
 
     private func startDeviceFlow() {
         error = nil
+        flow?.cancel()  // a second click
+        let clientID = readOnly ? GitHubOAuth.readOnlyClientID : GitHubOAuth.clientID
         flow = Task {
             do {
-                let code = try await DeviceFlow.start(transport: URLSessionTransport())
+                let code = try await DeviceFlow.start(clientID: clientID, transport: URLSessionTransport())
+                try Task.checkCancellation()
                 deviceCode = code
-                let tokens = try await DeviceFlow.poll(code: code, transport: URLSessionTransport())
-                signedIn = tokens
+                let tokens = try await DeviceFlow.poll(code: code, clientID: clientID, transport: URLSessionTransport())
+                try Task.checkCancellation()
+                (signedIn, deviceCode) = ((tokens, clientID), nil)  // the code is used up
                 token = tokens.access
                 verify()
+            } catch where error is CancellationError || Task.isCancelled {
             } catch let failure as DeviceFlowError {
-                error = failure.message
-            } catch is CancellationError {
+                (error, deviceCode) = (failure.message, nil)  // the button to start again comes back
             } catch {
-                self.error = GitHubClient.status(for: error).word
+                (self.error, deviceCode) = (GitHubClient.status(for: error).word, nil)
             }
         }
     }
@@ -225,9 +311,8 @@ struct AddAccountSheet: View {
         guard let viewer else { return }
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         // Kind and refresh token follow where the token came from (not the picker): only the signed-in access token is OAuth.
-        let oauth = signedIn?.access == token
-        store.addAccount(viewer, token: token, refreshToken: oauth ? signedIn?.refresh ?? "" : "", kind: oauth ? .oauth : .pat,
-                         clientID: oauth ? GitHubOAuth.clientID : nil)
+        let oauth = signedIn.flatMap { $0.tokens.access == token ? $0 : nil }
+        store.addAccount(viewer, token: token, refreshToken: oauth?.tokens.refresh ?? "", kind: oauth == nil ? .pat : .oauth, clientID: oauth?.clientID)
         dismiss()
     }
 }

@@ -52,6 +52,9 @@ final class SettingsLookTests: XCTestCase {
                 own.toLimits = true
                 try save("limits-\(p.lowercased())", SettingsLook.window(p, store: set, editing: own, height: 660))
             }
+            let readOnly = SettingsLook.store()
+            readOnly.accounts[0].clientID = GitHubOAuth.readOnlyClientID
+            try page("Accounts", "page-accounts-read-only", in: readOnly)
             let bare = Fixtures.sampleStore()
             bare.accounts = []
             bare.settings.notificationsEnabled = false
@@ -66,6 +69,7 @@ final class SettingsLookTests: XCTestCase {
             let viewer = Viewer(login: "dana", avatarURL: nil, scopes: ["repo", "read:org"], status: .ok)
             try sheet("sheet-add-account", 520, AddAccountSheet(store: store))
             try sheet("sheet-add-account-github", 520, AddAccountSheet(store: store, method: .oauth))
+            try sheet("sheet-add-account-read-only", 520, AddAccountSheet(store: store, method: .oauth, readOnly: true))
             try sheet("sheet-add-account-code", 520, AddAccountSheet(store: store, method: .oauth, deviceCode: code))
             try sheet("sheet-add-account-signed-in", 520, AddAccountSheet(store: store, viewer: viewer))
             try sheet("sheet-add-account-refused", 520, AddAccountSheet(store: store, error: "Token rejected"))
