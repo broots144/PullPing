@@ -197,7 +197,7 @@ final class SessionFinderTests: XCTestCase {
             ("pullping", prompt("PullPing (Changes requested): Changes requested by @bob on \(url) (octo-org/widgets #12, issue: false).\nWork.")),
             ("stack", prompt("PullPing (stack): this one run covers 2 pull requests.\n- https://github.com/octo-org/widgets/pull/11\n- \(url) (head abc)\n\nPullPing automation")),
             ("live", prompt("<task-notification>\n<event>PullPing: Comment on \(url)</event>\n</task-notification>")),
-            ("command", ran("cd /x && gh pr review 12 --approve")),
+            ("command", ran("cd /x && gh pr review 12 --approve") + "\n" + output("Approved pull request octo-org/widgets#12")),
         ] {
             try claude(name, [line], age: 60)
             XCTAssertEqual(tiers, ["\(name) worked"])
@@ -207,11 +207,11 @@ final class SessionFinderTests: XCTestCase {
 
     /// Newest first, but the session that acted beats a newer one that was asked, and that one a newer one that only read it.
     func testBetterEvidenceBeatsNewer() throws {
-        try claude("reader", [ran("gh pr view 12 --comments")], age: 10)
+        try claude("reader", [ran("gh pr view 12 --comments"), output("url: \(url)")], age: 10)
         XCTAssertEqual(tiers, ["reader mention"])
         XCTAssertEqual(find().candidates.first?.isWeak, true)
         try claude("asked", [prompt("have a look at \(url)")], age: 20)
-        try claude("worker", [ran("gh pr checkout 12")], age: 30)
+        try claude("worker", [ran("gh pr checkout 12"), output("From github.com:octo-org/widgets")], age: 30)
         XCTAssertEqual(tiers, ["worker worked", "asked asked", "reader mention"])
         XCTAssertEqual(find().candidates.map(\.isWeak), [false, false, true])
     }
@@ -254,7 +254,7 @@ final class SessionFinderTests: XCTestCase {
             ["type": "response_item", "payload": ["type": "function_call", "name": "shell", "arguments": Self.json(["command": ["bash", "-lc", "gh pr merge \(url)"]])]],
             ["type": "event_msg", "payload": ["type": "item_completed", "item": ["type": "CommandExecution", "command": ["/bin/zsh", "-lc", "gh pr merge 12"], "cwd": "/x/widgets"]]],
         ] {
-            try codex("0199aaaa-0000-7000-8000-000000000003", [meta, Self.json(record)], age: 30)
+            try codex("0199aaaa-0000-7000-8000-000000000003", [meta, Self.json(record), Self.json(["type": "event_msg", "payload": ["text": "Merged octo-org/widgets#12"]])], age: 30)
             XCTAssertEqual(find().candidates.map(\.tier), ["worked"], "\(record)")
         }
     }

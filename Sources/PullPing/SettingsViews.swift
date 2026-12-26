@@ -1415,7 +1415,7 @@ struct RuleEditorSheet: View {
                 }
                 .padding(.horizontal, 16).padding(.top, 12)
             }
-            let latest = store.prs.first { edited.covers($0) }
+            let latest = store.prs.first { edited.covers($0) && edited.startsOn($0) }
             let blocked = handler ? nil : latest.flatMap { store.runBlocked(edited, $0) }  // the handler has no caps
             let last = store.automationFile.runs.last(where: { $0.automationID == rule.id })
             // Above the buttons, whole: an error names the folder it tried.

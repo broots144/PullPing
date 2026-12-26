@@ -125,7 +125,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var activityDays = 30
     /// Settings > General > Mark as read when selected (`markReadOptions`).
     public var markReadSeconds = 0
-    /// Settings > Shortcuts: O, U, M, H, R on a focused pull request list.
+    /// Settings > Shortcuts: O, U, M, D, R on a focused pull request list.
     public var singleKeyShortcuts = true
     /// Settings › Pop-ups: the user's choices only; a missing case uses its default (`alertStyle(for:)`).
     public var alertStyles: [PopupCase: AlertStyle] = [:]

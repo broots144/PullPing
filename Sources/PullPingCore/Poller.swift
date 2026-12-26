@@ -262,7 +262,8 @@ public actor Poller {
             // or the requested search disagrees with the team-request role (the search index lags the PR),
             // or my PR's merge state is still UNKNOWN (computed lazily after a push; resolving it doesn't bump updatedAt either),
             // or a list-only PR that one of my searches finds now, or that this account takes over,
-            // or an open PR last refreshed before 0.7.0 (no `autoMerge`): refreshed once to fill `myReview` / `autoMerge`.
+            // or an open PR last refreshed before 0.7.0 (no `autoMerge`): refreshed once to fill `myReview` / `autoMerge`,
+            // or one whose CI failure is from before 0.16.0 (no `createdAt`), which counted replaced checks.
             // shortcut: a PR seen by two accounts is one entry, owned by whichever account refreshed it last.
             let changed = stamps.values.filter { stamp in
                 guard let old = before.prs[stamp.id] else { return true }
@@ -272,6 +273,7 @@ public actor Poller {
                     || (stamp.inRequested != old.roles.contains(.teamReviewRequested) && !old.roles.contains(.reviewRequested))
                     || (old.state == .open && old.roles.contains(.author) && old.mergeState == "UNKNOWN")
                     || (old.state == .open && !old.isIssue && (old.autoMerge == nil || old.baseRef == nil))
+                    || (old.state == .open && !old.isIssue && old.ci == .failure && old.createdAt == nil)
             }.map(\.id).sorted()
             var fresh = changed.filter { before.prs[$0].map { takesOver($0, before) } ?? true }
             // New watched issues and pull requests I am not part of: the newest 100 of both per poll (a first sync can find 500 of
@@ -324,7 +326,12 @@ public actor Poller {
                                                      ownLogins: ownLogins, ignoreBots: s.ignoreBots, foundByList: list, now: t)
                     if let previous {
                         pr.keepChoices(of: previous)
-                        if pr.hidden, new.contains(where: { Attention.bringsBack($0, pr) }) { pr.hidden = false }  // as in `diff`
+                        Attention.endDismissal(&pr, by: new, ownLogins: ownLogins)  // as in `diff`
+                    }
+                    // Nobody waited for this CI when it ended. A rule added since must not start on it.
+                    if pr.isListOnly, let end = snapshot.ciEndedAt, end < lastPoll {
+                        new.removeAll { ci.contains($0.kind) }
+                        pr.events.removeAll { ci.contains($0.kind) && $0.at == t }
                     }
                     state.prs[snapshot.id] = pr
                     // A muted repository's new item starts muted; its events still go out (the App logs them "not shown: muted").

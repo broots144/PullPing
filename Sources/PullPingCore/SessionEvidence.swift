@@ -36,10 +36,19 @@ struct SessionEvidence {
 
     private func highest(in data: Data, agent: AgentKind, stop: () -> Bool) -> Level? {
         var lines = Set<Int>(), best: Level?
+        lazy var sameName = isOfRepository(data)
         func look(at hit: Int) -> Bool {
             let line = data.line(around: hit)
             guard lines.insert(line.lowerBound).inserted else { return false }
-            if let level = autoreleasepool(invoking: { judge(data.subdata(in: line), agent: agent) }) { best = Swift.max(best ?? level, level) }
+            let level = autoreleasepool { () -> Level? in
+                let record = data.subdata(in: line)
+                if agent == .codex, opened(record, in: data) { return .worked }
+                // A bare number in a folder of the repository's name: only when the transcript says whose repository that is.
+                guard let level = judge(record, agent: agent, byNumber: true), level > best ?? .mention || best == nil else { return nil }
+                let sure = judge(record, agent: agent, byNumber: false)
+                return sure == level || !sameName ? sure : level
+            }
+            if let level { best = Swift.max(best ?? level, level) }
             return best == .sent || stop()
         }
         // Each pass reads the whole file: one for every way to write the item after its repository, two for its number alone
@@ -60,6 +69,34 @@ struct SessionEvidence {
             }
         }
         return best
+    }
+
+    /// The transcript names `owner/repo`, and no repository of the same name but another owner (a fork) with this number.
+    private func isOfRepository(_ data: Data) -> Bool {
+        guard [repo, repo.lowercased()].contains(where: { data.includes(Data($0.utf8)) }) else { return false }
+        let parts = repo.split(separator: "/"), owner = Data((parts.first ?? "").lowercased().utf8), name = parts.last ?? ""
+        for tail in ["/\(name)#\(digits)", "/\(name)/pull/\(digits)", "/\(name)/issues/\(digits)"] {
+            let needle = Data(tail.utf8)
+            var from = 0
+            while let hit = data.firstOffset(of: needle, from: from) {
+                from = hit + needle.count
+                if from < data.count, (48...57).contains(data[data.startIndex + from]) { continue }  // #12 in #123
+                let before = data.subdata(in: Swift.max(0, hit - owner.count - 1)..<hit).map { (65...90).contains($0) ? $0 + 32 : $0 }
+                let isWord = { (c: UInt8) in (48...57).contains(c) || (97...122).contains(c) || c == 45 || c == 95 || c == 46 }
+                guard before.suffix(owner.count).elementsEqual(owner), before.count == owner.count || !isWord(before[0]) else { return false }
+            }
+        }
+        return true
+    }
+
+    /// Codex has no record of the pull request a session opened: the output of its `gh pr create` that names this item and no other.
+    private func opened(_ line: Data, in data: Data) -> Bool {
+        guard line.includes(Data("function_call_output".utf8)), let record = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              let item = record["payload"] as? [String: Any], item["type"] as? String == "function_call_output", let id = item["call_id"] as? String,
+              let output = item["output"] as? String ?? (item["output"] as? [[String: Any]]).map(Self.text), names(in: output),
+              Self.items(in: output, max: 2).count == 1, let call = data.firstOffset(of: Data("\"\(id)\"".utf8), from: 0) else { return false }
+        let made = data.subdata(in: data.line(around: call))
+        return made.includes(Data(#""function_call""#.utf8)) && ["gh pr create", "gh issue create"].contains { made.includes(Data($0.utf8)) }
     }
 
     private func isAskedAboutMany(_ data: Data, agent: AgentKind) -> Bool {
@@ -85,20 +122,20 @@ struct SessionEvidence {
     }
 
     /// One transcript record.
-    private func judge(_ line: Data, agent: AgentKind) -> Level? {
+    private func judge(_ line: Data, agent: AgentKind, byNumber: Bool) -> Level? {
         guard let record = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return nil }
         if let created {
             guard let at = (record["timestamp"] as? String).flatMap(Data.date), at >= created else { return nil }
         }
-        return agent == .claude ? claude(record) : codex(record)
+        return agent == .claude ? claude(record, byNumber) : codex(record, byNumber)
     }
 
-    private func claude(_ record: [String: Any]) -> Level? {
+    private func claude(_ record: [String: Any], _ byNumber: Bool) -> Level? {
         if let text = Self.claudePrompt(record) { return prompt(text) }
         guard record["type"] as? String == "assistant", record["isSidechain"] as? Bool != true else { return nil }
         let blocks = (record["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? [], cwd = record["cwd"] as? String ?? ""
         let commands = blocks.compactMap { ($0["input"] as? [String: Any])?["command"] as? String }
-        return (commands.map { runs($0, cwd: cwd) } + [says(Self.text(blocks))]).compactMap { $0 }.max()
+        return (commands.map { runs($0, cwd: cwd, byNumber: byNumber) } + [says(Self.text(blocks))]).compactMap { $0 }.max()
     }
 
     /// What was typed or sent as a prompt; nil for every other record.
@@ -121,7 +158,7 @@ struct SessionEvidence {
         return text(item["content"] as? [[String: Any]] ?? [])
     }
 
-    private func codex(_ record: [String: Any]) -> Level? {
+    private func codex(_ record: [String: Any], _ byNumber: Bool) -> Level? {
         if let text = Self.codexPrompt(record) { return prompt(text) }
         guard let payload = record["payload"] as? [String: Any] else { return nil }
         let item = payload["item"] as? [String: Any] ?? payload
@@ -130,20 +167,20 @@ struct SessionEvidence {
             return item["role"] as? String == "assistant" ? says(Self.text(item["content"] as? [[String: Any]] ?? [])) : nil
         case "function_call":
             guard let raw = item["arguments"] as? String, let args = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] else { return nil }
-            return command(args["cmd"] ?? args["command"], cwd: args["workdir"] as? String ?? "")
+            return command(args["cmd"] ?? args["command"], cwd: args["workdir"] as? String ?? "", byNumber)
         case "local_shell_call":
             let action = item["action"] as? [String: Any]
-            return command(action?["command"], cwd: action?["working_directory"] as? String ?? "")
-        case "CommandExecution": return command(item["command"], cwd: item["cwd"] as? String ?? "")
+            return command(action?["command"], cwd: action?["working_directory"] as? String ?? "", byNumber)
+        case "CommandExecution": return command(item["command"], cwd: item["cwd"] as? String ?? "", byNumber)
         default: return nil
         }
     }
 
     /// A line, or an argument list whose last word is the script of `bash -lc`.
-    private func command(_ value: Any?, cwd: String) -> Level? {
+    private func command(_ value: Any?, cwd: String, _ byNumber: Bool) -> Level? {
         let words = value as? [String] ?? []
         let line = value as? String ?? (words.count == 3 && words[1].hasPrefix("-") && words[1].hasSuffix("c") ? words[2] : words.joined(separator: " "))
-        return runs(line, cwd: cwd)
+        return runs(line, cwd: cwd, byNumber: byNumber)
     }
 
     private static func text(_ blocks: [[String: Any]]) -> String { blocks.compactMap { $0["text"] as? String }.joined(separator: "\n") }
@@ -193,15 +230,16 @@ struct SessionEvidence {
 
     /// `gh`, `pullping` or `git` run on the item: by its address, or by its number with the repository in the command or the folder.
     /// Only reading it (`gh pr view`, a GET of `gh api`) is a mention. Looking for it is nothing (`gh pr list`, `gh search`,
-    /// `pullping activity`, `pullping session find`), and neither is writing it down (a here-document, a quoted text).
-    func runs(_ command: String, cwd: String) -> Level? {
+    /// `pullping activity`, `pullping session find`), and neither is writing it down (a here-document, a quoted text) or tidying
+    /// PullPing's lists (`pullping dismiss`, `pullping pr mute`). `byNumber`: the folder's name may stand for the repository.
+    func runs(_ command: String, cwd: String, byNumber: Bool = true) -> Level? {
         var text = command.replacingOccurrences(of: #"<<-?\s*['"\\]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\s*\1(?=\s|$)"#, with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: "\\\n", with: " ")
         text = text.replacingOccurrences(of: #""(?:[^"\\]|\\.)*\s(?:[^"\\]|\\.)*"|'[^']*\s[^']*'"#, with: " ", options: .regularExpression)
         text.removeAll { $0 == "\"" || $0 == "'" }
         let name = String(repo.split(separator: "/").last ?? "")
-        let inFolder = (cwd + "/" + text.replacingOccurrences(of: " ", with: "/")).split(whereSeparator: { $0 == "/" || $0 == "\n" || $0 == ";" })
-            .contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+        let folders = [cwd] + text.matches(of: #/(?:\bcd\s+|\s-C\s+|\bGH_REPO=)([^\s;&|)]+)/#).map { String($0.1) }
+        let inFolder = byNumber && folders.contains { $0.split(separator: "/").contains { $0.caseInsensitiveCompare(name) == .orderedSame } }
         return text.split(whereSeparator: { ";&|()`\n".contains($0) }).compactMap { segment -> Level? in
             let words = segment.split(whereSeparator: \.isWhitespace).map(String.init)
             guard let at = words.firstIndex(where: { ["gh", "pullping", "git"].contains(($0 as NSString).lastPathComponent) }),
@@ -210,7 +248,7 @@ struct SessionEvidence {
             switch (words[at] as NSString).lastPathComponent {
             case "gh": return gh(args, inFolder: inFolder)
             case "git": return inFolder && !discussion && args.contains { Self.holds($0, "pull/\(digits)/") } ? .worked : nil
-            default: return !["activity", "session"].contains(args.first ?? "") && args.contains(where: isAddress) ? .worked : nil
+            default: return !["activity", "session", "pr", "dismiss", "undismiss"].contains(args.first ?? "") && args.contains(where: isAddress) ? .worked : nil
             }
         }.max()
     }

@@ -5,7 +5,17 @@ import os
 /// never writes it: it queues one file per request in `requests/`, which the running app applies on its clock and deletes
 /// (at the next launch when it is not running).
 public struct StateRequest: Codable, Sendable, Equatable {
-    public enum Action: String, Codable, Sendable { case mute, unmute, snooze, dismiss, undismiss, read, muteRepo, unmuteRepo, openAtLogin }
+    public enum Action: String, Codable, Sendable { case mute, unmute, snooze, dismiss, undismiss, read, muteRepo, unmuteRepo, openAtLogin
+
+        public init(from decoder: Decoder) throws {
+            let word = try decoder.singleValueContainer().decode(String.self)
+            // Queued by 0.15.1 or older, where Dismiss was Hide.
+            guard let action = Action(rawValue: ["hide": "dismiss", "unhide": "undismiss"][word] ?? word) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "unknown action \(word)"))
+            }
+            self = action
+        }
+    }
     /// `pullping pr snooze` choices, as the pop-up's Snooze menu.
     public static let snoozeWords = ["15m", "1h", "3h", "tomorrow"]
     private static let log = Logger(subsystem: "com.padina.pullping", category: "requests")

@@ -120,6 +120,8 @@ public struct PRSnapshot: Codable, Sendable, Equatable {
     public var mergeState = ""
     public var ci = CIState.none
     public var checks: [CheckSummary] = []
+    /// When the last check ended; nil while one runs or when one does not say (a commit status).
+    var ciEndedAt: Date?
     public var headOID = ""
     /// The head branch (`{branch}`); nil for issues.
     public var headRef: String?

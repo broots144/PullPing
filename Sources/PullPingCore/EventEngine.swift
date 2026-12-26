@@ -197,7 +197,7 @@ public enum EventEngine {
         pr.lastSeenAt = ([pr.lastSeenAt, s.updatedAt] + nodes.map(\.at)).max()!
         pr.seenEventIDs = Array(pr.seenEventIDs.suffix(seenCap))
         pr.events = Array((pr.events + events).suffix(eventCap))
-        if pr.hidden, events.contains(where: { Attention.bringsBack($0, pr) }) { pr.hidden = false }
+        Attention.endDismissal(&pr, by: events, ownLogins: ownLogins)
         return (pr, events)
     }
 

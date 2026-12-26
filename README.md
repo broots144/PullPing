@@ -62,7 +62,7 @@ brew install --cask roypadina/tap/pullping
 - **Dismiss.** One click on any item, in the panel, the window or a notification, takes it out of **Needs Me** and the menu-bar number until someone else does something new on it: a comment, a push, a review request, a merge. Checks and conflicts bring back only your own pull requests. For an item that waits for your reply the button says **No Reply Needed**. Undo is right there, and until it returns the item is under **Muted & Dismissed**.
 - **Snooze, mute, mark as read, stop tracking.** All of them from the panel, the menu bar and the main window. Mark as Read clears the dot, but an item that waits for you stays; Mute silences an item for good; Snooze silences its notifications for a time.
 - **Repositories.** Mute a whole repository (its new pull requests and issues too), leave repositories out of the watched ones, and narrow the window or the panel to one repository without changing any count.
-- **Keyboard friendly.** Arrow keys and Return in the panel, menu commands with shortcuts, single keys on a focused list (O, U, M, H, R; Settings → Shortcuts), VoiceOver announcements for new notifications and for what a key did.
+- **Keyboard friendly.** Arrow keys and Return in the panel, menu commands with shortcuts, single keys on a focused list (O, U, M, D, R; Settings → Shortcuts), VoiceOver announcements for new notifications and for what a key did.
 - **`pullping://` links** for Shortcuts and Raycast.
 - Universal binary, no third-party dependencies, no crash reporting. One anonymous usage report a day, which you can turn off (see [Privacy](#privacy)); `pullping analytics` reads only the local activity log.
 
@@ -149,7 +149,7 @@ already open when PullPing started watching a repository are listed quietly; onl
 | Stop tracking | ⌘⌫ |
 | Settings | ⌘, |
 
-The single keys (O, U, M, H, R) work while a pull request list has keyboard focus, in the window and the panel; switch them off in **Settings → Shortcuts**, which lists every shortcut. To change a menu shortcut, add PullPing under System Settings → Keyboard → Keyboard Shortcuts → App Shortcuts.
+The single keys (O, U, M, D, R) work while a pull request list has keyboard focus, in the window and the panel; switch them off in **Settings → Shortcuts**, which lists every shortcut. To change a menu shortcut, add PullPing under System Settings → Keyboard → Keyboard Shortcuts → App Shortcuts.
 
 Links: `pullping://open`, `pullping://open?pr=<id>`, `pullping://refresh`, `pullping://settings`.
 
@@ -178,7 +178,7 @@ When something on a pull request you are tracking needs you, PullPing shows a sm
 top right of the screen your mouse is on. It never takes keyboard focus, so typing in another
 app is never interrupted. Everything else is listed in [Activity](#activity) without a panel.
 
-- **What notifies:** a review requested from you or your team, a re-review (requested again, or the author pushed after you requested changes), and on your own pull requests changes requested, CI failed, conflicts with the base branch, new comments, and ready to merge (approved, checks green, mergeable); a new issue someone opens in your repositories, and new comments on your issues and on issues in your repositories; plus mentions and assignments anywhere. Then **Updates**, which ask nothing of you: someone else merged, closed or reopened your pull request or issue, a new [discussion](#discussions) or a new [pull request in Other Repositories](#pull-requests-in-other-repositories), an answer marked where you take part. New commits, CI passed (unless it makes your pull request ready to merge), labels, title and draft changes on your own items are **Activity only** until you tick them under **Updates**; comments, merges and closes on other people's pull requests always are. A merged or closed pull request raises no conflict, CI, review or ready-to-merge notification.
+- **What notifies:** a review requested from you or your team, a re-review (requested again, or the author pushed after you requested changes), and on your own pull requests changes requested, CI failed, conflicts with the base branch, new comments, and ready to merge (approved, checks green, mergeable); a new issue someone opens in your repositories, and new comments on your issues and on issues in your repositories; plus mentions and assignments anywhere. Then **Updates**, which ask nothing of you: someone else merged, closed or reopened your pull request or issue, a new [discussion](#discussions) or a new [pull request in a watched repository](#watched-repositories), an answer marked where you take part. New commits, CI passed (unless it makes your pull request ready to merge), labels, title and draft changes on your own items are **Activity only** until you tick them under **Updates**; comments, merges and closes on other people's pull requests always are. A merged or closed pull request raises no conflict, CI, review or ready-to-merge notification.
 - **Styles, per reason:** Off, Banner (hides after 5, 8, 12 or 20 seconds; hovering pauses it) or Alert (stays until you act), in **Settings → Notifications**.
 - **Defaults:** Alert for review requested, re-review, changes requested, CI failed, mentioned, assigned and new issue; Banner for team review, conflicts, new comments, ready to merge and updates.
 - **Updates:** the checklist in **Settings → Notifications** is one list for every repository. A repository can have its own: `pullping settings set updateKindsByRepo '{"octo-org/widgets":["merged","closed"]}' --merge` (`owner/*` works too; the repository's own list wins). An update never puts an item in Needs Me.
@@ -333,7 +333,7 @@ starts it at once. **Settings → Automations → Run Automations** (or `pullpin
 **Recent Runs** there shows what started and what failed.
 
 **Handle with Agent.** Turn it on in **Settings → Automations → Handle with Agent** (or `pullping handler on`) and the
-notifications you pick, every card in the menu-bar panel ([except these](#pull-requests-in-other-repositories)) and the pull request's menu get **Handle with Agent**: one click starts
+notifications you pick, every card in the menu-bar panel ([except these](#watched-repositories)) and the pull request's menu get **Handle with Agent**: one click starts
 your agent on that pull request or issue with a prompt you can edit (by default: read it with `gh`, then the task of
 its scenario, [below](#prompts): explain and propose, then wait for your OK; a new session links itself to the pull
 request and, when a round ends, does what the `sessionLife` prompt text says). Once a run starts (a click, or a rule on its own), the pop-up stops asking:

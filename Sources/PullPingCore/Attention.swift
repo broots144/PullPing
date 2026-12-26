@@ -109,6 +109,14 @@ public enum Attention {
         }
     }
 
+    /// Ends a dismissal when one of `events` does (`bringsBack`); nothing I did from another of my accounts (`ownLogins`). It can be older
+    /// than the dismissal, which marked everything read: the read mark then goes back to just before it.
+    static func endDismissal(_ pr: inout TrackedPR, by events: [PREvent], ownLogins: Set<String>) {
+        guard pr.hidden, let first = events.filter({ bringsBack($0, pr) && !ownLogins.contains($0.actor.lowercased()) }).map(\.at).min() else { return }
+        pr.hidden = false
+        if let read = pr.lastReadAt, read >= first { pr.lastReadAt = Date(timeIntervalSince1970: (first.timeIntervalSince1970 - 1).rounded(.down)) }
+    }
+
     /// Events by others newer than the last read, at least 1 while marked unread. Baseline marks everything read (Poller).
     public static func unread(_ pr: TrackedPR) -> Int {
         max(pr.events.filter { !$0.isOwn && $0.at > (pr.lastReadAt ?? .distantPast) }.count, pr.markedUnread ? 1 : 0)
@@ -349,7 +357,8 @@ public enum Attention {
         let prs = prs.filter { enabledAccounts.contains($0.accountID) }
         switch mode {
         case .needsMe: return prs.filter { needsMe($0, counting: counting) }.count
-        case .allUnread: return prs.filter(isAttention).count
+        // As the dot: not what I only watch, unless I asked for everything there.
+        case .allUnread: return prs.filter { isAttention($0) && (!$0.isListOnly || $0.everything || reminderDue($0)) }.count
         case .off: return 0
         }
     }

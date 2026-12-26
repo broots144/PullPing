@@ -61,6 +61,8 @@ extension GitHubClient {
             let states = checks.map(\.state)
             s.ci = states.contains(.failure) ? .failure : states.contains(.pending) ? .pending : .success
         }
+        let ends = contexts.map(\.completedAt)
+        s.ciEndedAt = ends.contains(nil) ? nil : ends.compactMap { $0 }.max()
         s.checks = checks.map { c, state in
             CheckSummary(name: c.name ?? c.context ?? "", state: state, url: (c.detailsUrl ?? c.targetUrl).flatMap(URL.init(string:)))
         }

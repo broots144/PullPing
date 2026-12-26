@@ -456,7 +456,7 @@ private struct Catalog {
         app("markReadSeconds", .number(AppSettings.markReadOptions), "Seconds a selected row stays unread; -1 = never marked by itself.")
         app("retentionDays", .number(AppSettings.retentionOptions), "Days merged and closed items stay listed.")
         app("activityDays", .number(AppSettings.activityOptions), "Days the activity log keeps.")
-        app("singleKeyShortcuts", .flag, "O, U, M, H and R without the Command key in a focused list.")
+        app("singleKeyShortcuts", .flag, "O, U, M, D and R without the Command key in a focused list.")
         own("app.usageData", "usageDataEnabled", true, "Share anonymous usage data once a day. The user's choice: change it only when asked.")
         own("app.updateChecks", "SUEnableAutomaticChecks", true, "Look for a new version of PullPing once a day.")
         own("app.updateInstall", "SUAutomaticallyUpdate", false, "Download and install a new version without asking.")
