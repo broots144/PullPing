@@ -6,12 +6,12 @@ final class CommitDetailsTests: XCTestCase {
     private let account = Account(login: "dana"), clock = Clock(), store = StateStore(url: nil), github = FakeGitHub()
     /// REST path → answer; anything else is a 404.
     private var rest: [String: String] = [:]
-    private var restStatus = 200, restHeaders: [String: String] = [:], restBody = "{}", refused = true
+    private var restStatus = 200, restHeaders: [String: String] = [:], restBody = "{}", refused = true, commitCount = 3
 
     private lazy var transport = FakeTransport { [unowned self] request in
         guard request.httpMethod == "GET" else {
             var reply = github.reply(request)
-            if refused, FakeTransport.operation(request).name == "Refresh" { reply.body = try Self.withoutCommits(reply.body) }
+            if refused, FakeTransport.operation(request).name == "Refresh" { reply.body = try Self.withoutCommits(reply.body, count: commitCount) }
             return reply
         }
         guard restStatus == 200 else { return (restStatus, restHeaders, Data(restBody.utf8)) }
@@ -22,7 +22,7 @@ final class CommitDetailsTests: XCTestCase {
     private var asked: [String] { transport.requests.filter { $0.httpMethod == "GET" }.map { $0.url!.path } }
 
     /// What GitHub answers then: nulls, and an error for each.
-    private static func withoutCommits(_ body: Data) throws -> Data {
+    private static func withoutCommits(_ body: Data, count: Int) throws -> Data {
         var json = try JSONSerialization.jsonObject(with: body) as! [String: Any], data = json["data"] as! [String: Any], errors: [[String: Any]] = []
         data["nodes"] = (data["nodes"] as! [Any]).enumerated().map { index, node -> Any in
             guard var node = node as? [String: Any] else { return node }
@@ -32,7 +32,7 @@ final class CommitDetailsTests: XCTestCase {
                 review["commit"] = NSNull()
                 return review
             }
-            node["commits"] = ["totalCount": 3, "nodes": [NSNull()]]
+            node["commits"] = ["totalCount": count, "nodes": [NSNull()]]
             refuse("commits", "nodes")
             node["viewerLatestReview"] = bare(node["viewerLatestReview"])
             if let reviews = node["latestOpinionatedReviews"] as? [String: Any] { node["latestOpinionatedReviews"] = ["nodes": (reviews["nodes"] as! [Any]).map(bare)] }
@@ -88,14 +88,33 @@ final class CommitDetailsTests: XCTestCase {
         XCTAssertEqual(events.filter { $0.kind == .newCommits }.map(\.isOwn), [true])
     }
 
-    /// Another push came in between: its author is not the author of the head this refresh saw.
-    func testAnotherCommitsAuthorIsNotUsed() async throws {
+    /// GitHub's list lags behind the push, or another push came in between: asked again on the next poll, not announced as someone's.
+    func testALateCommitListWaitsForTheNextPoll() async throws {
+        set(author: "dana", head: "aaa1111", minute: 0)
+        _ = await poll()
+        set(author: "dana", head: "bbb2222", minute: 5)
+        for late in ["[]", #"[{ "sha": "ccc3333", "author": { "login": "alice" } }]"#] {
+            rest["/repos/octo-org/widgets/pulls/1/commits?per_page=1&page=3"] = late
+            let report = await poll()
+            XCTAssertEqual(report.results[account.id]?.stats.held, 1, late)
+            XCTAssertTrue(report.events.isEmpty, late)
+        }
+        XCTAssertTrue(transport.requests.filter { $0.httpMethod == "GET" }.allSatisfy { $0.cachePolicy == .reloadIgnoringLocalCacheData })
+        newest("bbb2222", by: "dana")
+        let events = await poll().events
+        XCTAssertEqual(events.filter { $0.kind == .newCommits }.map(\.isOwn), [true])
+    }
+
+    /// GitHub lists 250 commits at most, so the head never comes: no point in waiting.
+    func testAHeadPastTheListedCommitsIsNotWaitedFor() async throws {
+        commitCount = 251
         set(head: "aaa1111", minute: 0)
         _ = await poll()
         set(head: "bbb2222", minute: 5)
-        newest("ccc3333", by: "dana")
-        let events = await poll().events
-        XCTAssertEqual(events.first { $0.kind == .newCommits }?.isOwn, false)
+        rest["/repos/octo-org/widgets/pulls/1/commits?per_page=1&page=250"] = #"[{ "sha": "ccc3333", "author": { "login": "alice" } }]"#
+        let report = await poll()
+        XCTAssertEqual(report.results[account.id]?.stats.held, 0)
+        XCTAssertEqual(report.events.filter { $0.kind == .newCommits }.map(\.actor), ["someone"])
     }
 
     func testTheCommitIReviewedIsAskedOnce() async throws {

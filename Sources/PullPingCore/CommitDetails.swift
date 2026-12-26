@@ -16,8 +16,16 @@ extension GitHubClient {
         let pull = "repos/\(s.repo)/pulls/\(s.number)"
         if let old, !old.headOID.isEmpty, old.headOID != s.headOID {
             let last: Answer<[RESTCommit]> = await rest("\(pull)/commits?per_page=1&page=\(min(count, Self.maxListedCommits))")
-            if case .later = last, !overdue.contains(raw.id) { return false }
-            if case .found(let commits) = last, let head = commits.last, head.sha == s.headOID { s.headAuthorLogin = head.author?.login ?? head.commit?.author?.name }
+            var late = false
+            switch last {
+            case .found(let commits):
+                if let head = commits.last, head.sha == s.headOID { s.headAuthorLogin = head.author?.login ?? head.commit?.author?.name }
+                // The list can lag behind the push. Past its limit it never has the head.
+                else { late = count <= Self.maxListedCommits }
+            case .later: late = true
+            case .refused: break
+            }
+            if late, !overdue.contains(raw.id) { return false }
         }
         // A renamed default branch retargets the pull requests on it.
         s.defaultBranch = await defaultBranch(s.repo, known: old?.baseRef == s.baseRef ? old?.defaultBranch : nil)
@@ -67,7 +75,8 @@ extension GitHubClient {
     /// A REST GET. REST has a rate limit of its own.
     private func rest<T: Decodable>(_ path: String) async -> Answer<T> {
         guard outages < Self.maxOutages else { return .later }
-        var request = URLRequest(url: URL(string: "https://api.github.com/\(path)")!)
+        // GitHub lets answers be cached for a minute; asking again must not get the late one back.
+        var request = URLRequest(url: URL(string: "https://api.github.com/\(path)")!, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         guard let (data, http) = try? await send(request) else {
