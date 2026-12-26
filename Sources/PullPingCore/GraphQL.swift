@@ -39,8 +39,8 @@ enum GraphQL {
           latestOpinionatedReviews(first: 20) { nodes { author { login } state submittedAt commit { oid } } }
           viewerLatestReview { author { login } state submittedAt commit { oid } }
           commits(last: 1) { nodes { commit { oid committedDate author { user { login } name } } } }
-          statusCheckRollup { state contexts(first: 30) { nodes { __typename
-            ... on CheckRun { name conclusion status detailsUrl }
+          statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename
+            ... on CheckRun { name conclusion status detailsUrl startedAt completedAt checkSuite { status workflowRun { runNumber event workflow { id } } } }
             ... on StatusContext { context state targetUrl } } } }
           timelineItems(first: 50, since: $since, after: $after, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, REVIEW_DISMISSED_EVENT, RENAMED_TITLE_EVENT, LABELED_EVENT, UNLABELED_EVENT]) {
             pageInfo { hasNextPage endCursor }
@@ -133,6 +133,7 @@ struct RateLimitHolder: Decodable { var rateLimit: RateLimit? }
 /// A GraphQL connection; list items are nullable in the schema.
 struct Nodes<T: Decodable>: Decodable {
     var nodes: [T?]?
+    var totalCount: Int?  // where asked for
     var items: [T] { nodes?.compactMap { $0 } ?? [] }
 }
 
@@ -200,8 +201,14 @@ struct RawPR: Decodable {
     }
     struct Rollup: Decodable { var state: String; var contexts: Nodes<Context> }
     struct Context: Decodable {
+        /// `workflowRun`: GitHub Actions only.
+        struct Suite: Decodable { var status: String?; var workflowRun: WorkflowRun? }
+        struct WorkflowRun: Decodable {
+            struct Workflow: Decodable { var id: String }
+            var runNumber: Int, event: String, workflow: Workflow
+        }
         var __typename: String
-        var name: String?, conclusion: String?, detailsUrl: String?  // CheckRun
+        var name: String?, conclusion: String?, detailsUrl: String?, startedAt: Date?, completedAt: Date?, checkSuite: Suite?  // CheckRun
         var context: String?, state: String?, targetUrl: String?  // StatusContext
     }
     struct Timeline: Decodable {

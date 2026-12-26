@@ -26,7 +26,7 @@ extension GitHubClient {
         return result
     }
 
-    static func snapshot(_ raw: RawPR) -> PRSnapshot {
+    static func snapshot(_ raw: RawPR, now: Date = Date()) -> PRSnapshot {
         var s = PRSnapshot(id: raw.id)
         s.repo = raw.repository.nameWithOwner
         s.number = raw.number
@@ -51,11 +51,19 @@ extension GitHubClient {
         let commit = raw.commits?.items.first?.commit
         s.headAuthorLogin = commit?.author?.user?.login ?? commit?.author?.name
         s.ci = CIState(rollup: raw.statusCheckRollup?.state)
-        s.checks = raw.statusCheckRollup?.contexts.items.map { c in
-            c.__typename == "CheckRun"
-                ? CheckSummary(name: c.name ?? "", state: CIState(conclusion: c.conclusion), url: c.detailsUrl.flatMap(URL.init(string:)))
-                : CheckSummary(name: c.context ?? "", state: CIState(rollup: c.state), url: c.targetUrl.flatMap(URL.init(string:)))
-        } ?? []
+        let contexts = raw.statusCheckRollup?.contexts.items ?? []
+        var checks = contexts.map { (check: $0, state: $0.ciState) }
+        // GitHub's state counts a cancelled check as a failure even when a newer run replaced it. Corrected only when every check
+        // was read and says how it ended (not STALE): another one may have failed.
+        if s.ci == .failure, contexts.count == raw.statusCheckRollup?.contexts.totalCount,
+           contexts.contains(where: { $0.conclusion == "CANCELLED" }), !contexts.contains(where: { $0.conclusion == "STALE" }) {
+            checks = RawPR.Context.settle(contexts, now: now)
+            let states = checks.map(\.state)
+            s.ci = states.contains(.failure) ? .failure : states.contains(.pending) ? .pending : .success
+        }
+        s.checks = checks.map { c, state in
+            CheckSummary(name: c.name ?? c.context ?? "", state: state, url: (c.detailsUrl ?? c.targetUrl).flatMap(URL.init(string:)))
+        }
         let requested = raw.reviewRequests?.items.compactMap(\.requestedReviewer) ?? []
         let requestedUsers = requested.compactMap(\.login)
         s.requestedTeams = requested.compactMap(\.slug)
@@ -90,6 +98,48 @@ extension GitHubClient {
                             detail: item.afterCommit?.abbreviatedOid ?? item.currentTitle ?? item.label?.name
                                 ?? item.stateReason.map { $0.lowercased().replacingOccurrences(of: "_", with: " ") },
                             actorIsBot: item.author?.isBot ?? false, doneByBot: item.actor?.isBot ?? false)
+    }
+}
+
+extension RawPR.Context {
+    /// How long a cancelled check waits for its own run to end (a job that timed out is cancelled too: no longer than this), and
+    /// then for the run that replaces it to get its first check.
+    static let cancellingLimit: TimeInterval = 900, replacementDelay: TimeInterval = 120
+
+    var ciState: CIState { __typename == "CheckRun" ? CIState(conclusion: conclusion) : CIState(rollup: state) }
+
+    /// The checks that count, with their states. A cancelled one is dropped once a newer run (same workflow, same trigger) has it
+    /// again, and is pending while that can still happen.
+    static func settle(_ all: [Self], now: Date) -> [(check: Self, state: CIState)] {
+        all.compactMap { check in
+            guard check.conclusion == "CANCELLED", let run = check.checkSuite?.workflowRun else { return (check, check.ciState) }
+            let runs = all.filter { $0.checkSuite?.workflowRun?.workflow.id == run.workflow.id && $0.checkSuite?.workflowRun?.event == run.event }
+            let own = runs.filter { $0.checkSuite?.workflowRun?.runNumber == run.runNumber }
+            let others = runs.filter { $0.checkSuite?.workflowRun?.runNumber != run.runNumber }
+            if others.contains(where: { $0.name == check.name && $0.isNewer(than: check) && $0.replaces(check, in: others) }) { return nil }
+            func recent(_ end: Date?, _ limit: TimeInterval) -> Bool { end.map { now.timeIntervalSince($0) < limit } ?? false }
+            let waiting = others.contains { $0.checkSuite?.status != "COMPLETED" }
+                || (check.checkSuite?.status == "COMPLETED" ? recent(own.compactMap(\.completedAt).max(), replacementDelay)
+                                                            : recent(check.completedAt, cancellingLimit))
+            return (check, waiting ? .pending : .failure)
+        }
+    }
+
+    /// By run number, or by time: of two runs created at once, the lower number can be the one that goes on.
+    private func isNewer(than old: Self) -> Bool {
+        guard let run = checkSuite?.workflowRun, let before = old.checkSuite?.workflowRun else { return false }
+        if run.runNumber > before.runNumber { return true }
+        guard let start = startedAt, let end = old.completedAt else { return false }
+        return start >= end
+    }
+
+    /// Skipped replaces only a check that never started, and only in a run that did something: the old one may have been needed.
+    private func replaces(_ old: Self, in others: [Self]) -> Bool {
+        guard conclusion == "SKIPPED" else { return conclusion != "CANCELLED" }
+        guard let start = old.startedAt, let end = old.completedAt, end <= start else { return false }
+        return others.contains {
+            $0.checkSuite?.workflowRun?.runNumber == checkSuite?.workflowRun?.runNumber && !["SKIPPED", "CANCELLED"].contains($0.conclusion)
+        }
     }
 }
 

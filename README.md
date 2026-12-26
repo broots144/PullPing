@@ -735,7 +735,7 @@ only through the toggle you turn on yourself.
 
 - **Polling, not push.** PullPing asks GitHub every 1 to 15 minutes (3 by default), so an event can arrive up to one interval late. Refresh now (⌘R) checks immediately, at most once every 10 seconds. It also checks after wake and when the network comes back.
 - **Focus and Do Not Disturb are not detected.** macOS offers no API for it, so panels appear even during a Focus. Turn off notifications in Settings → Notifications to silence PullPing.
-- **Fine-grained tokens and CI.** CI status may be incomplete with fine-grained tokens; use a classic token when CI matters.
+- **Fine-grained tokens and CI.** CI status may be incomplete with fine-grained tokens, and a check that a newer run cancelled and replaced may still count as failed; use a classic token when CI matters.
 - **Sign in with GitHub** tokens can be blocked by organizations that restrict OAuth apps until an owner approves PullPing. Personal access tokens always work.
 - **GitHub.com only.** GitHub Enterprise Server is not supported yet.
 - **Watched repositories.** At most 20 added ones and 20 Excluded Repositories. When the watched repositories hold more than 500 open issues, PullPing starts with the 500 newest and then follows every newer one; older ones are not listed. The same goes for pull requests. For discussions it is the 500 last updated.
