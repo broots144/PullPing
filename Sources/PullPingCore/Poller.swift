@@ -10,6 +10,8 @@ public struct PollStats: Sendable, Equatable {
     public var involved = 0, requested = 0, reviewed = 0, issues = 0, watched = 0, watchedPulls = 0, pages = 0, discoverCost = 0
     public var tracked = 0, changed = 0, new = 0, dropped = 0
     public var batches = 0, refreshed = 0, refreshCost = 0
+    /// Left out until the next poll: GitHub could not say who pushed.
+    public var held = 0
     /// Discussions found, discussions refreshed, last words read, and what these cost.
     public var discussions = 0, discussionsRefreshed = 0, lastWords = 0, extraCost = 0
     public var rateLimit: RateLimit?
@@ -50,6 +52,10 @@ public actor Poller {
     private let now: @Sendable () -> Date
     private var busy: Set<UUID> = []
     private var failures: [UUID: Int] = [:]
+    /// Per account, pull request → since when GitHub can't say who pushed (`GitHubClient.fillCommitDetails`). After `holdLimit`, longer than a
+    /// rate limit lasts, it goes on without the name: its other events must not wait forever.
+    private var heldSince: [UUID: [String: Date]] = [:]
+    static let holdLimit: TimeInterval = 2 * 3600
     private var notBefore: [UUID: Date] = [:]
     /// Failed discussion parts in a row, and when to try again: apart from the account's own backoff.
     private var discussionFailures: [UUID: (count: Int, retryAt: Date)] = [:]
@@ -144,7 +150,7 @@ public actor Poller {
         defer { busy.remove(account.id) }
         let result = await pollOnce(account)
         updateBackoff(account.id, result.status)
-        Self.log.info("poll: status=\(String(describing: result.status), privacy: .public) changed=\(result.stats.changed) refreshed=\(result.stats.refreshed) events=\(result.events.count) cost=\(result.stats.discoverCost + result.stats.refreshCost + result.stats.extraCost) remaining=\(result.stats.rateLimit?.remaining ?? -1)")
+        Self.log.info("poll: status=\(String(describing: result.status), privacy: .public) changed=\(result.stats.changed) refreshed=\(result.stats.refreshed) held=\(result.stats.held) events=\(result.events.count) cost=\(result.stats.discoverCost + result.stats.refreshCost + result.stats.extraCost) remaining=\(result.stats.rateLimit?.remaining ?? -1)")
         return result
     }
 
@@ -263,7 +269,8 @@ public actor Poller {
             // or my PR's merge state is still UNKNOWN (computed lazily after a push; resolving it doesn't bump updatedAt either),
             // or a list-only PR that one of my searches finds now, or that this account takes over,
             // or an open PR last refreshed before 0.7.0 (no `autoMerge`): refreshed once to fill `myReview` / `autoMerge`,
-            // or one whose CI failure is from before 0.16.0 (no `createdAt`), which counted replaced checks.
+            // or one whose CI failure is from before 0.16.0 (no `createdAt`), which counted replaced checks,
+            // or one whose review commit is still to be asked (`commitUnknown`).
             // shortcut: a PR seen by two accounts is one entry, owned by whichever account refreshed it last.
             let changed = stamps.values.filter { stamp in
                 guard let old = before.prs[stamp.id] else { return true }
@@ -274,6 +281,7 @@ public actor Poller {
                     || (old.state == .open && old.roles.contains(.author) && old.mergeState == "UNKNOWN")
                     || (old.state == .open && !old.isIssue && (old.autoMerge == nil || old.baseRef == nil))
                     || (old.state == .open && !old.isIssue && old.ci == .failure && old.createdAt == nil)
+                    || (old.state == .open && old.myReview.map { $0.commitOID == nil && $0.commitUnknown == nil } ?? false)
             }.map(\.id).sorted()
             var fresh = changed.filter { before.prs[$0].map { takesOver($0, before) } ?? true }
             // New watched issues and pull requests I am not part of: the newest 100 of both per poll (a first sync can find 500 of
@@ -292,16 +300,20 @@ public actor Poller {
 
             // 4. Refresh in batches of 20: known PRs since their watermark, new ones with 24 h of history.
             let t = now()
+            let waiting = heldSince[account.id] ?? [:]
+            client.overdue = Set(waiting.filter { t.timeIntervalSince($0.value) >= Self.holdLimit }.keys)
             var snapshots: [PRSnapshot] = []
             for batch in known.chunked(GitHubClient.refreshBatch) {
                 let since = batch.compactMap { before.prs[$0]?.lastSeenAt }.min().map { $0.addingTimeInterval(-60) }
-                snapshots += try await client.refresh(batch, since: since)
+                snapshots += try await client.refresh(batch, since: since, known: before.prs)
                 stats.batches += 1
             }
             for batch in fresh.chunked(GitHubClient.refreshBatch) {
                 snapshots += try await client.refresh(batch, since: t.addingTimeInterval(-86_400))
                 stats.batches += 1
             }
+            heldSince[account.id] = Dictionary(uniqueKeysWithValues: client.held.map { ($0, waiting[$0] ?? t) })
+            stats.held = client.held.count
             stats.refreshed = snapshots.count
             stats.refreshCost = client.cost - stats.discoverCost
             stats.rateLimit = client.rateLimit

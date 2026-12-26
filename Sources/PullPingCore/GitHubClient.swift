@@ -41,6 +41,12 @@ public final class GitHubClient {
     /// GitHub returned data plus errors (SAML, missing access): the data is used, this status is shown.
     public private(set) var warning: AccountStatus?
     public private(set) var scopes: [String]?
+    /// Repository → its default branch, asked once per poll (`fillCommitDetails`).
+    var defaultBranches: [String: String?] = [:]
+    /// REST calls that failed in this poll (`maxOutages`).
+    var outages = 0
+    /// Pull requests a refresh left out until the next poll, and those that waited long enough (`fillCommitDetails`).
+    var held: Set<String> = [], overdue: Set<String> = []
 
     public init(transport: GraphQLTransport, token: String) {
         self.transport = transport
@@ -66,14 +72,19 @@ public final class GitHubClient {
     /// Wait before the one retry of a 502/503/504 (GitHub's transient gateway errors); tests set 0.
     nonisolated(unsafe) static var retryDelay: Duration = .seconds(3)
 
-    func run<T: Decodable>(_ query: String, _ variables: [String: Any] = [:]) async throws -> T {
-        let request = try request(query, variables)
+    /// Sends it, once more after a transient gateway error.
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         var data: Data, http: HTTPURLResponse
         do { (data, http) = try await transport.send(request) } catch { throw Self.status(for: error) }
         if [502, 503, 504].contains(http.statusCode) {
             try? await Task.sleep(for: Self.retryDelay)
             do { (data, http) = try await transport.send(request) } catch { throw Self.status(for: error) }
         }
+        return (data, http)
+    }
+
+    func run<T: Decodable>(_ query: String, _ variables: [String: Any] = [:]) async throws -> T {
+        let (data, http) = try await send(request(query, variables))
         scopes = Self.scopes(http)
         let decoded = Result { try Self.decoder.decode(GraphQLResponse<T>.self, from: data) }
         let ok = (200..<300).contains(http.statusCode)
@@ -85,13 +96,13 @@ public final class GitHubClient {
             cost += limit.cost
             rateLimit = limit
         }
-        if case .missingPermission("") = status,
-           case .missingPermission(let name) = warning, !name.isEmpty {
-            return payload
-        }
         if let status { warning = status }
         return payload
     }
+
+    /// Fields a refresh can do without. Commits and the default branch need Contents: Read on a private repository
+    /// (`fillCommitDetails` asks elsewhere). `workflowRun` only tells replaced checks apart: without it GitHub's own CI state is used.
+    static let spared: Set<String> = ["commits", "commit", "afterCommit", "defaultBranchRef", "workflowRun"]
 
     /// Maps an HTTP response and its GraphQL errors; nil = fine (partial data with unknown errors is used as is).
     public static func status(_ http: HTTPURLResponse, errors: [GraphQLError], hasData: Bool) -> AccountStatus? {
@@ -102,9 +113,7 @@ public final class GitHubClient {
             return .rateLimited(resetAt: resetAt)
         }
         if errors.contains(where: { $0.message.contains("SAML") }) { return .ssoRequired }
-        // `workflowRun` only tells replaced checks apart: without it GitHub's own CI state is used, so nothing is missing.
-        let denied = errors.filter { $0.message.contains("Resource not accessible") && $0.path?.contains("workflowRun") != true }.map(permission)
-        if !denied.isEmpty { return .missingPermission(denied.first { !$0.isEmpty } ?? "") }
+        if errors.contains(where: { $0.message.contains("Resource not accessible") && spared.isDisjoint(with: $0.path ?? []) }) { return .missingPermission("") }
         if !(200..<300).contains(http.statusCode) { return .failed("HTTP \(http.statusCode)") }
         if !hasData { return .failed(errors.first?.message ?? "Empty response") }
         return nil
@@ -128,14 +137,6 @@ public final class GitHubClient {
     /// empty `X-OAuth-Scopes` header for them. Fine-grained tokens send none.
     public static func hasScopes(token: String) -> Bool {
         !(token.hasPrefix("ghu_") || token.hasPrefix("ghs_"))
-    }
-
-    /// The permission a "Resource not accessible" error points at, "" when the path does not say.
-    /// Commits (`commits`, `commit`) on private repositories need Contents: Read.
-    static func permission(_ error: GraphQLError) -> String {
-        let path = error.path ?? []
-        if path.contains("commits") || path.contains("commit") { return "Contents" }
-        return ""
     }
 
     public static func scopeStatus(_ scopes: [String]?) -> AccountStatus? {

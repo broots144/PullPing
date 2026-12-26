@@ -32,9 +32,10 @@ final class FakeTransport: GraphQLTransport, @unchecked Sendable {
         return (reply.body, HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!)
     }
 
-    /// GraphQL operation name ("Discover", "Refresh", …) and variables.
+    /// GraphQL operation name ("Discover", "Refresh", …) and variables; "REST" for a GET.
     static func operation(_ request: URLRequest) -> (name: String, variables: [String: Any]) {
-        let body = try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+        guard let sent = request.httpBody else { return ("REST", [:]) }
+        let body = try! JSONSerialization.jsonObject(with: sent) as! [String: Any]
         let query = body["query"] as! String
         let name = query.split(whereSeparator: { $0 == " " || $0 == "(" || $0 == "{" })[1]
         return (String(name), body["variables"] as? [String: Any] ?? [:])

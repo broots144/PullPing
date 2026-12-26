@@ -16,16 +16,16 @@ final class GitHubClientTests: XCTestCase {
         XCTAssertEqual(GitHubClient.status(response(403), errors: [], hasData: false), .failed("HTTP 403"))  // not a rate limit
         XCTAssertEqual(GitHubClient.status(response(200), errors: [GraphQLError(type: "FORBIDDEN", message: "Resource protected by organization SAML enforcement.")], hasData: true),
                        .ssoRequired)
-        // GitHub App and fine-grained tokens: a permission the token lacks, not a scope. Commits need Contents: Read.
-        XCTAssertEqual(GitHubClient.status(response(200), errors: [GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by integration", path: ["nodes", "commits", "nodes"])], hasData: true),
-                       .missingPermission("Contents"))
-        XCTAssertEqual(GitHubClient.status(response(200), errors: [GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by personal access token")], hasData: true),
-                       .missingPermission(""))
-        // CI is not code access, so Contents does not cover it. A named permission wins over an unnamed one.
-        let ci = GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by personal access token", path: ["nodes", "statusCheckRollup"])
-        let commit = GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by personal access token", path: ["nodes", "commits", "nodes", "commit"])
+        // GitHub App and fine-grained tokens: a permission the token lacks, not a scope.
+        func refused(_ path: [String]?) -> GraphQLError { GraphQLError(type: "FORBIDDEN", message: "Resource not accessible by integration", path: path) }
+        let ci = refused(["nodes", "statusCheckRollup"])
         XCTAssertEqual(GitHubClient.status(response(200), errors: [ci], hasData: true), .missingPermission(""))
-        XCTAssertEqual(GitHubClient.status(response(200), errors: [ci, commit], hasData: true), .missingPermission("Contents"))
+        XCTAssertEqual(GitHubClient.status(response(200), errors: [refused(nil)], hasData: true), .missingPermission(""))
+        // Commits need access to code; a refresh does without (`fillCommitDetails`).
+        let commits = [["nodes", "commits", "nodes"], ["nodes", "viewerLatestReview", "commit"], ["nodes", "timelineItems", "nodes", "afterCommit"],
+                       ["nodes", "repository", "defaultBranchRef"]].map(refused)
+        XCTAssertNil(GitHubClient.status(response(200), errors: commits, hasData: true))
+        XCTAssertEqual(GitHubClient.status(response(200), errors: commits + [ci], hasData: true), .missingPermission(""))
         XCTAssertEqual(GitHubClient.status(response(502), errors: [], hasData: false), .failed("HTTP 502"))
         XCTAssertEqual(GitHubClient.status(response(200), errors: [GraphQLError(type: "SOMETHING", message: "Boom")], hasData: false), .failed("Boom"))
         XCTAssertNil(GitHubClient.status(response(200), errors: [GraphQLError(type: "NOT_FOUND", message: "Could not resolve")], hasData: true))
@@ -37,13 +37,11 @@ final class GitHubClientTests: XCTestCase {
 
     func testPermissionWarningAcrossRequests() async throws {
         let denied = "Resource not accessible by integration"
-        let contents = #"{"type":"FORBIDDEN","message":"\#(denied)","path":["nodes",0,"commits","nodes",0,"commit"]}"#
-        let unnamed = #"{"type":"FORBIDDEN","message":"\#(denied)","path":["nodes",0,"statusCheckRollup"]}"#
+        let commit = #"{"type":"FORBIDDEN","message":"\#(denied)","path":["nodes",0,"commits","nodes",0]}"#
+        let checks = #"{"type":"FORBIDDEN","message":"\#(denied)","path":["nodes",0,"statusCheckRollup"]}"#
         let sso = #"{"type":"FORBIDDEN","message":"Resource protected by organization SAML enforcement."}"#
-        let namedWarning = AccountStatus.missingPermission("Contents")
-        let sequences: [[(error: String, warning: AccountStatus)]] = [
-            [(contents, namedWarning), (unnamed, namedWarning)],
-            [(unnamed, .missingPermission("")), (contents, namedWarning), (sso, .ssoRequired)]
+        let sequences: [[(error: String, warning: AccountStatus?)]] = [
+            [(commit, nil), (checks, .missingPermission("")), (commit, .missingPermission("")), (sso, .ssoRequired)]
         ]
 
         for sequence in sequences {

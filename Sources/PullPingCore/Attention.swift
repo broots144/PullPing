@@ -170,9 +170,10 @@ public enum Attention {
             : pr.reviewers.contains { $0.state == "APPROVED" } ? "APPROVED" : nil)
     }
 
-    /// The head moved since my review (a nil commit, gone after a force-push, counts as moved). False when I never reviewed.
+    /// The head moved since my review (a nil commit, gone after a force-push, counts as moved; one GitHub did not tell does not). False
+    /// when I never reviewed.
     public static func movedSinceMyReview(_ pr: TrackedPR) -> Bool {
-        pr.myReview.map { $0.commitOID != pr.headOID } ?? false
+        pr.myReview.map { $0.commitOID == nil ? $0.commitUnknown == false : $0.commitOID != pr.headOID } ?? false
     }
 
     static func ciOK(_ pr: TrackedPR) -> Bool { pr.ci == .success || pr.ci == .none }

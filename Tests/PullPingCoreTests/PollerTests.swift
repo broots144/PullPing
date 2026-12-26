@@ -75,13 +75,13 @@ final class PollerTests: XCTestCase {
             nodes[index]["commits"] = ["nodes": [NSNull()]]
             data["nodes"] = nodes
             json["data"] = data
-            json["errors"] = [["type": "FORBIDDEN", "path": ["nodes", index, "commits", "nodes", 0, "commit"], "message": "Resource not accessible by integration"]]
+            json["errors"] = [["type": "FORBIDDEN", "path": ["nodes", index, "assignees"], "message": "Resource not accessible by integration"]]
             reply.body = try JSONSerialization.data(withJSONObject: json)
             return reply
         }
         let poller = poller(refusing)
         let result = try await polled(poller)
-        XCTAssertEqual(result.status, .missingPermission("Contents"))
+        XCTAssertEqual(result.status, .missingPermission(""))
         XCTAssertEqual(Set(store.state.prs.keys), ["PR_1", "PR_2"])
         let refused = try XCTUnwrap(store.state.prs["PR_1"])
         XCTAssertEqual(refused.title, "PR 1")

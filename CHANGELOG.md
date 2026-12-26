@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **PullPing no longer needs access to code.** A fine-grained token or GitHub App without Contents: Read now recognises your own pushes, the commit you reviewed and the default branch on private repositories, and shows no "Missing Contents permission". The token instructions list Actions: Read instead, which tells a check that a newer run replaced from a failed one.
+
 ## [0.16.0] - 2026-12-26
 
 ### Added
