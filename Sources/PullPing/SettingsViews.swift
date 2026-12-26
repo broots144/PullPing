@@ -543,7 +543,7 @@ struct MenuBarTab: View {
                 } header: {
                     Text("Count in the Menu Bar")
                 } footer: {
-                    Text("Each pull request or issue counts once. Muted, hidden, merged and closed ones never count. A dot marks new activity you have not opened yet. Reminders you set always count.").formFooter()
+                    Text("Each pull request or issue counts once. Muted, dismissed, merged and closed ones never count. A dot marks new activity you have not opened yet. Reminders you set always count.").formFooter()
                 }
             }
         }
@@ -560,8 +560,8 @@ struct ShortcutsTab: View {
     @Bindable var store: Store
 
     /// Command, menu shortcut, single key: mirrors `AppCommands`' Pull Request menu and `prKeys`.
-    private static let pullRequest = [("Open in Browser", "⇧⌘O", "O or ↩"), ("Mark as Read / Unread", "⇧⌘U", "U"), ("Mark All as Read", "⌥⇧⌘U", ""),
-                                      ("Mute / Unmute", "⌃⌘M", "M"), ("Hide / Unhide", "⌃⌘H", "H"), ("Remind Me ▸ Custom…", "⌃⌘R", "R"),
+    private static let pullRequest = [("Open in Browser", "⇧⌘O", "O or ↩"), ("Mark as Read / Unread", "⇧⌘U", "U"), ("Dismiss / Bring Back", "⇧⌘D", "D"), ("Mark All as Read", "⌥⇧⌘U", ""),
+                                      ("Mute / Unmute", "⌃⌘M", "M"), ("Remind Me ▸ Custom…", "⌃⌘R", "R"),
                                       ("Stop Tracking", "⌘⌫", "")]
     private static let app = [("Refresh Now", "⌘R"), ("Open Window", "⌘1"), ("Settings", "⌘,"), ("Select All", "⌘A"),
                               ("Open in Main Window (panel)", "⌘↩")]

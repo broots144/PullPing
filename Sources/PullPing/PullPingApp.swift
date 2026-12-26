@@ -127,11 +127,13 @@ struct AppCommands: Commands {
         CommandMenu("Pull Request") {
             let ids = store.selectedIDs
             let pr = store.selectedPR  // exactly one selected: the agent menus
-            let muted = store.all(ids, \.muted), hidden = store.all(ids, \.hidden)
+            let muted = store.all(ids, \.muted)
             Button("Open in Browser") { store.open(ids) }
                 .keyboardShortcut("o", modifiers: [.command, .shift]).disabled(ids.isEmpty)
             Button(store.readTitle(ids)) { store.toggleRead(ids) }
                 .keyboardShortcut("u", modifiers: [.command, .shift]).disabled(ids.isEmpty)
+            Button(store.dismissTitle(ids)) { store.toggleDismissed(ids) }
+                .keyboardShortcut("d", modifiers: [.command, .shift]).disabled(ids.isEmpty)
             Button("Mark All as Read") { store.markAllRead() }
                 .keyboardShortcut("u", modifiers: [.command, .shift, .option])
             Divider()
@@ -150,15 +152,13 @@ struct AppCommands: Commands {
             Button(muted ? "Unmute" : "Mute") { store.setMuted(ids, !muted) }
                 .keyboardShortcut("m", modifiers: [.command, .control]).disabled(ids.isEmpty)
             Button(store.repoMuteTitle(ids)) { store.toggleReposMuted(ids) }.disabled(ids.isEmpty)
-            Button(hidden ? "Unhide" : "Hide") { store.setHidden(ids, !hidden) }
-                .keyboardShortcut("h", modifiers: [.command, .control]).disabled(ids.isEmpty)
             Button("Stop Tracking") {
                 // ⌘⌫ deletes to line start while typing in the search field (KBD-6).
                 if let text = NSApp.keyWindow?.firstResponder as? NSTextView { text.deleteToBeginningOfLine(nil) } else { store.stopTracking(ids) }
             }
             .keyboardShortcut(.delete, modifiers: .command).disabled(ids.isEmpty || store.remindIDs != nil)  // not behind the Remind Me sheet
             Divider()
-            Button("Dismiss All Notifications") { NotificationPanels.shared.dismissAll() }
+            Button("Close All Notifications") { NotificationPanels.shared.dismissAll() }
         }
         CommandGroup(replacing: .help) {
             Button("PullPing Help") { NSWorkspace.shared.open(URL(string: "https://github.com/roypadina/PullPing#readme")!) }

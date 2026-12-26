@@ -3,7 +3,7 @@ import Observation
 import PullPingCore
 
 /// Sidebar rows and status panel filters: whose turn it is (0.7.0 design §2.1). Needs Me gathers the items that need me
-/// from the other rows; every item lives in one of the others (`home`). Hidden items show only under Muted & Hidden.
+/// from the other rows; every item lives in one of the others (`home`). Dismissed items show only under Muted & Dismissed.
 /// Raw values are stored (panel filter); an unknown one falls back to Needs Me.
 enum Filter: String, CaseIterable {
     case needsMe, myPRs, reviews, issues, discussions, watching, closed, mutedHidden
@@ -17,7 +17,7 @@ enum Filter: String, CaseIterable {
         case .discussions: "Discussions"
         case .watching: "Watching"
         case .closed: "Closed"
-        case .mutedHidden: "Muted & Hidden"
+        case .mutedHidden: "Muted & Dismissed"
         }
     }
 
@@ -34,7 +34,7 @@ enum Filter: String, CaseIterable {
         }
     }
 
-    /// The row an item lives in: its bucket's area, or Muted & Hidden while hidden. Never Needs Me.
+    /// The row an item lives in: its bucket's area, or Muted & Dismissed while dismissed. Never Needs Me.
     static func home(_ pr: TrackedPR) -> Filter {
         if pr.hidden { return .mutedHidden }
         switch Attention.bucket(pr) {
@@ -58,7 +58,7 @@ enum Filter: String, CaseIterable {
 
     /// The row's number and dot from a scope's `Store.signals` map. The number counts only the row's "your turn" sections
     /// (Waiting on Others, Reviewed and the rest never count); the dot covers every item the row lists, so Needs Me's is
-    /// `newNeeds`. Muted & Hidden has neither.
+    /// `newNeeds`. Muted & Dismissed has neither.
     func signal(_ map: [Bucket: Signal]) -> Signal {
         func sum(_ buckets: [Bucket]) -> Signal { buckets.compactMap { map[$0] }.reduce(Signal(), +) }
         let reviews: [Bucket] = [.review, .reReview, .teamReview], issues: [Bucket] = [.issueAssigned, .issueMine, .issueWatched, .issueMentioned]
@@ -95,7 +95,7 @@ enum Filter: String, CaseIterable {
                 return bucket == .issueAssigned ? "Assigned to Me" : bucket == .issueMine ? "Opened by Me" : bucket == .issueWatched ? "In My Repositories" : "Mentioned"
             case .discussions: return bucket == .discussionMine ? "Started by Me" : bucket == .discussionPart ? "Taking Part" : "In Watched Repositories"
             case .watching, .closed: return ""
-            case .mutedHidden: return pr.hidden ? "Hidden" : "Muted"
+            case .mutedHidden: return pr.hidden ? "Dismissed" : "Muted"
             }
         }
         let order: [String] = switch self {
@@ -105,7 +105,7 @@ enum Filter: String, CaseIterable {
         case .issues: ["Assigned to Me", "Opened by Me", "In My Repositories", "Mentioned"]
         case .discussions: ["Started by Me", "Taking Part", "In Watched Repositories"]
         case .watching, .closed: [""]
-        case .mutedHidden: ["Muted", "Hidden"]
+        case .mutedHidden: ["Muted", "Dismissed"]
         }
         let queues: Set<String> = ["To Review", "Your Pull Requests", "Mentions, Assigned & Reminders", "Your Turn", "Needs Your Review", "Team Requests",
                                    "Assigned to Me", "Opened by Me", "Mentioned", "Issues in My Repositories", "In My Repositories", "Waiting for My Reply",
@@ -122,6 +122,15 @@ struct ListSection {
     let title: String
     let prs: [TrackedPR]
     var collapsed = false
+}
+
+/// Items dismissed a moment ago, as they were before.
+struct JustDismissed {
+    let id = UUID()
+    let prs: [TrackedPR]
+    static let seconds = 10
+
+    var text: String { prs.count == 1 ? "Dismissed: \(prs[0].title)" : "Dismissed \(prs.count) items" }
 }
 
 /// Which accounts a list shows.
@@ -205,6 +214,8 @@ extension AccountStatus {
 final class Store {
     @ObservationIgnored let state: StateStore
     @ObservationIgnored let undoManager = UndoManager()
+    /// What was dismissed a moment ago: the lists show it with Undo.
+    private(set) var justDismissed: JustDismissed?
     /// false = demo and screenshots: accounts and settings are never written to UserDefaults.
     @ObservationIgnored private let persist: Bool
     @ObservationIgnored private var poller: Poller?
@@ -398,7 +409,7 @@ final class Store {
         prs.filter { scope.matches($0) && filter.matches($0, counting: settings.badgeReasons) && RepoFilter.matches($0.repo, repo) }
     }
 
-    /// The Repository choices: the repositories of every tracked item in the scope (closed, muted and hidden ones too).
+    /// The Repository choices: the repositories of every tracked item in the scope (closed, muted and dismissed ones too).
     func repos(_ scope: Scope) -> [String] {
         let enabled = enabledIDs  // not `prs`: a name list needs no `Attention.sorted` pass
         return RepoFilter.repos(tracked.prs.values.lazy.filter { enabled.contains($0.accountID) && scope.matches($0) })
@@ -1089,7 +1100,7 @@ final class Store {
             switch r.action {
             case .mute, .unmute: setMuted(ids, r.action == .mute)
             case .snooze: if let option = r.snooze.flatMap({ snoozes[$0] }) { snooze(ids, option) }
-            case .hide, .unhide: setHidden(ids, r.action == .hide)
+            case .dismiss, .undismiss: setDismissed(ids, r.action == .dismiss)
             case .read: markRead(ids)
             case .muteRepo, .unmuteRepo: setReposMuted([r.target], r.action == .muteRepo)
             case .openAtLogin: if ["on", "off"].contains(r.target) { LaunchAtLoginToggle.set(r.target == "on") }
@@ -1142,7 +1153,7 @@ final class Store {
 
     func readTitle(_ ids: Set<String>) -> String { ids.isEmpty || anyUnread(ids) ? "Mark as Read" : "Mark as Unread" }
 
-    /// Every one has the flag (Unmute, Unhide); false for none.
+    /// Every one has the flag (Unmute, Bring Back); false for none.
     func all(_ ids: Set<String>, _ flag: KeyPath<TrackedPR, Bool>) -> Bool {
         !ids.isEmpty && ids.allSatisfy { tracked.prs[$0]?[keyPath: flag] == true }
     }
@@ -1233,15 +1244,66 @@ final class Store {
         NotificationPanels.shared.dismiss(prID: id)
     }
 
-    /// Hidden rows show only under Hidden and leave every count; Edit > Undo reverses it (UND-1).
-    func setHidden(_ ids: Set<String>, _ hidden: Bool) {
-        let ids = ids.filter { tracked.prs[$0].map { $0.hidden != hidden } ?? false }
-        guard !ids.isEmpty else { return }
-        mutate { for id in ids { $0.prs[id]?.hidden = hidden } }
-        undoManager.registerUndo(withTarget: self) { store in
-            MainActor.assumeIsolated { store.setHidden(ids, !hidden) }
+    /// Dismiss: out of every list but Muted & Dismissed and out of every count until something new happens on it by someone else
+    /// (`Attention.bringsBack`); its notification closes. The lists offer Undo for a moment (`justDismissed`), Edit > Undo later (UND-1).
+    func setDismissed(_ ids: Set<String>, _ dismissed: Bool) {
+        let before = ids.compactMap { tracked.prs[$0] }.filter { $0.hidden != dismissed }
+        guard !before.isEmpty else { return }
+        let t = Date()
+        mutate { state in
+            for pr in before {
+                if dismissed { Attention.dismiss(&state.prs[pr.id]!, now: t) } else { state.prs[pr.id]!.hidden = false }
+            }
         }
-        undoManager.setActionName(hidden ? "Hide" : "Unhide")
+        if dismissed { before.forEach { NotificationPanels.shared.dismiss(prID: $0.id) } }
+        undoManager.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated { dismissed ? store.undismiss(before) : store.setDismissed(ids, true) }
+        }
+        undoManager.setActionName(dismissed ? "Dismiss" : "Bring Back")
+        guard dismissed else { justDismissed = nil; return }
+        let notice = JustDismissed(prs: before)
+        justDismissed = notice
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(JustDismissed.seconds))
+            if self?.justDismissed?.id == notice.id { self?.justDismissed = nil }
+        }
+    }
+
+    /// Undo of a Dismiss: back in the lists, unread again where it was.
+    func undismiss(_ before: [TrackedPR]) {
+        mutate { state in
+            for pr in before where state.prs[pr.id] != nil {
+                state.prs[pr.id]!.hidden = false
+                (state.prs[pr.id]!.lastReadAt, state.prs[pr.id]!.markedUnread) = (pr.lastReadAt, pr.markedUnread)
+            }
+        }
+        justDismissed = nil
+        let ids = Set(before.map(\.id))
+        undoManager.registerUndo(withTarget: self) { store in MainActor.assumeIsolated { store.setDismissed(ids, true) } }
+        undoManager.setActionName("Dismiss")
+    }
+
+    /// The button's words: what it means for an item that waits for my reply, else Dismiss.
+    func dismissTitle(_ ids: Set<String>) -> String {
+        if all(ids, \.hidden) { return "Bring Back" }
+        let prs = ids.compactMap { tracked.prs[$0] }
+        return !prs.isEmpty && prs.allSatisfy { Attention.needReason($0, counting: settings.badgeReasons) == .waitingReply } ? "No Reply Needed" : "Dismiss"
+    }
+
+    /// Its tooltip: when the item comes back.
+    func dismissHelp(_ ids: Set<String>, key: String? = nil) -> String {
+        let text = switch dismissTitle(ids) {
+        case "Bring Back": "Bring it back into its lists now"
+        case "No Reply Needed": "No reply needed: it leaves Needs Me until someone else writes again"
+        default: "Dismiss: it leaves Needs Me until someone else does something new on it"
+        }
+        return text + (key.map { " (\($0))" } ?? "")
+    }
+
+    func toggleDismissed(_ ids: Set<String>) {
+        let back = all(ids, \.hidden)
+        setDismissed(ids, !back)
+        AccessibilityNotification.Announcement(back ? "Back in its lists" : "Dismissed. Command Z brings it back").post()  // the row just goes (A11Y-6)
     }
 
     /// Main-window selection from outside (⌘↩, links): switches the sidebar when the pull request isn't in the current list.

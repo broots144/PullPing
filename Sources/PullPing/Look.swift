@@ -3,10 +3,10 @@ import PullPingCore
 import SwiftUI
 
 // The app's look, shared by the open pop-up (StatusPanelView.swift, LookHeader.swift, LookRow.swift) and the notifications
-// (PopupStyles.swift): one pastel palette (`PopupTheme.soft`), a circle with an icon per item, pills with an icon and words.
+// (PopupStyles.swift): one pastel palette (`PopupTheme.soft`), a tile per item that says its kind, pills with an icon and words.
 
-/// Whose turn an item is: the circle's colour, the ring's arcs and the pills' tint. Warm = it needs you, cool = it doesn't.
-/// The circle's icon says what kind of item it is (`TrackedPR.kindSymbol`), so the two never compete.
+/// Whose turn an item is: the ring's arcs and the pills' tint. Warm = it needs you, cool = it doesn't.
+/// What kind of item it is has its own tile (`LookTile`) in colours no state has, so the two never compete.
 enum LookState: CaseIterable {
     /// Broken or sent back: changes requested, CI failed, conflicts.
     case fix
@@ -41,7 +41,7 @@ enum LookState: CaseIterable {
 
     var needsMe: Bool { [.fix, .turn, .ready].contains(self) }
 
-    /// The circle's tooltip.
+    /// The tile's tooltip, after the kind.
     var sentence: String {
         switch self {
         case .fix: "Needs a fix from you"
@@ -68,15 +68,73 @@ enum LookState: CaseIterable {
 }
 
 extension TrackedPR {
-    /// The circle's icon: what kind of item it is.
-    var kindSymbol: String {
-        if isIssue { return Filter.issues.symbol }
-        if isDiscussion { return Filter.discussions.symbol }
-        return [.review, .reReview, .teamReview, .reviewed].contains(Attention.bucket(self)) ? Filter.reviews.symbol : PullGlyph.symbol
-    }
+    var kind: PopupKind { isIssue ? .issue : isDiscussion ? .discussion : .pullRequest }
+}
 
-    /// For VoiceOver, where the icon says it to the eye.
-    var kindWord: String { isPullRequest && kindSymbol == Filter.reviews.symbol ? "Review" : noun.prefix(1).uppercased() + noun.dropFirst() }
+extension PopupKind {
+    static let pullRequest = PopupKind(word: "Pull request", short: "PR", symbol: PullGlyph.symbol, outline: .circle, hue: PopupTheme.dyn(0x2B3857, 0xEDF2FB),
+                                       tile: PopupTheme.dyn(0x2B3857, 0xF2F5FC), tileInk: PopupTheme.dyn(0xFFFFFF, 0x2B3857))
+    static let issue = PopupKind(word: "Issue", symbol: "exclamationmark", outline: .square, hue: PopupTheme.dyn(0x96286C, 0xF7B6DB),
+                                 tile: PopupTheme.dyn(0xC23B87, 0xD9569A), tileInk: PopupTheme.dyn(0xFFFFFF, 0x14060F))
+    static let discussion = PopupKind(word: "Discussion", symbol: "quote.opening", outline: .bubble, hue: PopupTheme.dyn(0x0B6270, 0x8FDDE6),
+                                      tile: PopupTheme.dyn(0x0F7A8A, 0x63D2DC), tileInk: PopupTheme.dyn(0xFFFFFF, 0x0E1F2A))
+}
+
+/// The outline of an item's tile, by its kind.
+struct KindOutline: Shape {
+    let outline: PopupKind.Outline
+
+    func path(in r: CGRect) -> Path {
+        switch outline {
+        case .circle: return Path(ellipseIn: r)
+        case .square: return Path(roundedRect: r.insetBy(dx: r.width * 0.035, dy: r.width * 0.035), cornerRadius: r.width * 0.26, style: .continuous)
+        case .bubble:
+            // A wide rounded bubble with its tail at the lower left.
+            let body = CGRect(x: r.minX, y: r.minY + r.height * 0.04, width: r.width, height: r.height * 0.78)
+            var tail = Path()
+            tail.move(to: CGPoint(x: r.minX + r.width * 0.16, y: body.maxY - r.height * 0.16))
+            tail.addLine(to: CGPoint(x: r.minX + r.width * 0.14, y: r.maxY))
+            tail.addLine(to: CGPoint(x: r.minX + r.width * 0.52, y: body.maxY - 1))
+            tail.closeSubpath()
+            return Path(roundedRect: body, cornerRadius: r.width * 0.3, style: .continuous).union(tail)
+        }
+    }
+}
+
+/// An item's tile: what kind it is, by colour, shape and icon; a blue dot while it is unread. Whose turn it is stays with the
+/// pills and the ring.
+struct LookTile: View {
+    let kind: PopupKind
+    var size: CGFloat = 28
+    var unread = false
+
+    var body: some View {
+        KindOutline(outline: kind.outline).fill(kind.tile)
+            .frame(width: size, height: size)
+            .overlay {
+                Group {
+                    if kind.symbol == PullGlyph.symbol {
+                        PullGlyph().stroke(kind.tileInk, style: StrokeStyle(lineWidth: size * 0.075, lineCap: .round, lineJoin: .round))
+                            .frame(width: size * 0.46, height: size * 0.5)
+                    } else {
+                        Image(systemName: kind.symbol).font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(kind.tileInk)
+                    }
+                }
+                .offset(y: kind.outline == .bubble ? -size * 0.07 : 0)
+            }
+            .overlay(alignment: .topTrailing) { if unread { UnreadDot() } }
+            .accessibilityHidden(true)  // the row says the kind, the state and "New" in words
+    }
+}
+
+struct UnreadDot: View {
+    @Environment(\.popupTheme) private var theme
+
+    var body: some View {
+        Circle().fill(theme.primary).frame(width: 9, height: 9)
+            .padding(2).background(Circle().fill(theme.surface))
+            .offset(x: 4, y: -4)
+    }
 }
 
 extension TrackedPR {
@@ -96,9 +154,9 @@ extension TrackedPR {
     /// A status in fewer words, for a row that shares its line with the agent's button; each form shorter than the one before.
     static func shorter(_ status: String) -> [String] {
         if status.hasPrefix("Requested from ") { return [status.replacingOccurrences(of: "Requested from team ", with: "Team "), "Team"].filter { $0 != status } }
-        let who = status.replacingOccurrences(of: " requested by ", with: " · ")
-        let bare = [" · ", ": "].reduce(who) { $0.components(separatedBy: $1)[0] }
-        return [who, bare].filter { $0 != status }
+        let what = status.components(separatedBy: " by @")[0]  // who asked is in the row's details
+        let bare = [" · ", ": ", " requested"].reduce(what) { $0.components(separatedBy: $1)[0] }
+        return [what, bare].filter { $0 != status }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
     /// The last event's line, unless a pill or the title's age says the same ("CI failed", "carol requested your review").
@@ -167,11 +225,7 @@ struct LookCircle: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if unread {
-                    Circle().fill(theme.primary).frame(width: 9, height: 9)
-                        .padding(2).background(Circle().fill(theme.surface))
-                        .offset(x: 4, y: -4)
-                }
+                if unread { UnreadDot() }
             }
             .accessibilityHidden(true)  // the row says the kind, the state and "New" in words
     }
@@ -183,6 +237,8 @@ struct LookPill: View {
     let symbol: String
     let level: PopupLevel
     var iconOnly = false
+    /// Why the item needs me: filled in the state's own pastel, so it is read first.
+    var strong = false
     /// The words when `text` is a shorter form of them: its tooltip.
     var full: String?
     @Environment(\.popupTheme) private var theme
@@ -192,10 +248,10 @@ struct LookPill: View {
             Image(systemName: symbol).font(.system(size: 10, weight: .bold)).accessibilityHidden(!iconOnly).accessibilityLabel(text)
             if !iconOnly { Text(verbatim: text).font(Look.font(11.5)).lineLimit(1) }
         }
-        .foregroundStyle(theme.hue(level))
+        .foregroundStyle(strong ? theme.circleInk : theme.hue(level))
         .padding(.horizontal, iconOnly ? 5 : 8)
         .frame(height: 19)
-        .background(Capsule().fill(theme.pill(level)))
+        .background(Capsule().fill(strong ? theme.pastel(level) : theme.pill(level)))
         .tip(iconOnly || full != nil ? full ?? text : nil)
     }
 }

@@ -42,8 +42,8 @@ struct PopupContent {
 
     var level: PopupLevel
     var symbol: String
-    /// The circle's icon: what kind of item it is (nil: `symbol`).
-    var kind: String?
+    /// What kind of item it is: its tile, and the first word of its repository line (nil: a circle with `symbol`).
+    var kind: PopupKind?
     /// One plain sentence that says what happened ("riley asked you to review"): a lone pop-up's biggest words. nil: `state`.
     var headline: String?
     /// What it is about, in words ("Review requested"); never colour alone.
@@ -179,7 +179,7 @@ struct PopupView: View {
             }
             .frame(height: 20)
             HStack(alignment: .top, spacing: 12) {
-                LookCircle(level: content.level, symbol: content.kind ?? content.symbol, size: 44)
+                itemTile(content, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     headline(lines: 2)
                     itemLines(content, titleFont: theme.rowTitleFont, titleLines: 2)
@@ -212,6 +212,16 @@ struct PopupView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// The item's kind; a message has only its state.
+    @ViewBuilder func itemTile(_ c: PopupContent, size: CGFloat) -> some View {
+        if let kind = c.kind { LookTile(kind: kind, size: size) } else { LookCircle(level: c.level, symbol: c.symbol, size: size) }
+    }
+
+    /// "Issue · " in the kind's colour.
+    func kindPrefix(_ c: PopupContent) -> Text {
+        c.kind.map { Text(verbatim: $0.word).fontWeight(.bold).foregroundStyle($0.hue) + Text(verbatim: " · ") } ?? Text(verbatim: "")
+    }
+
     // MARK: Capsule
 
     var capsuleCard: some View {
@@ -219,7 +229,7 @@ struct PopupView: View {
         return VStack(alignment: .leading, spacing: 0) {
             // The top part stays put when the pill opens: the primary action never moves under the pointer.
             HStack(spacing: 12) {
-                LookCircle(level: content.level, symbol: content.kind ?? content.symbol, size: 44)
+                itemTile(content, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         PopupSourceTag()
@@ -233,7 +243,7 @@ struct PopupView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: content.headline ?? content.state).font(theme.titleFont).foregroundStyle(theme.ink)
                             if let line = content.title ?? content.detail {
-                                Text(verbatim: line).font(theme.metaFont).foregroundStyle(theme.secondaryInk)
+                                (open ? Text(verbatim: line) : kindPrefix(content) + Text(verbatim: line)).font(theme.metaFont).foregroundStyle(theme.secondaryInk)
                                     .tip(PopupBlockLayout.cut(line, shown: 1, width: width - 96 - (content.primary.map { PopupBlockLayout.width([$0]) } ?? 0), font: PopupBlockLayout.rounded(12, .medium)))
                             }
                         }
@@ -281,7 +291,7 @@ struct PopupView: View {
                 Text(verbatim: content.state).font(theme.rowTitleFont).foregroundStyle(theme.ink)
                 if let detail = content.stateDetail { Text(verbatim: "· " + detail).foregroundStyle(theme.secondaryInk) }
                 Spacer(minLength: 4)
-                button(PopupAction(title: "Dismiss All", help: "Dismiss every update", run: { Self.dismissAll(rows); onDismiss() }), plain: false)
+                button(PopupAction(title: "Close All", help: "Close every notification; the items stay in PullPing", run: { Self.dismissAll(rows); onDismiss() }), plain: false)
             }
             .font(theme.metaFont).lineLimit(1)
             .frame(height: PopupBlockLayout.header)
@@ -307,7 +317,7 @@ struct PopupView: View {
         .accessibilityLabel(content.state)
     }
 
-    /// "Dismiss All": every row's ✕ (the hidden "+N more" rows too); a row without one is left alone. The last row's closes the pop-up.
+    /// "Close All": every row's ✕ (the hidden "+N more" rows too); a row without one is left alone. The last row's closes the pop-up.
     static func dismissAll(_ rows: [PopupContent]) {
         for row in rows { row.close?.run?() }
     }
@@ -322,10 +332,10 @@ struct PopupView: View {
         let agent = open || row.run != nil ? nil : row.primary.flatMap { $0.short == nil ? nil : $0 }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
-                LookCircle(level: row.level, symbol: row.kind ?? row.symbol, size: 28)
+                itemTile(row, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
-                        LookPill(text: [row.state, row.stateDetail].compactMap { $0 }.joined(separator: " · "), symbol: row.symbol, level: row.level)
+                        LookPill(text: [row.state, row.stateDetail].compactMap { $0 }.joined(separator: " · "), symbol: row.symbol, level: row.level, strong: true)
                             .layoutPriority(1)
                         if let who = row.who { whoText(who) }
                     }
@@ -342,7 +352,7 @@ struct PopupView: View {
                     Color.clear.frame(width: 22, height: 22).accessibilityHidden(true)
                 }
                 if let close = row.close, let run = close.run {
-                    iconButton(close.symbol ?? "xmark", label: "Dismiss \(row.title ?? row.state)", help: close.help ?? "Dismiss", action: run)
+                    iconButton(close.symbol ?? "xmark", label: "Close \(row.title ?? row.state)", help: close.help ?? "Close", action: run)
                 }
             }
             .padding(.vertical, 10)
@@ -410,7 +420,7 @@ struct PopupView: View {
         if content.headline != content.state {
             PopupSourceTag.dot(12)
             LookPill(text: withDetail ? [content.state, content.stateDetail].compactMap { $0 }.joined(separator: " · ") : content.state,
-                     symbol: content.symbol, level: content.level)
+                     symbol: content.symbol, level: content.level, strong: true)
         }
     }
 
@@ -428,12 +438,12 @@ struct PopupView: View {
                     .tip(PopupBlockLayout.cut(title, shown: titleLines, width: titleWidth))
             }
             Group {
-                if let meta = c.meta { Text(verbatim: meta).font(theme.metaFont).foregroundStyle(theme.secondaryInk).padding(.trailing, metaRoom) }
+                if let meta = c.meta { (kindPrefix(c) + Text(verbatim: meta)).font(theme.metaFont).foregroundStyle(theme.secondaryInk).padding(.trailing, metaRoom) }
                 if !branch {
                     EmptyView()
                 } else if let branch = c.branch {
                     (Text(Image(systemName: "arrow.triangle.branch")) + Text(verbatim: " " + branch))
-                        .font(theme.monoFont).foregroundStyle(theme.hue(.merged))
+                        .font(theme.monoFont).foregroundStyle(theme.secondaryInk)
                         .popupTip(branch, floats: floats, pointer: false).accessibilityLabel("Branch \(branch)")
                 } else if let sub = c.subMeta {
                     Text(verbatim: sub).font(theme.metaFont).foregroundStyle(theme.secondaryInk)
@@ -544,7 +554,7 @@ struct PopupView: View {
         .accessibilityHint(help)
     }
 
-    var closeButton: some View { iconButton("xmark", label: "Dismiss", help: "Close", action: onDismiss) }
+    var closeButton: some View { iconButton("xmark", label: "Close", help: "Close", action: onDismiss) }
 
     var pinButton: some View {
         iconButton(pinned ? "pin.fill" : "pin", label: pinned ? "Collapse" : "Keep Open",

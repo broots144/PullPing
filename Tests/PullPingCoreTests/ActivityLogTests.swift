@@ -117,10 +117,12 @@ final class ActivityLogTests: XCTestCase {
         settings.notificationsEnabled = false
         XCTAssertEqual(reason(), .notificationsOff)
         XCTAssertEqual(reason(event(own: true)), .own)
-        pr.hidden = true  // hidden still notifies
+        pr.hidden = true
         pr.muted = false
         pr.snoozedUntil = nil
         settings = AppSettings()
+        XCTAssertEqual(reason(), .dismissed)  // what brings it back clears the flag first
+        pr.hidden = false
         XCTAssertNil(reason())
         pr.roles = [.commenter]
         XCTAssertEqual(reason(), .activityOnly)  // a comment on someone else's pull request

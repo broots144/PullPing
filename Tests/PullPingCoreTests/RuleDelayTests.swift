@@ -154,7 +154,7 @@ final class RuleDelayTests: XCTestCase {
         XCTAssertEqual(try why { ($0.roles, $0.myReview) = ([.reviewer], MyReview(state: "APPROVED", commitOID: "a1", submittedAt: self.minutes(40))) }, ["you reviewed it meanwhile"])
         XCTAssertEqual(try why { $0.roles = [.reviewer] }, ["your review is no longer requested"])
         XCTAssertEqual(try why { $0.muted = true }, ["the pull request is muted"])
-        XCTAssertEqual(try why { $0.hidden = true }, ["the pull request is hidden"])
+        XCTAssertEqual(try why { $0.hidden = true }, ["the pull request is dismissed"])
         XCTAssertEqual(try why([.readyForReview], .readyForReview) { $0.isDraft = true }, ["it is a draft again"])
         XCTAssertEqual(try why([.ciFailed], .ciFailed) { $0.ci = .success }, ["CI no longer fails"])
         XCTAssertEqual(try why([.newCommits], .newCommits) { $0.myReview = MyReview(state: "COMMENTED", commitOID: "a1", submittedAt: self.minutes(40)) },

@@ -114,11 +114,15 @@ final class ConfigCLITests: XCTestCase {
                        "Queued: pr mute octo-org/widgets#12. PullPing applies it within 30 seconds.")
         XCTAssertTrue(run(["pr", "snooze", "octo-org/widgets#12", "1h"], state: state, running: false).output.hasSuffix("it applies this at its next launch."))
         XCTAssertEqual(run(["pr", "snooze", "octo-org/widgets#12", "2h"], state: state).status, 2)
-        XCTAssertEqual(run(["pr", "hide", "octo-org/widgets#13"], state: state).status, 1)  // not tracked
+        XCTAssertEqual(run(["dismiss", "octo-org/widgets#13"], state: state).status, 1)  // not tracked
+        XCTAssertEqual(run(["dismiss", "https://github.com/octo-org/widgets/pull/12"], state: state).status, 0)
+        XCTAssertEqual(run(["undismiss", "octo-org/widgets#12"], state: state).status, 0)
+        XCTAssertEqual(run(["pr", "hide", "octo-org/widgets#12"], state: state).status, 0)  // its old name
+        XCTAssertTrue(run(["dismiss", "--help"]).output.contains("undismiss"))
         XCTAssertEqual(run(["repos", "mute", "Octo-Org/Widgets"]).status, 0)
         let pending = StateRequest.pending(in: dir)
-        XCTAssertEqual(pending.map(\.request.action), [.mute, .snooze, .muteRepo])
-        XCTAssertEqual(pending.map(\.request.target), ["octo-org/widgets#12", "octo-org/widgets#12", "octo-org/widgets"])
+        XCTAssertEqual(pending.map(\.request.action), [.mute, .snooze, .dismiss, .undismiss, .dismiss, .muteRepo])
+        XCTAssertEqual(pending.map(\.request.target), Array(repeating: "octo-org/widgets#12", count: 5) + ["octo-org/widgets"])
         XCTAssertEqual(pending[1].request.snooze, "1h")
         XCTAssertEqual(pending[0].request.ids(in: state), ["PR_1"])
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: pending[0].url.path)[.posixPermissions] as? Int, 0o600)

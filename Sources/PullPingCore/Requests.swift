@@ -5,7 +5,7 @@ import os
 /// never writes it: it queues one file per request in `requests/`, which the running app applies on its clock and deletes
 /// (at the next launch when it is not running).
 public struct StateRequest: Codable, Sendable, Equatable {
-    public enum Action: String, Codable, Sendable { case mute, unmute, snooze, hide, unhide, read, muteRepo, unmuteRepo, openAtLogin }
+    public enum Action: String, Codable, Sendable { case mute, unmute, snooze, dismiss, undismiss, read, muteRepo, unmuteRepo, openAtLogin }
     /// `pullping pr snooze` choices, as the pop-up's Snooze menu.
     public static let snoozeWords = ["15m", "1h", "3h", "tomorrow"]
     private static let log = Logger(subsystem: "com.padina.pullping", category: "requests")

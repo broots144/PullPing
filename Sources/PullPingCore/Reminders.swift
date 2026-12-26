@@ -1,6 +1,6 @@
 import Foundation
 
-/// Local review reminders: repeat while an open, unmuted, unsnoozed pull request waits on my review or re-review (bucket
+/// Local review reminders: repeat while an open, unmuted, unsnoozed, not dismissed pull request waits on my review or re-review (bucket
 /// `review` / `reReview`), or on my team's while the Team review style isn't Off.
 public enum Reminders {
     /// Between reminders while an automatic review covers the pull request. A run only says that its session started, not that the
@@ -26,7 +26,7 @@ public enum Reminders {
     /// The first reminder comes `reminderMinutes` after the request (the request itself already notified). When a review rule's
     /// newest run started at the current head commit and nobody asked again since, the next one comes `reviewedInterval` after it.
     public static func nextReminder(pr: TrackedPR, settings: AppSettings, now: Date, automations: [Automation] = [], runs: [RunRecord] = [], me: String? = nil) -> Date? {
-        guard settings.reminderMinutes > 0, !pr.muted, (pr.snoozedUntil ?? .distantPast) <= now, let reason = reason(pr),
+        guard settings.reminderMinutes > 0, !pr.muted, !pr.hidden, (pr.snoozedUntil ?? .distantPast) <= now, let reason = reason(pr),
               reason != .teamToReview || settings.needStyle(.teamToReview) != .off else { return nil }
         let word = me.flatMap { lastWord(pr, me: $0) }
         if let word, word.answer == nil { return nil }
@@ -121,6 +121,7 @@ public enum Remind {
                             summary: "You asked to be reminded", url: pr.url, isOwn: false)
         pr.events = Array((pr.events + [event]).suffix(EventEngine.eventCap))
         pr.remindAt = nil
+        pr.hidden = false  // asked for: it comes back also when it was dismissed
         return event
     }
 

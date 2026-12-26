@@ -192,7 +192,8 @@ public struct TrackedPR: Identifiable, Codable, Sendable, Equatable {
     public var snoozedUntil: Date?
     public var lastReminderAt: Date?
     public var firstTrackedAt: Date
-    /// Only under the Hidden filter, never counted; still notifies unless muted.
+    /// Dismissed (before 0.16.0: hidden): only under Muted & Dismissed, never counted, quiet, until something new happens on it
+    /// (`Attention.bringsBack`).
     @FalseIfMissing public var hidden = false
     /// Remind Me: when the user asked to be reminded; nil = none. Cleared when it fires (`Remind.fire`).
     public var remindAt: Date?

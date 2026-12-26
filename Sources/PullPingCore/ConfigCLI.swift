@@ -59,10 +59,14 @@ extension AutomationCLI {
         """
 
     static let prHelp = """
-        Usage: pullping pr mute|unmute|hide|unhide|read <ref> | pr snooze <ref> 15m|1h|3h|tomorrow
+        Usage: pullping dismiss <ref> | undismiss <ref>
+               pullping pr mute|unmute|read <ref> | pr snooze <ref> 15m|1h|3h|tomorrow
 
         What the menu of a pull request, issue or discussion does, for a tracked item: <ref> is a URL or owner/repo#number (a
         discussion only by its URL). The change is queued for the app: applied within 30 seconds, or at the next launch when PullPing is not running.
+
+          dismiss    Out of Needs Me and the menu-bar number until something new happens on it by someone else.
+          undismiss  Bring it back now.
         """
 
     static let reposHelp = """
@@ -340,7 +344,8 @@ extension AutomationCLI {
             default: throw Usage(message: "unknown repos command '\(command)'")
             }
         } else {
-            let actions: [String: StateRequest.Action] = ["mute": .mute, "unmute": .unmute, "snooze": .snooze, "hide": .hide, "unhide": .unhide, "read": .read]
+            let actions: [String: StateRequest.Action] = ["mute": .mute, "unmute": .unmute, "snooze": .snooze, "read": .read,
+                                                              "dismiss": .dismiss, "undismiss": .undismiss, "hide": .dismiss, "unhide": .undismiss]  // hide: its name before 0.16.0
             guard let action = actions[command] else { throw Usage(message: "unknown pr command '\(command)'") }
             guard let ref = parseRef(target) else { throw Usage(message: "expected a pull request, issue or discussion URL or owner/repo#number, got \(target)") }
             let snooze = action == .snooze ? positional.dropFirst().first : nil

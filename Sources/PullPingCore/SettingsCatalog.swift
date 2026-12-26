@@ -273,7 +273,7 @@ extension Setting {
           GitHub tokens and sign-in, the ntfy access token and fallback URL: secrets, kept in the keychain (Settings →
             Accounts, Settings → Phone). pullping accounts switches a signed-in account on or off.
           Rules and agent hooks: lists of their own. pullping rule (an export has the rules), pullping hook.
-          Muted, snoozed and hidden items, linked sessions, runs: state. pullping pr, pullping repos, pullping session.
+          Muted, snoozed and dismissed items, linked sessions, runs: state. pullping pr, pullping repos, pullping session.
           Window, list filter, pop-up and guide positions: the app remembers where you were.
         """
 

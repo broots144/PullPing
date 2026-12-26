@@ -154,7 +154,7 @@ public enum RuleDelay {
         guard let account, account.enabled else { return "its GitHub account is off in PullPing" }
         let event = q.event, noun = pr.noun
         if pr.muted { return "the \(noun) is muted" }
-        if pr.hidden { return "the \(noun) is hidden" }
+        if pr.hidden { return "the \(noun) is dismissed" }
         let ended = [.merged, .closed].contains(event.kind)
         // Closed after the event: one that came on a closed item asked for a run there.
         if pr.state != .open, !ended, (pr.closedAt ?? .distantFuture) >= event.at { return "the \(noun) was closed or merged" }

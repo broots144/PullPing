@@ -123,18 +123,16 @@ extension Attention.Lead.Tone {
 }
 
 extension TrackedPR {
-    /// Issue, the status chip of its bucket (`Attention.lead`), the reminder, Draft, CI and Muted, in reading order.
+    /// The status chip of its bucket (`Attention.lead`), the reminder, Draft, CI and Muted, in reading order.
     var chips: [Chip] {
         var chips: [Chip] = []
         func add(_ text: String, _ symbol: String, _ level: PopupLevel = .neutral) {
             let plain = [.neutral, .waiting].contains(level)
             chips.append(Chip(text: text, symbol: symbol, tint: plain ? Theme.neutral : PopupTheme.soft.hue(level), level: level))
         }
-        if isIssue { add("Issue", "smallcircle.filled.circle") }
-        if isDiscussion { add(category.map { "Discussion · \($0)" } ?? "Discussion", "quote.bubble") }
-        if answered == true { add("Answered", "checkmark.bubble", .good) }
         let lead = Attention.lead(self)
         if let lead { add(lead.text, lead.symbol, lead.tone == .neutral ? (LookState(self) == .waiting ? .waiting : .neutral) : lead.tone.level) }
+        if answered == true { add("Answered", "checkmark.bubble", .good) }
         if Attention.reminderDue(self) {
             add("Reminder", "alarm", .needsYou)
         } else if let remindAt {

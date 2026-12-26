@@ -70,7 +70,8 @@ public enum AutomationCLI {
           settings list|describe|get|set|reset|path   Every setting, automations' too, e.g. settings set ignoreBots true.
           settings export|import                      All of them with the rules in one file: a copy, or another Mac.
           accounts list|enable|disable                The GitHub accounts PullPing polls (never their tokens).
-          pr mute|unmute|snooze|hide|unhide|read      A tracked pull request, issue or discussion, as its menu does.
+          dismiss <ref> | undismiss <ref>             Take an item out of Needs Me until something new happens on it.
+          pr mute|unmute|snooze|read                  A tracked pull request, issue or discussion, as its menu does.
           repos mute|unmute|exclude|include           Mute a repository; leave one out of watched issues.
           launchers                                   The terminal apps --launcher accepts.
           --version                                   PullPing's version.
@@ -500,7 +501,7 @@ public enum AutomationCLI {
     private static let helps = ["rule": ruleHelp, "hook": hookHelp, "run": runHelp, "runs": runsHelp, "automations": automationsHelp,
                                 "session": sessionHelp, "handler": handlerHelp, "activity": activityHelp, "targets": targetsHelp,
                                 "prompts": promptsHelp, "setup": setupHelp, "background": backgroundHelp, "drafts": draftsHelp,
-                                "settings": settingsHelp, "analytics": analyticsHelp, "accounts": accountsHelp, "pr": prHelp, "repos": reposHelp,
+                                "settings": settingsHelp, "analytics": analyticsHelp, "accounts": accountsHelp, "pr": prHelp, "dismiss": prHelp, "undismiss": prHelp, "repos": reposHelp,
                                 "live": LiveCLI.help]
 
     struct Usage: Error { let message: String }
@@ -559,6 +560,8 @@ public enum AutomationCLI {
             case "drafts": return (try drafts(command, rest, store: store, env: env, now: now), "", 0)
             case "settings": return try settings(command, rest, prefs: prefs, store: store, env: env, now: now, installed: installed)
             case "accounts": return (try accounts(command, rest, prefs: prefs), "", 0)
+            case "dismiss", "undismiss":  // the item is where a command usually is
+                return (try queue("pr", group, [command] + rest, prefs: prefs, store: store, env: env, now: now, state: state, appRunning: appRunning), "", 0)
             case "pr", "repos": return (try queue(group, command, rest, prefs: prefs, store: store, env: env, now: now, state: state, appRunning: appRunning), "", 0)
             case "--version", "version": return (version.isEmpty ? "unknown (a development build)" : version, "", 0)
             case "--help", "help", "-h": return (help, "", 0)
@@ -1035,7 +1038,7 @@ public enum AutomationCLI {
 
     /// `args` after `run`. Resolves the id among rules and hooks and the pull request among the tracked ones, then the Run Automation
     /// menu's gates in its order and words: Run Automations, enabled and unexpired (read fresh by id), then duplicate and runs per pull
-    /// request. Like every manual run it skips the cooldown and the failure cap, and pause, mute, snooze and hidden.
+    /// request. Like every manual run it skips the cooldown and the failure cap, and pause, mute, snooze and Dismiss.
     /// A linked-session automation resumes the pull request's link (none: refused), as in the app.
     public static func prepareRun(_ args: [String], store: AutomationStore, state: TrackedState, env: [String: String], now: Date) throws -> RunRequest {
         guard !args.isEmpty else { throw HelpRequested() }

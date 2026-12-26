@@ -9,8 +9,8 @@ public struct ActivityEntry: Codable, Sendable, Equatable {
     /// How a pop-up item left the screen (`Kind.action`), or `windowOpened`.
     public enum UsageAction: String, Codable, Sendable, CaseIterable {
         /// Its buttons: Open (the item, or the group block's Open PullPing), an automation's Run (`automation` = its id), Handle
-        /// with Agent's Resume Session / New Session / other choices, Snooze (`automation` = the option), Mute.
-        case open, openApp, run, resume, newSession, agentMenu, snooze, mute
+        /// with Agent's Resume Session / New Session / other choices, Snooze (`automation` = the option), Mute, Dismiss.
+        case open, openApp, run, resume, newSession, agentMenu, snooze, mute, dismissItem
         /// Closed without acting: its ✕ (the pop-up's or the group row's), Close All, the auto-hide timer.
         case dismissed, dismissedRow, closedAll, autoHidden
         /// PullPing took it away: handled elsewhere (the list, the menu) or it no longer asks (a review done meanwhile).
@@ -19,7 +19,7 @@ public struct ActivityEntry: Codable, Sendable, Equatable {
         case windowOpened
 
         /// A button on the pop-up was used.
-        public var acted: Bool { [.open, .openApp, .run, .resume, .newSession, .agentMenu, .snooze, .mute].contains(self) }
+        public var acted: Bool { [.open, .openApp, .run, .resume, .newSession, .agentMenu, .snooze, .mute, .dismissItem].contains(self) }
         /// Closed or timed out without a button.
         public var ignored: Bool { [.dismissed, .dismissedRow, .closedAll, .autoHidden].contains(self) }
     }
@@ -31,7 +31,7 @@ public struct ActivityEntry: Codable, Sendable, Equatable {
         /// `activityOnly`: the event asks nothing of me (`Notify.reason` nil). `styleOff`: its reason is Off in Settings
         /// (before 0.7.0: its kind).
         /// `bot`: by a bot or CI, silenced by `AppSettings.ignoreBots`.
-        case own, activityOnly, notificationsOff, paused, muted, snoozed, styleOff, bot
+        case own, activityOnly, notificationsOff, paused, muted, snoozed, styleOff, bot, dismissed
 
         /// "Not shown: muted" (app) and the CLI.
         public var label: String {
@@ -44,11 +44,12 @@ public struct ActivityEntry: Codable, Sendable, Equatable {
             case .snoozed: "snoozed"
             case .styleOff: "off in Settings"
             case .bot: "a bot"
+            case .dismissed: "dismissed"
             }
         }
 
         /// nil = the event gets a panel. `offered`: an ask-mode automation offers a Run button on it, which shows the panel
-        /// whatever its reason and style, also for an own event. Hidden pull requests still notify, so hidden is no reason.
+        /// whatever its reason and style, also for an own event. A dismissed item is quiet only for what does not bring it back (`Attention.bringsBack`).
         public static func reason(_ event: PREvent, pr: TrackedPR, settings: AppSettings, offered: Bool, now: Date) -> Quiet? {
             if event.isOwn && !offered { return event.bot == true ? .bot : .own }
             let need = Notify.reason(event, pr: pr, updates: settings.updates)
@@ -56,6 +57,7 @@ public struct ActivityEntry: Codable, Sendable, Equatable {
             if !settings.notificationsEnabled { return .notificationsOff }
             if settings.isPaused(now) { return .paused }
             if pr.muted { return .muted }
+            if pr.hidden { return .dismissed }
             if (pr.snoozedUntil ?? .distantPast) > now { return .snoozed }
             if !offered, let need, settings.needStyle(need) == .off { return .styleOff }
             return nil

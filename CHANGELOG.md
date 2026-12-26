@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Dismiss** on every pull request, issue and discussion: one click takes it out of Needs Me and the menu-bar number until someone else does something new on it. It is in the panel, the main window, the menus and on notifications, with Undo, the key D (⇧⌘D) and `pullping dismiss <url>` / `undismiss`. An issue or discussion that waits for your reply says **No Reply Needed**.
+- **What an item is, at a glance**: a pull request, an issue and a discussion each have their own tile (colour, shape and icon) and their own word before the repository, in the panel, the window and the notifications. The first pill says why it needs you and is filled in its colour.
+
+### Changed
+- **Hide is now Dismiss.** Items you hid come back when something new happens on them; use Mute for one that should stay away. `pullping pr hide` still works. Dismissing also marks the item read and stops its review reminders.
+- On notifications, Dismiss takes Mute's place (Mute is under Snooze ⌄). Dismiss All, which only closes the notifications, is now called Close All.
+
 ## [0.15.1] - 2026-12-26
 
 ### Fixed

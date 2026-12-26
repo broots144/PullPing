@@ -254,11 +254,11 @@ final class ScreenshotRenderTests: XCTestCase {
         XCTAssertNil(Attention.lead(store.tracked.prs["I_6"]!), "read: no chip")
         XCTAssertEqual(sections(.watching), [": PR_15 PR_5 PR_6"])
         XCTAssertEqual(sections(.closed), [": I_2 I_3 PR_7"])
-        XCTAssertEqual(sections(.mutedHidden), ["Muted: PR_6", "Hidden: PR_16"])
+        XCTAssertEqual(sections(.mutedHidden), ["Muted: PR_6", "Dismissed: PR_16"])
         XCTAssertTrue(Filter.myPRs.sections(store.prs(.all, .myPRs)).last!.collapsed, "Drafts start collapsed")
         let map = store.signals(.all)
         XCTAssertEqual(Filter.allCases.map { $0.signal(map).needs }, [10, 2, 3, 3, 1, 0, 0, 0])
-        XCTAssertEqual(Filter.allCases.map { $0.signal(map).new }, [8, 2, 2, 2, 2, 2, 1, 0], "PR_6 muted, PR_16 hidden: no dot")
+        XCTAssertEqual(Filter.allCases.map { $0.signal(map).new }, [8, 2, 2, 2, 2, 2, 1, 0], "PR_6 muted, PR_16 dismissed: no dot")
         XCTAssertEqual(Set(NeedReason.notifyOrder), Set(NeedReason.allCases).subtracting([.reminder, .waitingReply]), "a reminder you set is not a setting")
         XCTAssertEqual(Set(NeedReason.countOrder), Set(NeedReason.counted).subtracting([.reminder]))
     }

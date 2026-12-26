@@ -34,7 +34,7 @@ final class NtfyTests: XCTestCase {
 
         var hidden = pr()
         hidden.hidden = true
-        XCTAssertTrue(s.pushesToPhone(event(.reviewRequested), pr: hidden, now: t0))
+        XCTAssertFalse(s.pushesToPhone(event(.reviewRequested), pr: hidden, now: t0))  // dismissed
         var muted = pr()
         muted.muted = true
         XCTAssertFalse(s.pushesToPhone(event(.reviewRequested), pr: muted, now: t0))

@@ -67,7 +67,7 @@ enum GuideApp {
     static let news: [GuidePage] = [
         GuidePage(news: "new-look", introduced: "0.15.0",
                   title: "A new look for the panel and pop-ups",
-                  text: "The panel says in one sentence what needs you, and its first item says what to do next. Each circle's colour says whose turn it is, its icon what kind of item it is. Click an item for its details and buttons.",
+                  text: "Each item's tile and first word say what it is: pull request, issue or discussion. The first pill says why it needs you. Dismiss takes it off the list until someone else does something new on it.",
                   picture: "The menu bar icon with 3 waiting, and its panel with a review request and a pull request to fix.", art: .menuBar, guide: "menu-bar"),
         GuidePage(news: "waiting-reply", introduced: "0.15.0",
                   title: "See what waits for your reply",
@@ -81,7 +81,7 @@ enum GuideApp {
         GuidePage(news: "digest", introduced: "0.9.0", updated: "0.10.0", changed: "Click a row to open it; nothing moves other pop-ups any more.",
                   title: "Several pop-ups arrive as one group",
                   text: "Two or more notifications share one card, newest first, and nothing moves under your pointer. Click a row to see its buttons; fixes and Run offers start open. Settings › Pop-ups › Updates in a group can keep every row open.",
-                  picture: "A group of four pull request updates: the review request opened by a click, with Snooze, Mute PR and Dismiss; the changes-requested row open on its own; two rows closed; and Open PullPing.",
+                  picture: "A group of four pull request updates: the review request opened by a click, with Snooze and Dismiss; the changes-requested row open on its own; two rows closed; and Open PullPing.",
                   art: .popupDigest, guide: "pop-up-style"),
         GuidePage(news: "style-per-case", introduced: "0.9.0", updated: "0.11.0", changed: "Every case starts as an Island; Hairline and Capsule stay a choice.",
                   title: "A style for each case",
@@ -399,7 +399,7 @@ struct GuidePicture: View {
             card { row(Self.fix).padding(.horizontal, 10).padding(.vertical, 6) }
                 .frame(width: 320)
             menu([("Open in Browser", false, false), ("Mark as Read", false, false), ("Remind Me", true, true),
-                  ("Mute", false, false), ("Mute acme/web-app", false, false), ("Hide", false, false),
+                  ("Mute", false, false), ("Mute acme/web-app", false, false),
                   ("Snooze Notifications", true, false), ("Run Automation", true, false), ("—", false, false),
                   ("Stop Tracking", false, false)], dimmed: ["Run Automation"])  // dimmed without rules
                 .frame(width: 190)

@@ -55,6 +55,34 @@ final class EventEngineTests: XCTestCase {
         XCTAssertTrue(pr.roles.contains(.commenter))
     }
 
+    /// A dismissed item stays away until someone else does something new on it, and then asks only for that.
+    func testDismissedComesBackOnSomethingNewByOthers() {
+        var old = tracked(snap(requested: [me]))
+        old.roles.insert(.reviewRequested)
+        Attention.dismiss(&old, now: t0)
+        XCTAssertNil(Attention.needReason(old))
+        XCTAssertEqual(Attention.unread(old), 0)
+        func hidden(_ s: PRSnapshot) -> Bool { diff(old, s).pr.hidden }
+        XCTAssertTrue(hidden(snap(requested: [me])), "nothing new")
+        XCTAssertTrue(hidden(snap(requested: [me], timeline: [node("IC_1", by: "Dana", at: t0, body: "Mine")])), "my own comment")
+        XCTAssertTrue(hidden(snap(ci: .failure, requested: [me])), "checks on someone else's pull request")
+        XCTAssertFalse(hidden(snap(requested: [me], timeline: [node("IC_1", by: "alice", at: t0, body: "Ping")])), "a comment")
+        XCTAssertFalse(hidden(snap(head: "bbb2222", requested: [me])), "a push")
+
+        old.roles = [.author]
+        func back(_ kind: EventKind, own: Bool = false) -> Bool {
+            Attention.bringsBack(PREvent(id: "E", prID: old.id, kind: kind, actor: "CI", at: t0, summary: "", url: nil, isOwn: own), old)
+        }
+        XCTAssertTrue(back(.ciFailed) && back(.conflicts) && back(.readyToMerge) && back(.merged), "my own pull request")
+        XCTAssertFalse(back(.ciPassed) || back(.labeled) || back(.retitled) || back(.convertedToDraft) || back(.comment, own: true))
+        old.reviewDecision = "APPROVED"
+        (old.ci, old.mergeState) = (.success, "CLEAN")
+        XCTAssertTrue(back(.ciPassed), "it can be merged now")
+        old.remindAt = t0
+        XCTAssertNotNil(Remind.fire(&old, now: t0))
+        XCTAssertFalse(old.hidden, "a reminder I set comes back too")
+    }
+
     func testCommentAndMention() {
         let (pr, events) = diff(tracked(), snap(timeline: [
             node("IC_1", by: "alice", at: t0, body: "Looks good\nmore"),

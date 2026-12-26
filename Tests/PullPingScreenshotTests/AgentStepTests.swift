@@ -59,7 +59,8 @@ final class AgentStepTests: XCTestCase {
     }
 
     func test_shorterStatus() {
-        XCTAssertEqual(TrackedPR.shorter("Re-review requested by @carol"), ["Re-review · @carol", "Re-review"])
+        XCTAssertEqual(TrackedPR.shorter("Re-review requested by @carol"), ["Re-review requested", "Re-review"])
+        XCTAssertEqual(TrackedPR.shorter("New issue by @dave"), ["New issue"])
         XCTAssertEqual(TrackedPR.shorter("CI failed: test (macos-14)"), ["CI failed"])
         XCTAssertEqual(TrackedPR.shorter("Requested from team docs-team"), ["Team docs-team", "Team"])
         XCTAssertEqual(TrackedPR.shorter("Conflicts with base"), [])
@@ -154,7 +155,8 @@ final class AgentStepTests: XCTestCase {
         for (id, wanted) in first {
             let store = Fixtures.agentStore(), title = store.tracked.prs[id]!.title
             let found = elements(host(store, expanded: [id]))
-            let buttons = found.drop { !($0.role == "AXStaticText" && $0.label == title) }.filter { $0.role.hasSuffix("Button") }
+            let buttons = found.drop { !($0.role == "AXStaticText" && $0.label == title) }.filter { $0.role.hasSuffix("Button") && $0.label != "Dismiss" }
+            XCTAssertTrue(found.contains { $0.label == "Dismiss" && $0.help.contains("until someone else") }, "\(id): says when it comes back")
             XCTAssertEqual(buttons.prefix(wanted.count).map(\.label), wanted, id)
             if let state = store.agentStep(store.tracked.prs[id]!)?.line { XCTAssertTrue(found.contains { $0.label == state }, "\(id): \(state)") }
             sayWhatTheyDo(found, "open pop-up, \(id) open")

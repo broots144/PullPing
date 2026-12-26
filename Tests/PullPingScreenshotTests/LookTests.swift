@@ -28,8 +28,8 @@ final class LookTests: XCTestCase {
     func test_statesAndKinds() {
         XCTAssertEqual(["PR_2", "PR_1", "PR_3", "PR_10", "PR_8", "PR_4", "PR_7", "PR_6"].map { LookState(pr($0)) },
                        [.fix, .ready, .turn, .waiting, .waiting, .quiet, .done, .quiet])
-        XCTAssertEqual(["PR_2", "PR_3", "I_1", "D_1"].map { pr($0).kindSymbol }, [PullGlyph.symbol, "eye", Filter.issues.symbol, Filter.discussions.symbol])
-        XCTAssertEqual(["PR_2", "PR_3", "I_1", "D_1"].map { pr($0).kindWord }, ["Pull request", "Review", "Issue", "Discussion"])
+        XCTAssertEqual(["PR_2", "PR_3", "I_1", "D_1"].map { pr($0).kind.symbol }, [PullGlyph.symbol, PullGlyph.symbol, "exclamationmark", "quote.opening"])
+        XCTAssertEqual(["PR_2", "PR_3", "I_1", "D_1"].map { pr($0).kind.word }, ["Pull request", "Pull request", "Issue", "Discussion"])
         let summary = LookSummary(store: store, scope: .all), needs = store.prs(.all, .needsMe).count
         XCTAssertEqual(summary.counts.filter(\.state.needsMe).reduce(0) { $0 + $1.count }, needs)
         XCTAssertEqual(summary.headline, "\(needs) of \(summary.counts.reduce(0) { $0 + $1.count }) need you")
@@ -39,6 +39,32 @@ final class LookTests: XCTestCase {
         calm.statuses[Fixtures.work.id] = .badToken
         XCTAssertEqual(LookSummary(store: calm, scope: .account(Fixtures.work.id)).headline, "Clear, but not all loaded")
         XCTAssertEqual(LookSummary(store: calm, scope: .account(Fixtures.personal.id)).headline, "Nothing needs you", "another account's failure is not this one's")
+    }
+
+    /// VoiceOver says the kind first.
+    func test_kindIsSaidFirst() {
+        for (id, word) in [("PR_3", "Pull request, "), ("I_5", "Issue, "), ("D_1", "Discussion, ")] {
+            XCTAssertTrue(LookRow.spoken(pr(id), account: nil, counting: Set(NeedReason.counted), now: Date()).hasPrefix(word), id)
+        }
+    }
+
+    /// Dismiss: out of Needs Me and the counts, listed under Dismissed, and Undo puts it back unread as it was.
+    func test_dismissAndUndo() {
+        let before = store.prs(.all, .needsMe).count
+        XCTAssertEqual(store.dismissTitle(["I_6"]), "No Reply Needed")
+        XCTAssertEqual(store.dismissTitle(["I_5"]), "Dismiss")
+        store.toggleDismissed(["I_5", "I_6"])
+        XCTAssertEqual(store.prs(.all, .needsMe).count, before - 2)
+        XCTAssertEqual(LookSummary(store: store, scope: .all).counts.filter(\.state.needsMe).reduce(0) { $0 + $1.count }, before - 2, "the ring too")
+        XCTAssertEqual(Set(store.prs(.all, .mutedHidden).filter(\.hidden).map(\.id)), ["PR_16", "I_5", "I_6"])
+        XCTAssertEqual(store.dismissTitle(["I_5"]), "Bring Back")
+        XCTAssertEqual(store.justDismissed?.text, "Dismissed 2 items")
+        store.undoManager.undo()
+        XCTAssertNil(store.justDismissed)
+        XCTAssertEqual(store.prs(.all, .needsMe).count, before)
+        XCTAssertGreaterThan(Attention.unread(pr("I_5")), 0, "unread again")
+        store.undoManager.redo()
+        XCTAssertEqual(store.prs(.all, .needsMe).count, before - 2)
     }
 
     /// Every item that needs me says why in words, not only by its colour.
@@ -173,7 +199,7 @@ final class LookTests: XCTestCase {
         XCTAssertEqual(muted(store), Set(rows.prefix(2)))
         XCTAssertTrue(window.firstResponder?.tryToPerform(#selector(NSResponder.selectAll(_:)), with: nil) ?? false, "⌘A's menu item reaches the list")
         settle()
-        press(window, "h", code: 4)
+        press(window, "d", code: 2)
         XCTAssertTrue(Set(rows).isSubset(of: store.tracked.prs.values.filter(\.hidden).map(\.id) + rows.prefix(2)))
     }
 }

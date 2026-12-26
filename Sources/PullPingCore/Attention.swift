@@ -82,6 +82,24 @@ public enum Attention {
         return map
     }
 
+    /// Dismiss: out of every list and count until `bringsBack`. Marked read, so only what is new asks when it returns.
+    public static func dismiss(_ pr: inout TrackedPR, now: Date) {
+        pr.hidden = true
+        markRead(&pr, now: now)
+    }
+
+    /// Whether this event ends a dismissal: something new by someone else (a comment, a push, a review request, a merge). Not
+    /// labels, titles and drafts; checks and conflicts only on my own pull request.
+    public static func bringsBack(_ event: PREvent, _ pr: TrackedPR) -> Bool {
+        guard !event.isOwn else { return false }
+        switch event.kind {
+        case .labeled, .retitled, .convertedToDraft, .reviewReminder: return false
+        case .ciFailed, .conflicts: return pr.roles.contains(.author)
+        case .ciPassed: return bucket(pr) == .merge  // the last thing it waited for
+        default: return true
+        }
+    }
+
     /// Events by others newer than the last read, at least 1 while marked unread. Baseline marks everything read (Poller).
     public static func unread(_ pr: TrackedPR) -> Int {
         max(pr.events.filter { !$0.isOwn && $0.at > (pr.lastReadAt ?? .distantPast) }.count, pr.markedUnread ? 1 : 0)

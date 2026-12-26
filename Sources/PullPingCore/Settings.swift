@@ -233,9 +233,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
 
     public func isPaused(_ now: Date) -> Bool { (pausedUntil ?? .distantPast) > now }
 
-    /// Panels, phone pushes and reminders alike: master switch, Pause, and the pull request's mute and snooze. Hidden still notifies.
+    /// Panels, phone pushes and reminders alike: master switch, Pause, and the pull request's mute, snooze and Dismiss.
     public func allowsNotifications(for pr: TrackedPR, now: Date) -> Bool {
-        notificationsEnabled && !isPaused(now) && !pr.muted && (pr.snoozedUntil ?? .distantPast) <= now
+        notificationsEnabled && !isPaused(now) && !pr.muted && !pr.hidden && (pr.snoozedUntil ?? .distantPast) <= now
     }
 
     /// One push per opted-in event, whatever its panel style (Off included). `reviewReminder` follows `reviewRequested`.

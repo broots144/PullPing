@@ -193,10 +193,17 @@ struct StatusPanelView: View {
     }
 
     private var footer: some View {
-        HStack {
-            Button("Open Window") { MainWindow.shared.show() }.look(tip: "Open the main window (⌘1): every list, with reviewers, checks and history")
-            Spacer()
-            Button("Activity") { MainWindow.shared.showActivity() }.look(tip: "What happened lately, in the main window")
+        Group {
+            if let notice = store.justDismissed {
+                UndoStrip(store: store, notice: notice)
+                    .background { Button("Undo") { store.undismiss(notice.prs) }.keyboardShortcut("z").opacity(0).accessibilityHidden(true) }
+            } else {
+                HStack {
+                    Button("Open Window") { MainWindow.shared.show() }.look(tip: "Open the main window (⌘1): every list, with reviewers, checks and history")
+                    Spacer()
+                    Button("Activity") { MainWindow.shared.showActivity() }.look(tip: "What happened lately, in the main window")
+                }
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
         .overlay(alignment: .top) { Rectangle().fill(theme.stroke).frame(height: 1) }
@@ -337,8 +344,9 @@ struct StatusPanelView: View {
         let account = scope == .all ? store.login(for: pr) : nil, counting = store.settings.badgeReasons
         let isOpen = expanded.contains(pr.id), chosen = selection.contains(pr.id)
         let step = first ? LookText.step(pr, counting: counting) : nil, agent = store.agentStep(pr)
+        let dismiss = store.dismissStep(pr)
         return LookRow(pr: pr, account: account, size: LookRow.size(pr, count: count, counting: counting), counting: counting, now: store.now,
-                       step: step, stepFilled: expanded.isDisjoint(with: rows), agent: agent,
+                       step: step, stepFilled: expanded.isDisjoint(with: rows), agent: agent, dismiss: dismiss,
                        details: isOpen ? LookDetails(store: store, pr: pr) { store.open(pr.id) } : nil, click: { click(pr.id, rows: rows) }) { store.open(pr.id) }
             .id(pr.id)
             .contextMenu { PRMenuItems(store: store, ids: chosen ? selection : [pr.id]) }
@@ -350,6 +358,7 @@ struct StatusPanelView: View {
             .accessibilityAction(named: "Open in Browser") { store.open(pr.id) }
             .accessibilityActions { if let agent, let run = agent.run { Button(agent.title, action: run) } }
             .accessibilityAction(named: store.readTitle([pr.id])) { store.toggleRead([pr.id]) }
+            .accessibilityAction(named: dismiss.title, dismiss.run)
     }
 
     @ViewBuilder private func outline(_ pr: TrackedPR) -> some View {

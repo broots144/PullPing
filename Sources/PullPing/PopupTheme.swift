@@ -8,6 +8,23 @@ import SwiftUI
 /// `waiting`: someone else's turn (the open pop-up's lists only; no notification asks for that).
 enum PopupLevel: CaseIterable, Sendable { case needsYou, good, bad, merged, neutral, info, waiting }
 
+/// What an item is: its word, and the tile's colour, shape and icon. A kind's colour is never a state's (`PopupLevel`), and the
+/// shape, icon and word say the same without it.
+struct PopupKind: Equatable {
+    /// The tile's outline: a circle, a rounded square, a speech bubble.
+    enum Outline { case circle, square, bubble }
+    let word: String
+    /// The word in a long list, where each item has one line.
+    var short: String?
+    let symbol: String
+    let outline: Outline
+    /// The word's colour on a card.
+    let hue: Color
+    /// The tile, and the icon on it.
+    let tile: Color
+    let tileInk: Color
+}
+
 /// Every colour, font, radius and stroke a pop-up shape draws with. Colours are dynamic (light and dark).
 struct PopupTheme: Identifiable {
     /// A level's three colours: words and symbols, the pill behind them, and the circle.

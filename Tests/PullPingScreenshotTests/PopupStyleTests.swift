@@ -163,9 +163,8 @@ final class PopupStyleTests: XCTestCase {
         XCTAssertEqual(content(block).rows.map(\.urgent), [true, false, true, false, false, true, false])
         XCTAssertEqual(content(block).rows.map(PopupBlockState().isOpen), [true, false, true, false, false, true, false])
         let row = content(block).rows[1]
-        XCTAssertEqual(row.close?.title, "Dismiss", "every row can be dropped")
-        XCTAssertFalse(row.actions.contains { $0.title == "Dismiss" }, "its ✕ is `close`, drawn in the row's top line")
-        XCTAssertTrue(row.actions.contains { $0.title == "Snooze" && $0.menu != nil } && row.actions.contains { $0.title == "Mute PR" }, "the item's own actions")
+        XCTAssertEqual(row.close?.title, "Close", "every row can be dropped: its ✕, drawn in the row's top line")
+        XCTAssertTrue(row.actions.contains { $0.title == "Snooze" && $0.menu != nil } && row.actions.contains { $0.title == "Dismiss" }, "the item's own actions")
     }
 
     /// A run started or failed on a pull request: its pop-up shows the run line instead of its buttons and opens to show it; a
@@ -278,6 +277,10 @@ final class PopupStyleTests: XCTestCase {
                     check("ink on \(place)", theme.ink, on: surface)
                     check("secondaryInk on \(place)", theme.secondaryInk, on: surface)
                     check("primary on \(place)", theme.primary, on: surface)
+                }
+                for kind in [PopupKind.pullRequest, .issue, .discussion] {
+                    for (place, surface) in surfaces { check("\(kind.word) on \(place)", kind.hue, on: surface) }
+                    check("the icon on the \(kind.word) tile", kind.tileInk, on: kind.tile)
                 }
                 check("the filled button", theme.onPrimary, on: theme.primary)
                 for level in PopupLevel.allCases {

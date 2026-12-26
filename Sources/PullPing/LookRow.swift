@@ -1,7 +1,7 @@
 import PullPingCore
 import SwiftUI
 
-/// One item in the open pop-up: circle (colour = whose turn, icon = kind), title, where and when, pills; opened, its details.
+/// One item in the open pop-up: tile (what kind it is), title, where and when, pills (why it needs me); opened, its details.
 /// Three heights: `roomy`, `dense` for long lists (the pill shares the line with the repository) and `slim` for what needs nothing.
 struct LookRow: View {
     enum Size { case roomy, dense, slim }
@@ -18,6 +18,8 @@ struct LookRow: View {
     var stepFilled = true
     /// Its agent: a small button on a closed card, the filled one beside Open where the row says what to do. nil: no agent for it.
     var agent: AgentStep?
+    /// Dismiss, or Bring Back for a dismissed one.
+    var dismiss: DismissStep?
     /// Opened: its details.
     var details: LookDetails?
     /// A click on the row, not on its details: text is selected and buttons are pressed there.
@@ -40,8 +42,8 @@ struct LookRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 11) {
-                LookCircle(level: state.level, symbol: pr.kindSymbol, size: size == .slim ? 24 : 28, unread: unread)
-                    .tip("\(pr.kindWord): \(state.sentence.prefix(1).lowercased() + state.sentence.dropFirst())" + (unread ? ". Blue dot: something new" : ""))
+                LookTile(kind: pr.kind, size: size == .slim ? 24 : 28, unread: unread)
+                    .tip("\(pr.kind.word): \(state.sentence.prefix(1).lowercased() + state.sentence.dropFirst())" + (unread ? ". Blue dot: something new" : ""))
                 VStack(alignment: .leading, spacing: size == .slim ? 1 : 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(verbatim: pr.title)
@@ -51,34 +53,37 @@ struct LookRow: View {
                             .tip(pr.title)
                         Spacer(minLength: 0)
                         trailing
+                        if size == .dense, let dismiss { DismissButton(step: dismiss, size: 18).frame(height: 0) }  // the line under it is for words
                     }
                     if size == .roomy {
                         meta
                         // A passed check is one small sign, so the pills stay on one line; a failed or running one keeps its words.
-                        if let chip {
-                            HStack(spacing: 8) {
-                                pillLine.frame(maxWidth: .infinity, alignment: .leading)
-                                chip
-                            }
-                            .padding(.top, 1)
-                        } else {
-                            LookFlow { ForEach(Array(pills.enumerated()), id: \.offset) { pill($0.element, iconOnly: $0.element.text == "CI passed") } }.padding(.top, 1)
+                        HStack(spacing: 6) {
+                            pillLine.frame(maxWidth: .infinity, alignment: .leading)
+                            if let chip { chip }
+                            if let dismiss { DismissButton(step: dismiss, words: true) }
                         }
+                        .padding(.top, 1)
                     } else {
                         HStack(spacing: 6) {
-                            // The number never truncates: first a long status does, then who did what.
+                            // First a long status gets shorter, then who did what, then the repository in its middle: the number stays.
                             let pills = pills, first = lead(pills)
-                            if let first { if chip == nil { pill(pills[first]).layoutPriority(1) } else { statusPill(pills[first]).layoutPriority(1) } }
+                            HStack(spacing: 0) {
+                                KindWord(kind: pr.kind, short: size == .dense || chip != nil)
+                                Text(verbatim: " · \(pr.repo.split(separator: "/").last ?? "") #\(pr.number)").lineLimit(1).truncationMode(.middle)
+                            }
+                            .layoutPriority(2)
+                            if let first { statusPill(pills[first]).layoutPriority(1) }
                             ForEach(Array(pills.enumerated().filter { $0.offset != first }), id: \.offset) { pill($0.element, iconOnly: true).layoutPriority(2) }
-                            Text(verbatim: "\(pr.repo.split(separator: "/").last ?? "") #\(pr.number)").fixedSize().layoutPriority(2)
                             ViewThatFits(in: .horizontal) {
                                 let more = [account, pr.news(pills)].compactMap { $0 }
                                 ForEach((0..<more.count).reversed(), id: \.self) { Text(verbatim: "· " + more[0...$0].joined(separator: " · ")).lineLimit(1) }
                                 Color.clear.frame(width: 0, height: 1)
                             }
-                            if let chip {
+                            if chip != nil || dismiss != nil && pr.hidden {
                                 Spacer(minLength: 0)
-                                chip.fixedSize().layoutPriority(3)
+                                if let chip { chip.fixedSize().layoutPriority(3) }
+                                if let dismiss, pr.hidden { DismissButton(step: dismiss, words: true).layoutPriority(3) }
                             }
                         }
                         .font(Look.font(12)).foregroundStyle(theme.secondaryInk)
@@ -102,7 +107,7 @@ struct LookRow: View {
     /// The agent's small button on a closed card; an open one, and the row that says what to do, have the full buttons below.
     private var chip: AgentChip? { details == nil && step == nil ? agent.map(AgentChip.init) : nil }
 
-    /// The pills on one line beside the agent's button: all the words, a shorter status, then only the status in words.
+    /// The pills on one line beside the buttons: all the words, only the status in words, then a shorter status.
     private var pillLine: some View {
         let pills = pills, first = lead(pills)
         func line(_ short: Int, iconOnly: Bool) -> some View {
@@ -115,6 +120,7 @@ struct LookRow: View {
         }
         return ViewThatFits(in: .horizontal) {
             line(0, iconOnly: false)
+            line(0, iconOnly: true)
             line(1, iconOnly: false)
             line(1, iconOnly: true)
             line(2, iconOnly: false)
@@ -125,7 +131,10 @@ struct LookRow: View {
 
     /// The status in the most words that fit.
     private func statusPill(_ chip: Chip) -> some View {
-        ViewThatFits(in: .horizontal) { ForEach([chip.text] + TrackedPR.shorter(chip.text), id: \.self) { pill(chip, text: $0) } }
+        ViewThatFits(in: .horizontal) {
+            ForEach([chip.text] + TrackedPR.shorter(chip.text), id: \.self) { pill(chip, text: $0) }
+            pill(chip, iconOnly: true)
+        }
     }
 
     /// The pill that keeps its words on a one-line row: the status, not the kind (the circle's icon says that).
@@ -134,7 +143,7 @@ struct LookRow: View {
     }
 
     private func pill(_ chip: Chip, iconOnly: Bool = false, text: String? = nil) -> some View {
-        LookPill(text: iconOnly ? chip.text : text ?? chip.text, symbol: chip.symbol, level: chip.level, iconOnly: iconOnly, full: text == chip.text || iconOnly ? nil : text.map { _ in chip.text })
+        LookPill(text: iconOnly ? chip.text : text ?? chip.text, symbol: chip.symbol, level: chip.level, iconOnly: iconOnly, strong: state.needsMe && chip.text == pills.first?.text, full: text == chip.text || iconOnly ? nil : text.map { _ in chip.text })
     }
 
     /// The age; under the pointer, a button that opens the item.
@@ -143,8 +152,11 @@ struct LookRow: View {
             Text(verbatim: pr.events.last.map { shortAge($0.at, now: now) } ?? "").font(Look.font(11.5)).foregroundStyle(theme.secondaryInk)
                 .monospacedDigit().opacity(hovering ? 0 : 1)
             if hovering {
-                Button(action: open) { Image(systemName: "arrow.up.right.square").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.primary) }
-                    .buttonStyle(.plain).tip("Open in the browser (↩)")
+                HStack(spacing: 8) {
+                    if let dismiss, size == .slim, !pr.hidden { DismissButton(step: dismiss) }  // it needs nothing: no button until pointed at
+                    Button(action: open) { Image(systemName: "arrow.up.right.square").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.primary) }
+                        .buttonStyle(.plain).tip("Open in the browser (↩)")
+                }
             }
         }
         .fixedSize()
@@ -164,15 +176,79 @@ struct LookRow: View {
 
     private func metaLine(_ news: String?) -> some View {
         HStack(spacing: 0) {
-            Text(verbatim: pr.repo).truncationMode(.middle)
+            KindWord(kind: pr.kind)
+            Text(verbatim: " · " + pr.repo).truncationMode(.middle)
             Text(verbatim: ([" #\(pr.number)", account, news].compactMap { $0 }).joined(separator: " · ")).fixedSize()
         }
     }
 
-    /// "New. Fix flaky test, Pull request, octo-org/widgets #128, Work, Changes requested by @carol, CI failed · 2m".
+    /// "Pull request, New, Fix flaky test, octo-org/widgets #128, Work, Changes requested by @carol, CI failed · 2m".
     static func spoken(_ pr: TrackedPR, account: String?, counting: Set<NeedReason>, now: Date) -> String {
-        ([Attention.unread(pr) > 0 ? "New" : nil, pr.title, pr.kindWord, "\(pr.repo) number \(pr.number)", account] + pr.pills(counting: counting).map(\.text)
+        ([pr.kind.word, Attention.unread(pr) > 0 ? "New" : nil, pr.title, "\(pr.repo) number \(pr.number)", account] + pr.pills(counting: counting).map(\.text)
             + [pr.events.last.map { "\($0.line), \(relativeAge($0.at, now: now))" }]).compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// "Issue" in its kind's colour: the first word of the line under a title.
+struct KindWord: View {
+    let kind: PopupKind
+    var short = false
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {  // white on the window list's emphasized selection
+        Text(verbatim: short ? kind.short ?? kind.word : kind.word).font(Look.font(12, .bold)).foregroundStyle(prominence == .increased ? .white : kind.hue).fixedSize()
+    }
+}
+
+/// Dismiss on a card: its words ("Dismiss", "No Reply Needed", "Bring Back"), when the item comes back, and the click.
+struct DismissStep {
+    let title: String
+    let help: String
+    let run: () -> Void
+}
+
+extension Store {
+    func dismissStep(_ pr: TrackedPR) -> DismissStep {
+        DismissStep(title: dismissTitle([pr.id]), help: dismissHelp([pr.id], key: settings.singleKeyShortcuts ? "D" : nil)) { [weak self] in self?.toggleDismissed([pr.id]) }
+    }
+}
+
+/// The quiet button beside the agent's: a check mark, with its words where there is room.
+struct DismissButton: View {
+    let step: DismissStep
+    var words = false
+    var size: CGFloat = 22
+    @Environment(\.popupTheme) private var theme
+
+    private var symbol: String { step.title == "Bring Back" ? "arrow.uturn.backward" : "checkmark" }
+
+    var body: some View {
+        if words {
+            Button(step.title, systemImage: symbol, action: step.run).look(small: true, tip: step.help).fixedSize()
+        } else {
+            Button(action: step.run) {
+                Image(systemName: symbol).font(.system(size: 9.5, weight: .bold)).foregroundStyle(theme.ink)
+                    .frame(width: size, height: size).background { ZStack { Circle().fill(theme.stroke); Circle().inset(by: 1).fill(theme.soft) } }
+            }
+            .buttonStyle(.plain).tip(step.help).accessibilityLabel(step.title)
+        }
+    }
+}
+
+/// "Dismissed: Support custom date formats", with Undo, for a moment after a Dismiss: in the open pop-up's footer and under the window's list.
+struct UndoStrip: View {
+    let store: Store
+    let notice: JustDismissed
+    @Environment(\.popupTheme) private var theme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.secondaryInk).accessibilityHidden(true)
+            Text(verbatim: notice.text).font(Look.font(12)).foregroundStyle(theme.ink).lineLimit(1)
+                .tip("Back when someone else does something new on it. Until then: Muted & Dismissed")
+            Spacer(minLength: 4)
+            Button("Undo") { store.undismiss(notice.prs) }.look(.tinted, tip: "Bring it back (⌘Z)")
+        }
     }
 }
 

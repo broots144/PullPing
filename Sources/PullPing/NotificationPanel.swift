@@ -479,11 +479,13 @@ final class NotificationPanels {
             },
             onSnooze: { [weak self] option in if preview { close() } else { self?.snooze(prID, option) } },
             onMute: { [weak self] in if preview { close() } else { Analytics.left(prID, .mute); self?.act { self?.store?.setMuted([prID], true) } } },
+            onDismissItem: { [weak self] in if preview { close() } else { self?.dismissItem(prID) } },
             onDismiss: close,
             openPR: { [weak self] id in if preview { close() } else { Analytics.left(id, .open); self?.act { self?.store?.open(id) } } },
             dismissPR: { [weak self] id in if preview { close() } else { Analytics.left(id, .dismissedRow); self?.act { self?.dismiss(prID: id) } } },
             snoozePR: { [weak self] id, option in if preview { close() } else { self?.snooze(id, option) } },
             mutePR: { [weak self] id in if preview { close() } else { Analytics.left(id, .mute); self?.act { self?.store?.setMuted([id], true) } } },
+            dismissItem: { [weak self] id in if preview { close() } else { self?.dismissItem(id) } },
             onHover: { [weak self, weak entry] hovering in
                 guard let self, let entry else { return }
                 self.hover(entry, popup: hovering)
@@ -536,6 +538,11 @@ final class NotificationPanels {
         let events = model(showing: prID)?.events ?? []
         Analytics.left(prID, .snooze, detail: option?.title ?? "When it changes")
         act { store?.snoozePopup(prID, option, events: events) }
+    }
+
+    private func dismissItem(_ prID: String) {
+        Analytics.left(prID, .dismissItem)
+        act { store?.setDismissed([prID], true) }
     }
 
     /// Banners hide after `seconds`; alerts stay. Hover cancels (see `onHover`).
@@ -640,12 +647,16 @@ struct NotificationContent: View {
     /// Snooze ⌄: a time, or nil for When it changes.
     let onSnooze: (Snooze?) -> Void
     let onMute: () -> Void
+    /// Dismiss: the item leaves Needs Me, and this pop-up closes with it (`Store.setDismissed`).
+    var onDismissItem: () -> Void = {}
+    /// The ✕: only this pop-up goes.
     let onDismiss: () -> Void
     /// A block row: open its pull request, drop the row (after a Run, or its ✕), snooze or mute it.
     var openPR: (String) -> Void = { _ in }
     var dismissPR: (String) -> Void = { _ in }
     var snoozePR: (String, Snooze?) -> Void = { _, _ in }
     var mutePR: (String) -> Void = { _ in }
+    var dismissItem: (String) -> Void = { _ in }
     let onHover: (Bool) -> Void
     var onPin: () -> Void = {}
     /// Review renders and Guide pictures: a Capsule or Island drawn open, without hover.
@@ -708,8 +719,8 @@ struct NotificationContent: View {
                 rows: model.rows.map { row in
                     let id = row.pr.id
                     var line = NotificationContent(model: row, onOpen: { openPR(id) }, onSnooze: { snoozePR(id, $0) }, onMute: { mutePR(id) },
-                                                   onDismiss: { dismissPR(id) }, onHover: { _ in }).content
-                    line.close = PopupAction(title: "Dismiss", symbol: "xmark", help: "Remove it from the group", run: { dismissPR(id) })
+                                                   onDismissItem: { dismissItem(id) }, onDismiss: { dismissPR(id) }, onHover: { _ in }).content
+                    line.close = PopupAction(title: "Close", symbol: "xmark", help: "Close this notification only", run: { dismissPR(id) })
                     (line.id, line.urgent) = (id, NotificationPanels.isUrgent(row))
                     return line
                 })
@@ -770,8 +781,9 @@ struct NotificationContent: View {
         actions.append(PopupAction(title: "Snooze", symbol: "moon.zzz", display: compact ? .icon : .titleAndIcon, padding: compact ? 7 : 10,
                                    help: "Snooze: hide it now, show this pop-up again later",
                                    menu: Self.snoozeMenu(noun: short, onSnooze, mute: onMute)))
-        actions.append(PopupAction(title: pr.isPullRequest ? "Mute PR" : "Mute \(pr.noun.capitalized)", symbol: "bell.slash", display: compact ? .icon : .title,
-                                   padding: compact ? 7 : 10, help: "Mute: no more pop-ups or reminders for this \(short)", run: onMute))
+        // Mute is in Snooze ⌄.
+        actions.append(PopupAction(title: "Dismiss", symbol: "checkmark", display: compact ? .icon : .title, padding: compact ? 7 : 10,
+                                   help: "Dismiss: it leaves Needs Me until someone else does something new on it", run: onDismissItem))
 
         // The words come from the lead event, the one the title is about; the rest are "+N more".
         let event = lead?.event
@@ -800,7 +812,7 @@ struct NotificationContent: View {
             // A green check alone is news, not "ready to merge": that colour stays with what can be merged.
             level: lead.map { asked?.look.level ?? ($0.event.kind == .ciPassed ? .info : $0.event.kind.level) } ?? .neutral,
             symbol: lead.map { asked?.look.symbol ?? $0.event.kind.symbol } ?? "bell",
-            kind: pr.kindSymbol,
+            kind: pr.kind,
             headline: sentence ?? context ?? event?.line,
             state: state,
             stateDetail: [model.events.count > 1 ? "\(model.events.count) updates" : nil,
@@ -808,7 +820,7 @@ struct NotificationContent: View {
             title: pr.title,
             meta: "\(pr.repo) #\(pr.number)",
             branch: pr.isPullRequest ? pr.headRef : nil,
-            subMeta: pr.isPullRequest ? nil : ([pr.noun.capitalized, pr.category] + ["opened by \(pr.authorLogin)"]).compactMap { $0 }.joined(separator: " · "),
+            subMeta: pr.isPullRequest ? nil : ([pr.category] + ["opened by \(pr.authorLogin)"]).compactMap { $0 }.joined(separator: " · "),
             who: event.map { [$0.actor == "CI" ? nil : $0.actor, Self.ago($0.at, now: now)].compactMap { $0 }.joined(separator: " · ") },
             context: context,
             detail: sentence == state ? nil : sentence ?? said ?? event?.line,

@@ -97,7 +97,7 @@ struct SidebarView: View {
         }
     }
 
-    /// Issues only while tracked; Muted & Hidden only when it holds something.
+    /// Issues only while tracked; Muted & Dismissed only when it holds something.
     /// Number = need you (system badge), dot = new (`Filter.signal`).
     @ViewBuilder private func rows(_ scope: Scope, _ map: [Bucket: Signal]) -> some View {
         ForEach(Filter.allCases.filter { shown($0, scope) }, id: \.self) { filter in
@@ -255,7 +255,9 @@ struct PRListView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if store.offline {
+            if let notice = store.justDismissed {
+                UndoStrip(store: store, notice: notice).padding(.horizontal, 10).padding(.vertical, 6).background(.bar)
+            } else if store.offline {
                 Label(store.freshness, systemImage: "wifi.slash")
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(6).background(.bar)
@@ -348,7 +350,7 @@ struct EmptyState: View {
 }
 
 /// The main window's Repository choice (toolbar and View ▸ Repository): All Repositories, then each repository of the
-/// sidebar row's accounts (every tracked item: closed, muted and hidden ones too).
+/// sidebar row's accounts (every tracked item: closed, muted and dismissed ones too).
 struct RepoFilterPicker: View {
     let store: Store
 
@@ -409,7 +411,7 @@ struct PRRows: View {
 
     var body: some View {
         ForEach(prs) { pr in
-            PRRow(pr: pr, account: scope == .all ? store.login(for: pr) : nil, now: store.now).tag(pr.id)
+            PRRow(pr: pr, account: scope == .all ? store.login(for: pr) : nil, counting: store.settings.badgeReasons, now: store.now, dismiss: store.dismissStep(pr)).tag(pr.id)
         }
     }
 }
@@ -418,16 +420,27 @@ struct PRRow: View {
     let pr: TrackedPR
     /// "@login", only with more than one account.
     let account: String?
+    let counting: Set<NeedReason>
     let now: Date
+    let dismiss: DismissStep
 
     var body: some View {
-        let unread = Attention.unread(pr) > 0
+        let unread = Attention.unread(pr) > 0, state = LookState(pr, counting: counting), pills = pr.pills(counting: counting)
+        HStack(alignment: .top, spacing: 9) {
+        LookTile(kind: pr.kind, size: 24).padding(.top, 2).help("\(pr.kind.word): \(state.sentence.lowercased())")
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Text(verbatim: "\(pr.repo) #\(pr.number)").foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 0) {
+                    KindWord(kind: pr.kind)
+                    ViewThatFits(in: .horizontal) {  // the owner goes first, the number never
+                        ForEach([pr.repo, String(pr.repo.split(separator: "/").last ?? "")], id: \.self) { Text(verbatim: " · \($0) #\(pr.number)").lineLimit(1) }
+                    }
+                }
+                .foregroundStyle(.secondary)
                 if let account { Chip(text: account, symbol: "person.crop.circle") }
                 Spacer(minLength: 4)
                 if unread { NewDot() }
+                if state.needsMe || unread || pr.hidden { DismissButton(step: dismiss) }
             }
             .font(.caption)
             Text(pr.title)
@@ -436,13 +449,17 @@ struct PRRow: View {
                 .lineLimit(1)
                 .help(pr.title)
             HStack(spacing: 4) {
-                ForEach(Array(pr.chips.enumerated()), id: \.offset) { $0.element }
+                ForEach(Array(pills.enumerated()), id: \.offset) { i, chip in
+                    LookPill(text: chip.text, symbol: chip.symbol, level: chip.level, strong: i == 0 && state.needsMe)
+                }
                 Spacer(minLength: 4)
                 if let last = pr.events.last {
-                    Text(verbatim: "\(last.line) · \(shortAge(last.at, now: now))")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+                    let age = shortAge(last.at, now: now)
+                    ViewThatFits(in: .horizontal) { ForEach(["\(last.line) · \(age)", age, ""], id: \.self) { Text(verbatim: $0).fixedSize() } }
+                        .font(.caption).foregroundStyle(.secondary).layoutPriority(-1)
                 }
             }
+        }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
@@ -456,13 +473,13 @@ struct PRMenuItems: View {
 
     var body: some View {
         if !ids.isEmpty {
-            let muted = store.all(ids, \.muted), hidden = store.all(ids, \.hidden)
+            let muted = store.all(ids, \.muted)
             Button("Open in Browser") { store.open(ids) }
             Button(store.readTitle(ids)) { store.toggleRead(ids) }
+            Button(store.dismissTitle(ids)) { store.toggleDismissed(ids) }
             RemindMenu(store: store, ids: ids)
             Button(muted ? "Unmute" : "Mute") { store.setMuted(ids, !muted) }
             Button(store.repoMuteTitle(ids)) { store.toggleReposMuted(ids) }
-            Button(hidden ? "Unhide" : "Hide") { store.setHidden(ids, !hidden) }
             Menu("Snooze Notifications") {
                 ForEach(Snooze.allCases, id: \.self) { option in
                     Button(option.title) { store.snooze(ids, option) }
@@ -558,6 +575,7 @@ struct SelectionSummaryView: View {
         } actions: {
             HStack {
                 Button(read) { store.toggleRead(ids) }.help(unread ? "Mark them as read (⇧⌘U)" : "Mark them as unread (⇧⌘U)")
+                Button(store.dismissTitle(ids)) { store.toggleDismissed(ids) }.help(store.dismissHelp(ids, key: "⇧⌘D"))
                 Button("Open in Browser") { store.open(ids) }.help("Open them on GitHub (⇧⌘O)")
                 Menu {
                     PRMenuItems(store: store, ids: ids)
@@ -567,7 +585,7 @@ struct SelectionSummaryView: View {
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("More: Remind Me, Mute, Hide, Snooze, Stop Tracking")
+                .help("More: Remind Me, Mute, Snooze, Stop Tracking")
                 .accessibilityLabel("More")
             }
         }
@@ -583,7 +601,7 @@ struct SelectionSummaryView: View {
 }
 
 extension View {
-    /// Single keys on a focused pull request list (Settings › Shortcuts): O open, U read/unread, M mute, H hide, R Remind Me.
+    /// Single keys on a focused pull request list (Settings › Shortcuts): O open, U read/unread, D dismiss/bring back, M mute, R Remind Me.
     /// Only while the list has focus, so the search field keeps its keys (KBD-6); off with the setting (WCAG 2.1.4).
     func prKeys(store: Store, ids: Set<String>) -> some View {
         onKeyPress(characters: .letters, phases: .down) { press in
@@ -608,10 +626,7 @@ extension View {
                 let muted = store.all(ids, \.muted)
                 store.setMuted(ids, !muted)
                 done = muted ? "Unmuted" : "Muted"
-            case "h":
-                let hidden = store.all(ids, \.hidden)
-                store.setHidden(ids, !hidden)
-                done = hidden ? "Unhidden" : "Hidden"
+            case "d": store.toggleDismissed(ids); return .handled  // says it itself
             default: return .ignored
             }
             AccessibilityNotification.Announcement(done).post()  // focus doesn't move, so say what changed (A11Y-6)
@@ -816,6 +831,8 @@ struct PRDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
+                KindWord(kind: pr.kind)
+                Text(verbatim: "·").foregroundStyle(.secondary)
                 Link(pr.repo, destination: repoURL).help("Open the repository on GitHub")
                 Text(verbatim: "#\(pr.number)").foregroundStyle(.secondary)
             }
@@ -839,11 +856,11 @@ struct PRDetailView: View {
             HStack {
                 Button("Open in Browser") { store.open(pr.id) }.buttonStyle(.borderedProminent).help("Open it on GitHub (⇧⌘O)")
                 Button(store.readTitle([pr.id])) { store.toggleRead([pr.id]) }.help(Attention.unread(pr) > 0 ? "Mark as read (⇧⌘U)" : "Mark as unread (⇧⌘U)")
+                Button(store.dismissTitle([pr.id])) { store.toggleDismissed([pr.id]) }.help(store.dismissHelp([pr.id], key: "⇧⌘D"))
                 Menu {
                     RemindMenu(store: store, ids: [pr.id])
                     Button(pr.muted ? "Unmute" : "Mute") { store.setMuted([pr.id], !pr.muted) }
                     Button(store.repoMuteTitle([pr.id])) { store.toggleReposMuted([pr.id]) }
-                    Button(pr.hidden ? "Unhide" : "Hide") { store.setHidden([pr.id], !pr.hidden) }
                     Menu("Snooze Notifications") {
                         ForEach(Snooze.allCases, id: \.self) { option in Button(option.title) { store.snooze([pr.id], option) } }
                     }
@@ -855,7 +872,7 @@ struct PRDetailView: View {
                 .menuStyle(.button)  // bordered like its neighbours
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("More: Remind Me, Mute, Hide, Snooze, Stop Tracking")
+                .help("More: Remind Me, Mute, Snooze, Stop Tracking")
                 .accessibilityLabel("More")
             }
             .padding(.top, 4)
