@@ -36,7 +36,7 @@ public struct Account: Identifiable, Codable, Sendable, Equatable {
 /// Also the error type thrown by `GitHubClient`.
 public enum AccountStatus: Error, Codable, Sendable, Equatable {
     /// `missingScope`: a classic token without the scope. `missingPermission`: a GitHub App or fine-grained token without the
-    /// permission ("Contents"; "" when unknown).
+    /// permission ("Discussions"; "" when unknown).
     case ok, syncing, badToken, missingScope(String), missingPermission(String), ssoRequired, rateLimited(resetAt: Date), offline, failed(String)
 }
 
@@ -74,9 +74,13 @@ public struct MyReview: Codable, Sendable, Equatable {
     public var state: String
     /// nil when the reviewed commit is gone (force-push): counts as moved.
     public var commitOID: String?
+    /// Without a `commitOID`: true = GitHub did not tell it (`fillCommitDetails`), so nothing says that the head moved; false = it
+    /// is gone; nil = to be asked on the next poll (also: stored by an older version).
+    public var commitUnknown: Bool?
     public var submittedAt: Date?
     public init(state: String, commitOID: String?, submittedAt: Date?) {
         self.state = state; self.commitOID = commitOID; self.submittedAt = submittedAt
+        commitUnknown = commitOID == nil ? false : nil
     }
 }
 

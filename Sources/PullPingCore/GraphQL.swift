@@ -36,9 +36,9 @@ enum GraphQL {
           assignees(first: 10) { nodes { login } }
           reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug name } } } }
           latestReviews(first: 20) { nodes { author { login } state submittedAt url commit { oid } } }
-          latestOpinionatedReviews(first: 20) { nodes { author { login } state submittedAt commit { oid } } }
-          viewerLatestReview { author { login } state submittedAt commit { oid } }
-          commits(last: 1) { nodes { commit { oid committedDate author { user { login } name } } } }
+          latestOpinionatedReviews(first: 20) { nodes { fullDatabaseId author { login } state submittedAt commit { oid } } }
+          viewerLatestReview { fullDatabaseId author { login } state submittedAt commit { oid } }
+          commits(last: 1) { totalCount nodes { commit { oid committedDate author { user { login } name } } } }
           statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename
             ... on CheckRun { name conclusion status detailsUrl startedAt completedAt checkSuite { status workflowRun { runNumber event workflow { id } } } }
             ... on StatusContext { context state targetUrl createdAt } } } }
@@ -191,6 +191,7 @@ struct RawPR: Decodable {
     struct Review: Decodable {
         struct Commit: Decodable { var oid: String }
         var author: Login?; var state: String; var submittedAt: Date?; var commit: Commit?
+        var fullDatabaseId: String?  // its number in the REST API; where asked for
     }
     struct AutoMergeRequest: Decodable { var enabledAt: Date? }
     struct CommitNode: Decodable { var commit: Commit }

@@ -78,7 +78,7 @@ public enum EventEngine {
                 else { add(node.id, .closed, node.actor, node.at, node.detail.map { "as \($0)" } ?? "", s.url, silent: silent, app: node.doneByBot) }
             case "HeadRefForcePushedEvent":
                 forcePushed = true
-                add(node.id, .newCommits, node.actor, node.at, "force-pushed \(node.detail ?? "")", s.url, silent: silent, app: node.doneByBot)
+                add(node.id, .newCommits, node.actor, node.at, node.detail.map { "force-pushed \($0)" } ?? "force-pushed", s.url, silent: silent, app: node.doneByBot)
             case "RenamedTitleEvent":
                 add(node.id, .retitled, node.actor, node.at, node.detail ?? "", s.url, silent: silent, app: node.doneByBot)
             case "LabeledEvent", "UnlabeledEvent":

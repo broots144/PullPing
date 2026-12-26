@@ -3,7 +3,9 @@ import XCTest
 
 final class GraphQLDecodingTests: XCTestCase {
     func client(_ replies: [String: Data]) -> (GitHubClient, FakeTransport) {
-        let transport = FakeTransport { (200, [:], replies[FakeTransport.operation($0).name]!) }
+        let transport = FakeTransport { request in
+            request.httpBody == nil ? (404, [:], Data("{}".utf8)) : (200, [:], replies[FakeTransport.operation(request).name]!)
+        }
         return (GitHubClient(transport: transport, token: "test-token"), transport)
     }
 
@@ -59,12 +61,12 @@ final class GraphQLDecodingTests: XCTestCase {
         XCTAssertEqual(s.ci, .failure)
         XCTAssertEqual(s.checks.map(\.name), ["build"])
         XCTAssertNil(s.headAuthorLogin)
-        XCTAssertEqual(client.warning, .missingPermission("Contents"))
+        XCTAssertNil(client.warning)
     }
 
     /// Below the commit, GitHub refuses CI to a token without Contents.
     func testRefreshReadsCIFromThePullRequest() {
-        XCTAssertTrue(GraphQL.refresh.contains("commits(last: 1) { nodes { commit { oid committedDate author { user { login } name } } } }\n"))
+        XCTAssertTrue(GraphQL.refresh.contains("commits(last: 1) { totalCount nodes { commit { oid committedDate author { user { login } name } } } }\n"))
         XCTAssertTrue(GraphQL.refresh.contains("statusCheckRollup {"))
     }
 

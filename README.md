@@ -160,12 +160,12 @@ Add a personal access token in **Settings → Accounts → Add Account…**. Pul
 one token each.
 
 - **Classic token:** scopes `repo` (private repositories) and `read:org` (team review requests). Public repositories only: `public_repo`. Organizations with SAML SSO: click "Configure SSO" on the token and authorize each organization.
-- **Fine-grained token:** Resource owner = your user or the organization (one token per organization); Repository access = All repositories (or select); Permissions: Contents: Read (commits on private repositories), Pull requests: Read, Issues: Read, Discussions: Read (for [discussions](#discussions)), Commit statuses: Read, Checks: Read (Metadata: Read is implied). Organizations may require admin approval; until approved the token sees only public data. CI status may be incomplete with fine-grained tokens (GitHub lists the Checks API as a gap); use a classic token when CI matters. Posting a draft review ([Background runs and drafts](#background-runs-and-drafts)) needs Pull requests: Read and write, posting a triage reply on an issue Issues: Read and write, on a discussion Discussions: Read and write; a classic token with `repo` already covers both.
+- **Fine-grained token:** Resource owner = your user or the organization (one token per organization); Repository access = All repositories (or select); Permissions: Pull requests: Read, Issues: Read, Discussions: Read (for [discussions](#discussions)), Commit statuses: Read, Checks: Read, Actions: Read (which run replaced a cancelled check; Metadata: Read is implied). Organizations may require admin approval; until approved the token sees only public data. CI status may be incomplete with fine-grained tokens (GitHub lists the Checks API as a gap); use a classic token when CI matters. Posting a draft review ([Background runs and drafts](#background-runs-and-drafts)) needs Pull requests: Read and write, posting a triage reply on an issue Issues: Read and write, on a discussion Discussions: Read and write; a classic token with `repo` already covers both.
 
 If a classic token lacks `repo` and `public_repo`, PullPing still adds the account and shows
 "Missing repo scope" next to it. If GitHub refuses part of a refresh because a fine-grained
-or GitHub App token lacks a permission, PullPing uses the rest and shows "Missing permission" ("Missing Contents
-permission" when commits on private repositories are refused).
+or GitHub App token lacks a permission, PullPing uses the rest and shows "Missing permission". Access to code
+(Contents) is not needed.
 
 **Sign in with GitHub** (OAuth device flow) is the other option in Add Account. You copy a short
 code, approve it on github.com, and PullPing gets a token (scopes `repo` and `read:org`) without you
@@ -735,7 +735,7 @@ only through the toggle you turn on yourself.
 
 - **Polling, not push.** PullPing asks GitHub every 1 to 15 minutes (3 by default), so an event can arrive up to one interval late. Refresh now (⌘R) checks immediately, at most once every 10 seconds. It also checks after wake and when the network comes back.
 - **Focus and Do Not Disturb are not detected.** macOS offers no API for it, so panels appear even during a Focus. Turn off notifications in Settings → Notifications to silence PullPing.
-- **Fine-grained tokens and CI.** CI status may be incomplete with fine-grained tokens, and a check that a newer run cancelled and replaced may still count as failed; use a classic token when CI matters.
+- **Fine-grained tokens and CI.** CI status may be incomplete with fine-grained tokens, and without Actions: Read a check that a newer run cancelled and replaced may still count as failed; use a classic token when CI matters.
 - **Sign in with GitHub** tokens can be blocked by organizations that restrict OAuth apps until an owner approves PullPing. Personal access tokens always work.
 - **GitHub.com only.** GitHub Enterprise Server is not supported yet.
 - **Watched repositories.** At most 20 added ones and 20 Excluded Repositories. When the watched repositories hold more than 500 open issues, PullPing starts with the 500 newest and then follows every newer one; older ones are not listed. The same goes for pull requests. For discussions it is the 500 last updated.
