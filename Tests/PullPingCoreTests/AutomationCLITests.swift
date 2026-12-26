@@ -985,7 +985,7 @@ final class AutomationCLITests: XCTestCase {
     }
 
     func testSessionFindNeverLinksAMention() throws {
-        try transcript("only-listed", [#"{"type":"user","cwd":"/x","message":"gh pr list: octo-org/widgets#12 Widget cache"}"#], age: 60)
+        try transcript("only-listed", [#"{"type":"assistant","cwd":"/x","message":{"content":[{"type":"text","text":"I saw octo-org/widgets#12"}]}}"#], age: 60)
         let result = find(["--link"])
         XCTAssertEqual(result.status, 0)
         XCTAssertTrue(result.output.contains("(mention, 1 min ago, may be open)"), result.output)

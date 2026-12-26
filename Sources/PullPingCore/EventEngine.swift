@@ -184,6 +184,7 @@ public enum EventEngine {
         pr.autoMerge = s.autoMerge
         pr.updatedAt = s.updatedAt
         pr.closedAt = s.closedAt
+        pr.createdAt = s.createdAt ?? pr.createdAt
         // Ready to merge with no event of its own: mergeStateStatus was still UNKNOWN when CI passed or the approval came (GitHub
         // computes it lazily), or a blocking review went away. Not when this refresh's CI or approval event already says it
         // (one silenced by `ignoreBots` doesn't).

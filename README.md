@@ -480,12 +480,17 @@ The connection is small files in `~/Library/Application Support/PullPing/live/`,
 When a pull request has no linked session, PullPing can look for the local session that worked on it: turn on **Look
 for earlier sessions** under Handle with Agent (`pullping handler set --find-sessions on`; off by default, since it reads
 your agent history). It searches your Claude Code transcripts (`~/.claude/projects`, and `$CLAUDE_CONFIG_DIR` when
-PullPing has it) and Codex sessions (`~/.codex/sessions`), newest first, for the record Claude Code writes when a session
-creates the pull request, then for its URL or `owner/repo#12`, then for a session launched on its branch that names the
-repository. It reads at most the last 60 days, 1.5 GB or 10 seconds, only into memory; nothing is
+PullPing has it) and Codex sessions (`~/.codex/sessions`), newest first, for a session that worked on it. In this order: the record
+Claude Code writes when a session creates the pull request; PullPing gave the session the item, or it ran a command that
+acts on it (`gh pr review`, `gh pr checkout`, `pullping`, `git fetch origin pull/12/head`); your own prompt names it by its
+URL or `owner/repo#12`; it was launched on its branch and names the repository. Nothing written before the item was opened
+counts, and neither does text that only passed through: a file the session read, command output, a list. A session that only
+read the item (`gh pr view`) or wrote about it is a mention, and so is one that acted on it but was asked about more than 10
+items. It reads at most the last 60 days, 1.5 GB or 10 seconds, only into memory; nothing is
 written and nothing leaves your Mac. A found session turns the notification's Handle with Agent into **Resume Earlier**
-and **New Session**, and the menu gets **Resume Earlier Session** (its title and folder in the tooltip); **Find Earlier
-Session…** in the menu searches now, whatever the setting. Resuming links it (source `found`).
+and **New Session**, and the menu gets **Resume Earlier Session** (its title and folder in the tooltip). With only a mention,
+**New Session** is the button and the old session a second choice, by its name. **New Session** always starts a new one, and
+its prompt no longer sends the agent to look for an earlier session. **Find Earlier Session…** in the menu searches now, whatever the setting. Resuming links it (source `found`).
 
 Agents do the same from the shell. The default prompts tell a new session with no earlier context to run
 
@@ -494,8 +499,8 @@ pullping session find --pr <url> --link     # prints up to 3 sessions and their 
 pullping session resume --pr <url>          # Resume Session from the shell, then stop
 ```
 
-`session find` runs whatever the setting says and links only a session that created the pull request or worked on its
-branch (one that merely mentions it is printed, not linked). `session resume` has the button's gates and reaches the
+`session find` runs whatever the setting says and links only a session that worked on the item (one that
+merely mentions it is printed, not linked). `session resume` has the button's gates and reaches the
 session the way a run does ([Live connection](#live-connection)): it hands the event to an open session, resumes a closed
 one, or says why it can do neither. It refuses the calling session itself and a second hand-off on the same pull request
 within a minute. Recent Runs shows who handed off (`--by`, default the calling session).

@@ -157,7 +157,7 @@ extension Store {
 
     private func note(_ r: PendingDelivery, _ text: String, ok: Bool? = nil) {
         var a = automationFile.handler
-        (a.id, a.name) = (r.ruleID, r.ruleName)
+        (a.id, a.name, a.sessionID) = (r.ruleID, r.ruleName, r.conversation)  // Activity says "resume 1a2b…", not "new session"
         note(a, tracked.prs[r.prID] ?? r.pull, r.event?.kind, text, ok: ok)
     }
 

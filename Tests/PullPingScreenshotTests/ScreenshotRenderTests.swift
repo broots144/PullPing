@@ -757,7 +757,7 @@ final class ScreenshotRenderTests: XCTestCase {
                 try save("form-\(kind.rawValue)", FeedbackForm(model: model), NSSize(width: 500, height: 480))
             }
             let sent = FeedbackFormModel(app: app, kind: .bug)
-            sent.phase = .sent(42, URL(string: "https://github.com/roypadina/PullPing/issues/42")!)
+            sent.phase = .sent(42, URL(string: "https://github.com/octo-org/widgets/issues/42")!)
             try save("form-sent", FeedbackForm(model: sent), NSSize(width: 500, height: 220))
             let failed = FeedbackFormModel(app: app, kind: .bug)
             failed.title = "Crash on wake"; failed.details = "x"; failed.phase = .failed(.offline)

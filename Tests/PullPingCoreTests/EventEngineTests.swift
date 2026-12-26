@@ -23,6 +23,16 @@ final class EventEngineTests: XCTestCase {
         XCTAssertEqual(pr.roles, [])
     }
 
+    /// Session discovery needs it; a refresh that does not say keeps it.
+    func testKeepsWhenTheItemWasOpened() {
+        var s = snap()
+        s.createdAt = t0.addingTimeInterval(-7200)
+        let pr = tracked(s)
+        XCTAssertEqual(pr.createdAt, s.createdAt)
+        s.createdAt = nil
+        XCTAssertEqual(diff(pr, s).pr.createdAt, t0.addingTimeInterval(-7200))
+    }
+
     func testNewPRWithMeRequestedEmitsOneReviewRequested() {
         let (pr, events) = diff(nil, snap(requested: [me]), requestedSearch: true)
         XCTAssertEqual(loud(events).map(\.kind), [.reviewRequested])

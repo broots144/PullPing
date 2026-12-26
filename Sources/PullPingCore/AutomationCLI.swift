@@ -335,8 +335,10 @@ public enum AutomationCLI {
 
         find: which local session last worked on the pull request. Searches your Claude Code transcripts
         ($CLAUDE_CONFIG_DIR and ~/.claude: projects/) and Codex sessions (~/.codex/sessions) for, best first: the
-        record Claude writes when a session creates the pull request (pr-link), its URL or owner/repo#n (mention),
-        or a session launched on its branch that names the repository (branch). Newest first, the last 60 days
+        record Claude writes when a session creates the pull request (pr-link), one PullPing gave the item or that ran a
+        command acting on it (worked), a prompt that names its URL or owner/repo#n (asked), a session launched on its
+        branch that names the repository (branch), one that only read it or wrote about it (mention). What was written
+        before the item was opened does not count, nor do files, command output and lists. Newest first, the last 60 days
         (--days), at most 1.5 GB or 10 s of reading. Prints up to 3 with their transcript path; exit 1 when
         none. --exclude: your own session (default $CLAUDE_CODE_SESSION_ID). --link links the best one (not a mere
         mention) with source found. Reads only; nothing leaves your Mac. Runs whatever Look for earlier sessions says.
@@ -1569,11 +1571,12 @@ public enum AutomationCLI {
         let url = tracked?.url ?? pageURL(raw) ?? URL(string: "https://github.com/\(pr.repo)/\(pr.discussion == true ? "discussions" : "pull")/\(pr.number)")!
         let exclude = (values["exclude"] ?? env["CLAUDE_CODE_SESSION_ID"]).flatMap { $0.isEmpty ? nil : $0 }
         let started = Date()
-        let found = SessionFinder.find(url: url, repo: pr.repo, number: pr.number, headRef: tracked?.isPullRequest == true ? tracked?.headRef : nil, env: env,
+        let found = SessionFinder.find(url: url, repo: pr.repo, number: pr.number, headRef: tracked?.isPullRequest == true ? tracked?.headRef : nil,
+                                       created: tracked?.createdAt, env: env,
                                        exclude: exclude, days: days, now: now)
         let seconds = Date().timeIntervalSince(started)
-        // A plain mention may be a session that only listed the pull request: shown, never linked by itself.
-        let best = found.candidates.first.flatMap { $0.tier == "mention" ? nil : $0 }
+        // A session that only talked about it: shown, never linked by itself.
+        let best = found.candidates.first.flatMap { $0.isWeak ? nil : $0 }
         let made = link ? best?.link(pr: pr, now: now, by: PromptTemplate.clean(values["by"] ?? env["CLAUDE_CODE_SESSION_ID"] ?? "", max: 64)) : nil
         if let made { store.mutate { $0.setLink(made) } }
         let linked = made != nil, status: Int32 = found.candidates.isEmpty ? 1 : 0

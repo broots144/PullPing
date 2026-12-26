@@ -186,6 +186,8 @@ public struct TrackedPR: Identifiable, Codable, Sendable, Equatable {
     public var roles: Set<Role> = []
     public var updatedAt = Date.distantPast
     public var closedAt: Date?
+    /// When it was opened on GitHub (session discovery); nil until the first refresh after 0.15.1.
+    public var createdAt: Date?
     public var lastSeenAt = Date.distantPast  // timeline watermark
     public var seenEventIDs: [String] = []  // FIFO, cap 300
     public var events: [PREvent] = []  // newest last, cap 50

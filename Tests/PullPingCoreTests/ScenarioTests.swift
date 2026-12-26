@@ -104,5 +104,21 @@ final class ScenarioTests: XCTestCase {
                        ["[Ghostex] Resume Earlier Session (9f8e…, 2 hr. ago) | New Session",
                         "[Terminal] Resume Earlier Session (9f8e…, 2 hr. ago) | New Session",
                         "[Open Without Showing] Resume Earlier Session (9f8e…, 2 hr. ago) | New Session", "Find Earlier Session…"])
+        // One that only mentions the item: New Session first, then that one by its name.
+        XCTAssertEqual(titles(HandlerMenuModel.sections(targets: [ghostex], linked: nil, earlier: "“Widget cache” (9f8e…, 2 hr. ago)", weak: true)),
+                       ["New Session | Resume “Widget cache” (9f8e…, 2 hr. ago)",
+                        "[Open Without Showing] New Session | Resume “Widget cache” (9f8e…, 2 hr. ago)", "Find Earlier Session…"])
+    }
+
+    /// The defaults tell a new session to look for an earlier one and hand off: not after a click on New Session.
+    func testPromptForAClickOnNewSession() {
+        for prompt in [Automation.defaultHandlerPrompt, Automation.handlerPrompt14, Automation.handlerPrompt07, Automation.legacyHandlerPrompt] {
+            XCTAssertTrue(prompt.contains("session resume"))
+            let new = Automation.promptForNewSession(prompt)
+            XCTAssertFalse(new.contains("session find") || new.contains("session resume"), new)
+            XCTAssertEqual(new.split(separator: "\n").count, prompt.split(separator: "\n").count - 1)
+        }
+        XCTAssertEqual(Automation.promptForNewSession("Look at {pr_url}.\n{task}"), "Look at {pr_url}.\n{task}")
+        XCTAssertTrue(Automation.promptForNewSession("Try `pullping session resume --pr {pr_url}` first. {task}").hasPrefix("I chose a new session for this: do not look"))
     }
 }

@@ -12,8 +12,10 @@ public struct SessionCandidate: Codable, Equatable, Sendable {
     public var title: String
     /// The branch Claude was launched on; "" when unknown.
     public var branch: String
-    /// "pr-link" | "mention" | "branch", best first.
+    /// "pr-link" | "worked" | "asked" | "branch" | "mention", best first.
     public var tier: String
+    /// It only read or talked about the item: never resumed or linked but by a click that names it.
+    public var isWeak: Bool { tier == "mention" }
     /// The last activity: the transcript's last record timestamp, else its modification date.
     public var modifiedAt: Date
     /// The transcript changed less than `SessionFinder.openWithin` ago: likely open in a terminal.
@@ -28,19 +30,20 @@ public enum SessionFinder {
     public static let maxFiles = 5000, maxBytes = 1_500_000_000, maxSeconds = 10.0, openWithin: TimeInterval = 120
     /// Head branches too common to say anything about a session.
     static let commonBranches: Set<String> = ["main", "master", "dev", "develop", "HEAD"]
-    static let tiers = ["pr-link", "mention", "branch"]
+    static let tiers = ["pr-link", "worked", "asked", "branch", "mention"]
 
-    /// At most 3 candidates, best tier first, newest first within one. Tiers: A `"prUrl":"<url>"` (Claude's `pr-link` record),
-    /// B the URL or `owner/repo#n` (not followed by a digit), C `"gitBranch":"<headRef>"` plus the repository named in the file
-    /// (only for an uncommon branch). Stops at the first tier-A file, else after `days`, 1.5 GB, 10 s or `cap` files (`truncated`).
+    /// At most 3 candidates, best tier first, newest first within one. Tiers: `"prUrl":"<url>"` (Claude's `pr-link` record);
+    /// worked, asked: PullPing sent it the item or a command acted on it, a prompt names it (`SessionEvidence`); branch: `"gitBranch":"<headRef>"` plus the repository named
+    /// in the file (only for an uncommon branch); mention: it only read or talked about the item. What was written before the item was
+    /// `created` is not about it. Stops at the first pr-link file, else after `days`, 1.5 GB, 10 s or `cap` files (`truncated`).
     /// `exclude`: the caller's own session.
-    public static func find(url: URL, repo: String, number: Int, headRef: String?, env: [String: String], exclude: String?,
+    public static func find(url: URL, repo: String, number: Int, headRef: String?, created: Date? = nil, env: [String: String], exclude: String?,
                             days: Int = 60, now: Date, cap: Int = maxFiles) -> (candidates: [SessionCandidate], scanned: Int, truncated: Bool) {
         let started = Date()
         let link = Data(#""prUrl":"\#(url.absoluteString)""#.utf8)
         // `owner/repo#n` is the issue or pull request of that number: a discussion is only named by its address.
         let discussion = PRRef(repo: repo, number: number, page: url.absoluteString).discussion == true
-        let mentions = [Data(url.absoluteString.utf8)] + (discussion ? [] : [Data("\(repo)#\(number)".utf8)])
+        let evidence = SessionEvidence(url: url, repo: repo, number: number, discussion: discussion, created: created)
         let branch = headRef.flatMap { $0.isEmpty || commonBranches.contains($0) ? nil : Data(#""gitBranch":"\#($0)""#.utf8) }
         let names = [Data(repo.utf8), Data("/\(repo.split(separator: "/").last ?? "")".utf8)]
         var best: [String: SessionCandidate] = [:], scanned = 0, bytes = 0, truncated = false
@@ -54,19 +57,25 @@ public enum SessionFinder {
             let tier: String
             if file.agent == .claude && data.includes(link) {
                 tier = "pr-link"
-            } else if best["mention"] == nil, mentions.contains(where: { data.includes($0, notFollowedByDigit: true) }) {
-                tier = "mention"
-            } else if file.agent == .claude, best["branch"] == nil, let branch, data.includes(branch), names.contains(where: { data.includes($0) }) {
-                tier = "branch"
             } else {
-                continue
+                let level = best["worked"] != nil ? nil
+                    : evidence.level(in: data, agent: file.agent) { Date().timeIntervalSince(started) > maxSeconds }
+                if let level, level > .mention {
+                    tier = level == .asked ? "asked" : "worked"
+                } else if file.agent == .claude, best["branch"] == nil, let branch, data.includes(branch), names.contains(where: { data.includes($0) }) {
+                    tier = "branch"
+                } else if level == .mention {
+                    tier = "mention"
+                } else {
+                    continue
+                }
             }
             guard best[tier] == nil, var candidate = describe(file, data, now: now), candidate.sessionID != exclude else { continue }
             candidate.tier = tier
             best[tier] = candidate
             if tier == "pr-link" { break }
         }
-        return (tiers.compactMap { best[$0] }, scanned, truncated)
+        return (Array(tiers.compactMap { best[$0] }.prefix(3)), scanned, truncated)
     }
 
     /// Where a session's transcript is (Claude: `ClaudeSessions`; Codex: the rollout named with the id); nil when none is found.
@@ -108,7 +117,7 @@ public enum SessionFinder {
         defer { try? handle.close() }
         guard (try? handle.seek(toOffset: UInt64(max(0, size - 4096)))) != nil, let tail = try? handle.read(upToCount: 4096),
               let text = tail.jsonString(after: #""timestamp":""#, last: true) else { return nil }
-        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text)) ?? (try? Date.ISO8601FormatStyle().parse(text))
+        return Data.date(text)
     }
 
     static func codexFiles(env: [String: String]) -> [String] {
@@ -142,6 +151,9 @@ public enum SessionFinder {
 }
 
 extension SessionCandidate {
+    /// What a button that resumes it is called: "“Widget cache”", else "1a2b3c4d…".
+    public var shownName: String { title.isEmpty ? "\(sessionID.prefix(8))…" : "\u{201C}\(PromptTemplate.clean(title, max: 40))\u{201D}" }
+
     /// The link `find --link` and Resume Earlier write: in the launch folder, else the last one, whichever still exists
     /// (`LaunchPlanner.directory`: absolute, no `..`); nil when neither does.
     public func link(pr: PRRef, now: Date, by: String) -> SessionLink? {

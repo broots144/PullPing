@@ -88,6 +88,10 @@ extension Store {
             return AgentStep(state: .offer, title: "Resume Session", short: "Resume", help: "Resume the \(link.agent.title) session linked to this \(noun), in \(place)",
                              run: { [weak self] in self?.runHandler(prID: id, mode: .resume, event: nil) }, menu: menu)
         }
+        if let found = foundSession(for: pr), found.isWeak {  // that one is in the menu, by its name
+            return AgentStep(state: .offer, title: "New Session", short: "New", help: "Start a new \(handler.agent.title) session on this \(noun), in \(place)",
+                             run: { [weak self] in self?.runHandler(prID: id, mode: .new, event: nil) }, menu: menu)
+        }
         if let found = foundSession(for: pr) {
             return AgentStep(state: .offer, title: "Resume Earlier", short: "Resume", help: "Resume the \(found.agent.title) session found for this \(noun) (\(relativeAge(found.modifiedAt, now: now))), in \(place)",
                              run: { [weak self] in self?.resumeFound(found, prID: id, event: nil) }, menu: menu)

@@ -14,7 +14,7 @@ struct PanelAction {
     var quiet: (@MainActor () -> Void)? = nil
     /// Set: an icon-only chevron that pops this menu up (Handle with Agent's other choices); `title` is its label.
     var menu: (@MainActor () -> NSMenu)? = nil
-    /// A note's button symbol; nil = a gear (Open Settings).
+    /// A note's button symbol; nil = a gear (Open Settings). On a second run button: nil = a plus (New Session).
     var symbol: String? = nil
     /// false: a button that does not keep its pop-up open the way an offer to answer does.
     var keepsOpen = true
@@ -753,7 +753,7 @@ struct NotificationContent: View {
                 }
             }
             // The second (New Session) goes icon-only: the main one keeps its words beside Snooze ⌄.
-            actions.append(PDNoticeAction(action.title, symbol: index == 0 ? "play.fill" : "plus.circle", display: index == 0 ? .titleAndIcon : .icon,
+            actions.append(PDNoticeAction(action.title, symbol: index == 0 ? "play.fill" : action.symbol ?? "plus.circle", display: index == 0 ? .titleAndIcon : .icon,
                                           prominent: index == 0, tip: action.help ?? Self.runHelp(action.title),
                                           short: index == 0 ? action.title.components(separatedBy: " ").first : nil, inMenu: index > 0 && inMenu, run: answer(action.run)))
             // Open Without Showing, for the main run only: the same run, its session opened without bringing its app forward.

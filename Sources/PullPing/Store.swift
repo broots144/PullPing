@@ -271,7 +271,7 @@ final class Store {
     /// The activity log, oldest first, without pop-up usage lines; the file's copy, updated after each write.
     private(set) var activity: [ActivityEntry] = []
     /// Earlier sessions found per pull request (`SessionFinder`), misses too; kept 10 minutes.
-    private(set) var found: [String: (candidate: SessionCandidate?, scanned: Int, at: Date)] = [:]
+    var found: [String: (candidate: SessionCandidate?, scanned: Int, at: Date)] = [:]
 
     /// Where `settings` and `accounts` are saved, with the lock the `pullping` command takes too; nil when `!persist` (tests set one).
     @ObservationIgnored var prefs: Prefs?
@@ -1483,8 +1483,8 @@ final class Store {
         let previous = search, env = ProcessInfo.processInfo.environment
         search = Task.detached(priority: .utility) {
             await previous?.value
-            let result = SessionFinder.find(url: pr.url, repo: pr.repo, number: pr.number, headRef: pr.isPullRequest ? pr.headRef : nil, env: env,
-                                            exclude: nil, now: Date())
+            let result = SessionFinder.find(url: pr.url, repo: pr.repo, number: pr.number, headRef: pr.isPullRequest ? pr.headRef : nil,
+                                            created: pr.createdAt, env: env, exclude: nil, now: Date())
             await self.foundSession(prID, result.candidates.first, scanned: result.scanned, event: event, done: done)
         }
     }
@@ -1509,12 +1509,13 @@ final class Store {
                 return
             }
             let name = c.title.isEmpty ? "" : " — \u{201C}\(c.title)\u{201D}"
+            let resume = PanelAction(id: Automation.handlerResumeActionID, title: "Resume") { [weak self] in self?.resumeFound(c, prID: prID, event: nil) }
+            let new = PanelAction(id: Automation.handlerID, title: "New Session") { [weak self] in self?.runHandler(prID: prID, mode: .new, event: nil) }
             NotificationPanels.shared.show(
-                note: "Found \(c.agent.rawValue) \(c.sessionID.prefix(8))… \(relativeAge(c.modifiedAt, now: Date()))\(name) in \((c.launchDir as NSString).abbreviatingWithTildeInPath)"
+                note: (c.isWeak ? "Only mentioned in " : "Found ") + "\(c.agent.rawValue) \(c.sessionID.prefix(8))… \(relativeAge(c.modifiedAt, now: Date()))\(name) in \((c.launchDir as NSString).abbreviatingWithTildeInPath)"
                     + (c.mayBeOpen ? ". It may be open in another terminal." : ""),
                 title: title, id: Automation.handlerID,
-                actions: [PanelAction(id: Automation.handlerResumeActionID, title: "Resume") { [weak self] in self?.resumeFound(c, prID: prID, event: nil) },
-                          PanelAction(id: Automation.handlerID, title: "New Session") { [weak self] in self?.runHandler(prID: prID, mode: .new, event: nil) }])
+                actions: c.isWeak ? [new, resume] : [resume, new])
         }
     }
 
@@ -1550,13 +1551,19 @@ final class Store {
         // Each button's run, and its Open Without Showing twin (nil when the default target is a custom command).
         let quiet = OpenFocus.supported(automationFile.defaultTarget.launcher)
         let main = agentStep(pr).flatMap { $0.state == .offer ? $0.help : nil }
-        func action(_ actionID: UUID, _ title: String, _ start: @escaping @MainActor (Store, OpenFocus) -> Void) -> PanelAction {
+        func action(_ actionID: UUID, _ title: String, help: String? = nil, _ start: @escaping @MainActor (Store, OpenFocus) -> Void) -> PanelAction {
             let run: @MainActor () -> Void = { [weak self] in if let self { start(self, .show) } }
             let hidden: @MainActor () -> Void = { [weak self] in if let self { start(self, .keep) } }
             return PanelAction(id: actionID, title: title, run: run, quiet: quiet ? hidden : nil,
-                               help: title == "New Session" ? "Start a new \(handler.agent.title) session instead, in \(automationFile.defaultTarget.name)" : main)
+                               help: help != nil ? help : title == "New Session" ? "Start a new \(handler.agent.title) session instead, in \(automationFile.defaultTarget.name)" : main)
         }
         guard linked else {
+            if let found = foundSession(for: pr), found.isWeak {
+                let resume = PanelAction(id: Automation.handlerResumeActionID, title: "Resume \(found.shownName)",
+                                         run: { [weak self] in self?.resumeFound(found, prID: id, event: event, scenario: scenario) }, symbol: "clock.arrow.circlepath",
+                                         help: "Resume \(found.shownName) (\(relativeAge(found.modifiedAt, now: now))), in \(automationFile.defaultTarget.name): it only mentions this one")
+                return [action(Automation.handlerID, "New Session", help: main) { $0.runHandler(prID: id, mode: .new, event: event, scenario: scenario, focus: $1) }, resume] + more
+            }
             if let found = foundSession(for: pr) {
                 return [action(Automation.handlerResumeActionID, "Resume Earlier") { $0.resumeFound(found, prID: id, event: event, scenario: scenario, focus: $1) },
                         action(Automation.handlerID, "New Session") { $0.runHandler(prID: id, mode: .new, event: event, scenario: scenario, focus: $1) }] + more
@@ -1571,8 +1578,12 @@ final class Store {
     /// Handle with Agent's choices for a pull request, by target (`HandlerMenuModel`).
     /// Then In Background, with Background Runs on.
     func handlerSections(_ pr: TrackedPR) -> [HandlerMenuSection] {
-        (handlerShown(for: pr) ? HandlerMenuModel.sections(targets: automationFile.targets, linked: link(for: pr)?.sessionID,
-                                                  earlier: foundSession(for: pr).map { "\($0.sessionID.prefix(4))…, \(relativeAge($0.modifiedAt, now: now))" }) : [])
+        let found = foundSession(for: pr), weak = found?.isWeak == true
+        let earlier = found.map { c in
+            let which = "\(c.sessionID.prefix(4))…, \(relativeAge(c.modifiedAt, now: now))"
+            return weak && !c.title.isEmpty ? "\(c.shownName) (\(which))" : which
+        }
+        return (handlerShown(for: pr) ? HandlerMenuModel.sections(targets: automationFile.targets, linked: link(for: pr)?.sessionID, earlier: earlier, weak: weak) : [])
             + (backgroundOn ? HandlerMenuModel.background(actions: BackgroundAction.allCases.filter { BackgroundQueue.eligible($0, pr: pr) == nil },
                                                           running: backgroundRun(for: pr).flatMap { $0.status?.isActive == true ? $0.background : nil },
                                                           discussion: pr.isDiscussion) : [])
@@ -1619,6 +1630,7 @@ final class Store {
         if let reason = handler.refusal(on: pr) { return runFailed("Handle with Agent didn't run", reason, id: Automation.handlerID, prID: prID) }
         let resume = mode == .resume || (mode == .handle && file.link(for: pr.ref) != nil)
         handler.sessionID = resume ? Automation.linkedSession : nil
+        if mode == .new { handler.prompt = Automation.promptForNewSession(handler.prompt) }
         launch(handler, pr: pr, login: account.login, event: event, eventID: "manual:\(t.ISO8601Format())", key: "handler|\(prID)", file: file, at: t,
                target: target, prompt: prompt || !resume, scenario: scenario, focus: focus)
     }
@@ -1739,8 +1751,8 @@ final class Store {
             if let relinked { automationStore.mutate { $0.setLink(relinked) } }
             let newID = LaunchPlanner.newSessionID(for: a)
             newSession = newID
-            // Where the pull request's code is: its linked session's folder, else a found session's (`RepoLocator` hints).
-            let candidate = found[pr.id]?.candidate
+            // Where the pull request's code is: its linked session's folder, else that of a found session that worked on it (`RepoLocator` hints).
+            let candidate = found[pr.id]?.candidate.flatMap { $0.isWeak ? nil : $0 }
             let hints = [file.link(for: pr.ref)?.cwd, candidate?.workDir, candidate?.launchDir].compactMap { $0 }
             var plan = try LaunchPlanner.plan(a, pr: pr, event: event, account: login, runID: UUID().uuidString,
                                               runsDir: AgentLauncher.runsDir, home: NSHomeDirectory(), newSessionID: newID,

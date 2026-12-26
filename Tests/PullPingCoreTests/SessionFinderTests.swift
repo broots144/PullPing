@@ -39,9 +39,9 @@ final class SessionFinderTests: XCTestCase {
 
     let prLink = #"{"type":"pr-link","sessionId":"x","prNumber":12,"prUrl":"https://github.com/octo-org/widgets/pull/12","prRepository":"octo-org/widgets"}"#
 
-    func find(headRef: String? = nil, exclude: String? = nil, days: Int = 60, env extra: [String: String] = [:],
+    func find(headRef: String? = nil, created: Date? = nil, exclude: String? = nil, days: Int = 60, env extra: [String: String] = [:],
               cap: Int = SessionFinder.maxFiles) -> (candidates: [SessionCandidate], scanned: Int, truncated: Bool) {
-        SessionFinder.find(url: url, repo: "octo-org/widgets", number: 12, headRef: headRef, env: env.merging(extra) { $1 }, exclude: exclude, days: days,
+        SessionFinder.find(url: url, repo: "octo-org/widgets", number: 12, headRef: headRef, created: created, env: env.merging(extra) { $1 }, exclude: exclude, days: days,
                            now: t0, cap: cap)
     }
 
@@ -51,8 +51,8 @@ final class SessionFinderTests: XCTestCase {
         try claude("bbbb-mention", [line(cwd: "/a", text: "see https://github.com/octo-org/widgets/pull/12 please")], age: 60)
         try claude("cccc-older-mention", [line(cwd: "/b", text: "octo-org/widgets#12.")], age: 600)
         let result = find()
-        XCTAssertEqual(result.candidates.map(\.sessionID), ["aaaa-link", "bbbb-mention"])  // pr-link first; the newest mention
-        XCTAssertEqual(result.candidates.map(\.tier), ["pr-link", "mention"])
+        XCTAssertEqual(result.candidates.map(\.sessionID), ["aaaa-link", "bbbb-mention"])  // pr-link first; the newest prompt
+        XCTAssertEqual(result.candidates.map(\.tier), ["pr-link", "asked"])
         let best = try XCTUnwrap(result.candidates.first)
         XCTAssertEqual([best.launchDir, best.workDir, best.title, best.branch], ["/Users/alice/Code", "/Users/alice/Code/widgets-wt", "Widget cache", "HEAD"])
         XCTAssertEqual(best.agent, .claude)
@@ -125,14 +125,138 @@ final class SessionFinderTests: XCTestCase {
         try codex("0199aaaa-0000-7000-8000-000000000001", [
             #"{"timestamp":"2027-01-15T10:00:00Z","type":"session_meta","payload":{"id":"0199aaaa-0000-7000-8000-000000000001","cwd":"/Users/alice/Code/widgets","originator":"codex_cli_rs"}}"#,
             #"{"type":"turn_context","payload":{"cwd":"/Users/alice/Code/widgets-wt"}}"#,
-            #"{"type":"response_item","payload":{"content":"fix octo-org/widgets#12 now"}}"#], age: 30)
+            #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fix octo-org/widgets#12 now"}]}}"#], age: 30)
         let found = try XCTUnwrap(find().candidates.first)
         XCTAssertEqual(found.agent, .codex)
         XCTAssertEqual([found.sessionID, found.launchDir, found.workDir, found.title, found.branch, found.tier],
-                       ["0199aaaa-0000-7000-8000-000000000001", "/Users/alice/Code/widgets", "/Users/alice/Code/widgets-wt", "", "", "mention"])
+                       ["0199aaaa-0000-7000-8000-000000000001", "/Users/alice/Code/widgets", "/Users/alice/Code/widgets-wt", "", "", "asked"])
         XCTAssertTrue(found.mayBeOpen)
         XCTAssertEqual(SessionFinder.transcript(agent: .codex, sessionID: found.sessionID, env: env), found.transcript)
         XCTAssertTrue(find(exclude: found.sessionID).candidates.isEmpty)
+    }
+
+    // MARK: What counts as work on the item
+
+    private static func json(_ object: Any) -> String { String(decoding: try! JSONSerialization.data(withJSONObject: object, options: .withoutEscapingSlashes), as: UTF8.self) }
+    private func stamp(_ age: TimeInterval) -> String { Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(t0.addingTimeInterval(-age)) }
+    private func prompt(_ text: String, age: TimeInterval = 100, _ more: [String: Any] = [:]) -> String {
+        Self.json(["type": "user", "cwd": "/x/widgets", "timestamp": stamp(age), "message": ["role": "user", "content": text]].merging(more) { $1 })
+    }
+    private func ran(_ command: String, cwd: String = "/x/widgets", age: TimeInterval = 100) -> String {
+        Self.json(["type": "assistant", "cwd": cwd, "timestamp": stamp(age),
+                   "message": ["role": "assistant", "content": [["type": "tool_use", "name": "Bash", "input": ["command": command]]]]])
+    }
+    private func output(_ text: String, age: TimeInterval = 100) -> String {
+        Self.json(["type": "user", "cwd": "/x/widgets", "timestamp": stamp(age), "toolUseResult": ["stdout": text],
+                   "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "t", "content": text]]]])
+    }
+    private func said(_ text: String, age: TimeInterval = 100) -> String {
+        Self.json(["type": "assistant", "cwd": "/x/widgets", "timestamp": stamp(age), "message": ["role": "assistant", "content": [["type": "text", "text": text]]]])
+    }
+    private var tiers: [String] { find().candidates.map { "\($0.sessionID) \($0.tier)" } }
+
+    /// A brand-new item was handed to a session that had read a file with its address in it, before it existed.
+    func testNothingWrittenBeforeTheItemExistedCounts() throws {
+        let opened = t0.addingTimeInterval(-600)
+        try claude("before", [prompt("see \(url)", age: 900), ran("gh pr comment \(url) --body x", age: 800), said("Look at \(url)", age: 700)], age: 60)
+        XCTAssertEqual(tiers, ["before worked"])
+        XCTAssertTrue(find(created: opened).candidates.isEmpty)
+        try claude("no-time", [line(cwd: "/a", text: "octo-org/widgets#12")], age: 50)  // when it was written is unknown
+        XCTAssertTrue(find(created: opened).candidates.isEmpty)
+        try claude("after", [prompt("see \(url)", age: 500)], age: 400)
+        XCTAssertEqual(find(created: opened).candidates.map(\.sessionID), ["after"])
+    }
+
+    func testTextThatPassedThroughDoesNotCount() throws {
+        try claude("read-a-file", [prompt("Build the design system"), output("let sent = URL(string: \"\(url)\")")], age: 10)
+        try claude("listed", [ran("gh pr list --repo octo-org/widgets"), output("octo-org/widgets#12 Widget cache"), ran("gh search prs \(url)"),
+                              said("Open: octo-org/widgets#12, octo-org/widgets#13, octo-org/widgets#14, octo-org/widgets#15")], age: 20)
+        try claude("wrote-a-file", [ran("cat > links.md <<'EOF'\ngh pr comment \(url)\nEOF"), ran("grep -r '\(url)' ."), ran("echo \"run gh pr merge \(url)\"")], age: 30)
+        try claude("looked-it-up", [ran("pullping session find --pr \(url) --link"), ran("pullping activity --pr \(url)")], age: 40)
+        try claude("told", [prompt("octo-org/widgets#12", ["isMeta": true]), prompt("octo-org/widgets#12", ["isCompactSummary": true]),
+                            prompt("<cross-session-message from=\"x\">octo-org/widgets#12</cross-session-message>"), prompt("<task-notification>octo-org/widgets#12</task-notification>"),
+                            prompt("PullPing (Review requested): comment by @bob on https://github.com/octo-org/widgets/pull/9\nRelated: \(url)")], age: 50)
+        try codex("0199aaaa-0000-7000-8000-000000000002", [
+            #"{"type":"session_meta","payload":{"id":"0199aaaa-0000-7000-8000-000000000002","cwd":"/x"}}"#,
+            Self.json(["type": "response_item", "payload": ["type": "function_call_output", "output": "\(url)"]]),
+            Self.json(["type": "response_item", "payload": ["type": "message", "role": "user", "content": [["type": "input_text", "text": "# AGENTS.md instructions\n\(url)"]]]])], age: 60)
+        XCTAssertEqual(tiers, [])
+        XCTAssertEqual(find().scanned, 6)
+    }
+
+    func testRealWorkIsFound() throws {
+        for (name, lines) in [
+            ("prompt", [prompt("Please fix \(url) today")]),
+            ("typed-while-busy", [Self.json(["type": "attachment", "timestamp": stamp(9), "attachment": ["type": "queued_command", "prompt": "also octo-org/widgets#12"]])]),
+        ] {
+            try claude(name, [output("nothing")] + lines, age: 60)
+            XCTAssertEqual(tiers, ["\(name) asked"])
+            try FileManager.default.removeItem(at: dir.appendingPathComponent(".claude"))
+        }
+        for (name, line) in [
+            ("pullping", prompt("PullPing (Changes requested): Changes requested by @bob on \(url) (octo-org/widgets #12, issue: false).\nWork.")),
+            ("stack", prompt("PullPing (stack): this one run covers 2 pull requests.\n- https://github.com/octo-org/widgets/pull/11\n- \(url) (head abc)\n\nPullPing automation")),
+            ("live", prompt("<task-notification>\n<event>PullPing: Comment on \(url)</event>\n</task-notification>")),
+            ("command", ran("cd /x && gh pr review 12 --approve")),
+        ] {
+            try claude(name, [line], age: 60)
+            XCTAssertEqual(tiers, ["\(name) worked"])
+            try FileManager.default.removeItem(at: dir.appendingPathComponent(".claude"))
+        }
+    }
+
+    /// Newest first, but the session that acted beats a newer one that was asked, and that one a newer one that only read it.
+    func testBetterEvidenceBeatsNewer() throws {
+        try claude("reader", [ran("gh pr view 12 --comments")], age: 10)
+        XCTAssertEqual(tiers, ["reader mention"])
+        XCTAssertEqual(find().candidates.first?.isWeak, true)
+        try claude("asked", [prompt("have a look at \(url)")], age: 20)
+        try claude("worker", [ran("gh pr checkout 12")], age: 30)
+        XCTAssertEqual(tiers, ["worker worked", "asked asked", "reader mention"])
+        XCTAssertEqual(find().candidates.map(\.isWeak), [false, false, true])
+    }
+
+    /// A session that hands out work is asked about everything: it is not the one that worked on this, unless PullPing gave it the item.
+    func testASessionAskedAboutManyItemsIsWeakAtMost() throws {
+        let many = (20...30).map { prompt("start on https://github.com/octo-org/widgets/pull/\($0)") }
+        try claude("hub", many + [prompt("and \(url)")], age: 10)
+        XCTAssertEqual(tiers, [])
+        try claude("hub", many + [ran("gh pr comment 12 --body ok")], age: 10)
+        XCTAssertEqual(tiers, ["hub mention"])
+        try claude("hub", many + [prompt("PullPing (Comment): Comment by @bob on \(url) (octo-org/widgets #12, issue: false).")], age: 10)
+        XCTAssertEqual(tiers, ["hub worked"])
+        try claude("hub", many.dropLast(2) + [prompt("and \(url)")], age: 10)
+        XCTAssertEqual(tiers, ["hub asked"])
+    }
+
+    func testCommands() {
+        let item = SessionEvidence(url: url, repo: "octo-org/widgets", number: 12, discussion: false, created: nil)
+        func level(_ command: String, _ cwd: String = "/x/gadgets") -> SessionEvidence.Level? { item.runs(command, cwd: cwd) }
+        for command in ["gh pr review \(url) --approve", "gh pr merge 12 --repo octo-org/widgets --squash", "GH_REPO=x env -u GITHUB_TOKEN GH_TOKEN=\"$(gh auth token -u bob)\" command gh pr comment 12 -R octo-org/widgets --body \"see it\"",
+                        "cd ~/Code/widgets && gh pr checkout 12", "gh issue close 12 --repo=octo-org/widgets", "gh api repos/octo-org/widgets/pulls/12/comments -f body=x", "gh api -X PATCH repos/octo-org/widgets/issues/12",
+                        "cd widgets; git fetch origin pull/12/head", "/opt/homebrew/bin/pullping hook add --pr octo-org/widgets#12"] {
+            XCTAssertEqual(level(command), .worked, command)
+        }
+        for command in ["gh pr view 12 -R octo-org/widgets --json title", "gh pr diff \(url)/files", "gh api repos/octo-org/widgets/pulls/12", "gh api --method GET repos/octo-org/widgets/issues/12/comments -f per_page=5"] {
+            XCTAssertEqual(level(command), .mention, command)
+        }
+        for command in ["gh pr merge 12", "gh pr merge 12 -R octo-org/gadgets", "gh pr merge 120 -R octo-org/widgets", "gh pr list -R octo-org/widgets -L 12", "gh api repos/octo-org/widgets/pulls/123 -f a=b",
+                        "git grep \(url)", "cat \(url)", "echo gh pr merge \(url)", "gh pr comment 9 -R octo-org/widgets --body \"like \(url) did\"", "gh pr create --title \"for 12\""] {
+            XCTAssertNil(level(command), command)
+        }
+        XCTAssertEqual(level("gh pr merge 12", "/Users/alice/Code/widgets"), .worked)  // the folder is the repository's
+    }
+
+    func testCodexCommands() throws {
+        let meta = #"{"type":"session_meta","payload":{"id":"0199aaaa-0000-7000-8000-000000000003","cwd":"/x/widgets"}}"#
+        for record: [String: Any] in [
+            ["type": "response_item", "payload": ["type": "function_call", "name": "exec_command", "arguments": Self.json(["cmd": "gh pr merge 12", "workdir": "/x/widgets"])]],
+            ["type": "response_item", "payload": ["type": "function_call", "name": "shell", "arguments": Self.json(["command": ["bash", "-lc", "gh pr merge \(url)"]])]],
+            ["type": "event_msg", "payload": ["type": "item_completed", "item": ["type": "CommandExecution", "command": ["/bin/zsh", "-lc", "gh pr merge 12"], "cwd": "/x/widgets"]]],
+        ] {
+            try codex("0199aaaa-0000-7000-8000-000000000003", [meta, Self.json(record)], age: 30)
+            XCTAssertEqual(find().candidates.map(\.tier), ["worked"], "\(record)")
+        }
     }
 
     func testOneProjectsFolderScannedOnce() throws {

@@ -779,7 +779,7 @@ struct PRDetailView: View {
             } else if store.handlerShown(for: pr), store.automationFile.findSessions, let found = store.foundSession(for: pr) {
                 Section("Agent Session") {
                     HStack {
-                        Text(verbatim: "Earlier session: \(found.agent.rawValue) \(found.sessionID.prefix(8))…, \(relativeAge(found.modifiedAt, now: store.now))")
+                        Text(verbatim: "\(found.isWeak ? "Mentioned in" : "Earlier session:") \(found.agent.rawValue) \(found.shownName), \(relativeAge(found.modifiedAt, now: store.now))")
                             .lineLimit(2).help(Self.help(found))
                         Spacer(minLength: 8)
                         Button("Resume") { store.resumeFound(found, prID: pr.id, event: nil) }.help("Resume this \(found.agent.title) session, in \(store.automationFile.defaultTarget.name)")
@@ -826,7 +826,7 @@ struct PRDetailView: View {
     /// A found session's tooltip: its title, where it started, whether it may be open.
     static func help(_ found: SessionCandidate) -> String {
         ([found.title.isEmpty ? nil : "\u{201C}\(found.title)\u{201D}", "Launched in \((found.launchDir as NSString).abbreviatingWithTildeInPath)",
-          "Found by \(found.tier)", found.mayBeOpen ? "May be open in another terminal" : nil] as [String?]).compactMap { $0 }.joined(separator: " · ")
+          found.isWeak ? "It only mentions this one" : "Found by \(found.tier)", found.mayBeOpen ? "May be open in another terminal" : nil] as [String?]).compactMap { $0 }.joined(separator: " · ")
     }
 
     private var header: some View {

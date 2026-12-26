@@ -24,10 +24,11 @@ public struct HandlerMenuSection: Equatable, Sendable {
 
 /// What the panel's chevron, the row's Handle with Agent ▸ submenu, the detail toolbar and the Pull Request menu list.
 public enum HandlerMenuModel {
-    /// `linked`: the pull request's linked session id; `earlier`: a found session's "1a2b…, 2 hr. ago" (no link only).
+    /// `linked`: the pull request's linked session id; `earlier`: a found session's "1a2b…, 2 hr. ago" (no link only). `weak`: it only
+    /// talked about the item, so New Session comes first and `earlier` starts with its name.
     /// The default target comes first, as in `targets`; then "Open Without Showing": the default target's choices again, opening
     /// the session without bringing its app forward (none when the default is a custom command).
-    public static func sections(targets: [LaunchTarget], linked: String?, earlier: String?) -> [HandlerMenuSection] {
+    public static func sections(targets: [LaunchTarget], linked: String?, earlier: String?, weak: Bool = false) -> [HandlerMenuSection] {
         let several = targets.count > 1
         let find = HandlerMenuSection(title: nil, items: [HandlerMenuItem(title: "Find Earlier Session…", choice: .findEarlier)])
         func quiet(_ items: (String) -> [HandlerMenuItem]) -> [HandlerMenuSection] {
@@ -46,7 +47,9 @@ public enum HandlerMenuModel {
         }
         if let earlier {
             func items(_ id: String) -> [HandlerMenuItem] {
-                [HandlerMenuItem(title: "Resume Earlier Session (\(earlier))", choice: .resumeEarlier(target: id)), HandlerMenuItem(title: "New Session", choice: .new(target: id))]
+                let resume = HandlerMenuItem(title: weak ? "Resume \(earlier)" : "Resume Earlier Session (\(earlier))", choice: .resumeEarlier(target: id))
+                let new = HandlerMenuItem(title: "New Session", choice: .new(target: id))
+                return weak ? [new, resume] : [resume, new]
             }
             return targets.map { t in HandlerMenuSection(title: several ? t.name : nil, items: items(t.id)) } + quiet(items) + [find]
         }
