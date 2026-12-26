@@ -437,8 +437,14 @@ final class Store {
                                  counting: settings.badgeReasons, now: now)
     }
 
-    /// Items new in any enabled account: the menu-bar dot and its "N new".
-    var newCount: Int { signals(.all).values.reduce(0) { $0 + $1.new } }
+    /// Items new in any enabled account: the menu-bar dot and its "N new". Not a pull request that is only on the watch list (in a
+    /// busy repository the dot would always be on), unless a reminder I set on it is due.
+    var newCount: Int {
+        let enabled = enabledIDs
+        return tracked.prs.values.filter {
+            enabled.contains($0.accountID) && Attention.isNew($0, now: now) && (!$0.isListOnly || Attention.reminderDue($0))
+        }.count
+    }
     /// Settings > Menu Bar: the menu-bar dot is on, and the count isn't All unread (that number already counts unread).
     var menuBarDot: Bool { settings.menuBarDot && settings.badgeMode != .allUnread }
 

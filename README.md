@@ -213,8 +213,8 @@ or off. To include your own repositories, add `yourlogin/*`.
 
 - When someone else opens one, you get a banner; a bot's is only listed. **Settings → Notifications → Updates → New pull
   requests** turns the banner off. What was open before you turned it on is listed quietly.
-- One you have no part in stays under **Watching**, never in Needs Me. Its comments and pushes show as a dot and in
-  Activity. No rule, background review, Handle with Agent offer or stack handling starts from it by itself; you can still
+- One you have no part in stays under **Watching**, never in Needs Me. What is new on it shows as a
+  dot in the lists and in Activity, but does not light the menu-bar dot. No rule, background review, Handle with Agent offer or stack handling starts from it by itself; you can still
   run one from its menu, and a hook for that pull request works.
 - Once it involves you (a review request, a mention, your comment), it is like any other pull request.
 - One you have no part in is read again only when it changes on GitHub. CI that finishes is no such change, so its CI status can be

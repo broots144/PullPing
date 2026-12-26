@@ -71,6 +71,27 @@ final class AgentStepTests: XCTestCase {
         XCTAssertEqual(store.agentStep(pr)?.title, "Handle with Agent")
     }
 
+    /// News on a pull request that is only on the watch list stays in the lists; one I have a part in, a watched discussion and a due reminder light the dot.
+    func test_aListOnlyPullRequestDoesNotLightTheMenuBarDot() throws {
+        let store = Fixtures.agentStore()
+        var pr = try XCTUnwrap(store.tracked.prs["PR_3"])
+        func news(_ kind: EventKind) -> PREvent {
+            PREvent(id: "x-\(kind)", prID: "PR_3", kind: kind, actor: "carol", at: store.now.addingTimeInterval(-60), summary: "", url: pr.url, isOwn: false)
+        }
+        func count(_ kind: EventKind = .comment, _ change: (inout TrackedPR) -> Void = { _ in }) -> (dot: Int, lists: Int) {
+            (pr.foundByList, pr.roles, pr.myReview, pr.isDiscussion, pr.lastReadAt) = (true, [], nil, false, nil)
+            pr.events = [news(kind)]
+            change(&pr)
+            store.mutate { $0.prs = ["PR_3": pr] }
+            return (store.newCount, store.signals(.all).values.reduce(0) { $0 + $1.new })
+        }
+        XCTAssertTrue(count() == (0, 1))
+        XCTAssertTrue(count(.pullOpened) == (0, 1))
+        XCTAssertTrue(count { $0.roles = [.commenter] } == (1, 1))
+        XCTAssertTrue(count { $0.isDiscussion = true } == (1, 1))
+        XCTAssertTrue(count(.reminder) == (1, 1))
+    }
+
     /// The pill says it already, as for a new issue.
     func test_aNewPullRequestIsSaidOnce() throws {
         var pr = try XCTUnwrap(Fixtures.agentStore().tracked.prs["PR_3"])
