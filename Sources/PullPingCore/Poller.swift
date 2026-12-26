@@ -184,7 +184,7 @@ public actor Poller {
         guard result.status == .badToken, let refresh = refreshToken(account), !refresh.isEmpty else { return result }
         let tokens: OAuthTokens
         do {
-            tokens = try await DeviceFlow.refresh(refresh, transport: transport)
+            tokens = try await DeviceFlow.refresh(refresh, clientID: account.clientID ?? GitHubOAuth.clientID, transport: transport)
         } catch DeviceFlowError.badRefreshToken {
             // GitHub rejected it for good: forget it so it is not re-sent every poll. The account stays "Token rejected".
             _ = await saveTokens(account, OAuthTokens(access: token, refresh: ""))

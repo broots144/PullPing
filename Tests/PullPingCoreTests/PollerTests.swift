@@ -275,6 +275,18 @@ final class PollerTests: XCTestCase {
         XCTAssertEqual(fake.requests.last?.value(forHTTPHeaderField: "Authorization"), "bearer gho_new")
     }
 
+    /// Only the GitHub app an account signed in through can renew its tokens; accounts from before that was stored used today's.
+    func testRenewalUsesTheAccountsClient() async throws {
+        seed()
+        for (clientID, expected) in [("client-2", "client-2"), (nil, GitHubOAuth.clientID)] {
+            let fake = expiringTransport(#"{"access_token":"gho_new","refresh_token":"ghr_new"}"#)
+            let result = await expiringPoller(fake, saved: Saved()).poll(account: Account(login: "dana", authKind: .oauth, clientID: clientID))
+            XCTAssertEqual(result?.status, .ok)
+            let form = try XCTUnwrap(fake.requests.first { $0.url?.host == "github.com" }?.httpBody)
+            XCTAssertTrue(String(decoding: form, as: UTF8.self).contains("client_id=\(expected)&"))
+        }
+    }
+
     /// Any other GitHub error: keep the refresh token, stay "Token rejected".
     func testFailedRefreshKeepsBadToken() async throws {
         seed()
