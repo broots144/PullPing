@@ -48,7 +48,7 @@ enum GuideApp {
                   title: "Choose how notifications look",
                   text: "Every notification is an Island: a card with the repository, branch, what was said and the checks. Two or more at once share one card. Pick Hairline or Capsule per case in Settings › Pop-ups.",
                   picture: "The default styles, each with the cases it covers, next to Settings › Pop-ups with a style and a Preview button per case and Updates in a group set to Click to expand.", art: .popupLadder),
-        GuidePage(tour: "window", introduced: "0.8.0",
+        GuidePage(tour: "window", introduced: "0.8.0", updated: "NEXT", changed: "Track Pull Requests in Settings › Repositories lists every one in Other Repositories.",
                   title: "Every list in one window",
                   text: "Open Window at the bottom of the panel shows Needs Me, My Pull Requests, Reviews, Issues, Watching and Closed, for all accounts and for each one. Activity lists everything PullPing saw and did.",
                   picture: "The Pull Requests window: the sidebar's lists and two pull requests in Needs Me.", art: .window),

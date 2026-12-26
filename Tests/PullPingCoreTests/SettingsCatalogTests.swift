@@ -38,7 +38,7 @@ class SettingsCase: XCTestCase {
     /// A valid value for every key that is not its default. A new setting needs one here.
     var samples: [String: String] {
         ["trackIssues": "false", "watchOwnedIssues": "false", "watchedIssueRepos": "octo-org/widgets,octo-org/*", "excludedIssueRepos": "octo-org/legacy",
-         "trackDiscussions": "true", "countBotIssues": "true", "notificationsEnabled": "false", "pausedUntil": t0.ISO8601Format(), "autoHideSeconds": "12", "playSound": "false",
+         "trackDiscussions": "true", "trackPullRequests": "true", "countBotIssues": "true", "notificationsEnabled": "false", "pausedUntil": t0.ISO8601Format(), "autoHideSeconds": "12", "playSound": "false",
          "needStyles": #"{"mentioned":"off"}"#, "updateKinds": "merged,closed", "updateKindsByRepo": #"{"octo-org/widgets":["merged"],"octo-org/*":[]}"#,
          "ignoreBots": "true", "reminderMinutes": "0", "alertStyles": #"{"review":"capsule"}"#, "groupRows": "alwaysExpanded", "app.menuBarIcon": "false",
          "badgeMode": "allUnread", "badgeReasons": "to review", "menuBarDot": "false", "ntfyServer": "https://ntfy.example.org", "ntfyTopic": "team-prs",
@@ -132,7 +132,7 @@ final class SettingsCatalogTests: SettingsCase {
         refused("set", "pollIntervalMinutes", "4", says: "must be one of 1, 2, 3, 5, 10, 15")
         refused("set", "background.dailyCap", "101", says: "must be 1 to 100, got 101")
         refused("set", "badgeMode", "some", says: "must be one of needsMe, allUnread, off")
-        refused("set", "updateKinds", "merged,mentioned", says: "unknown value mentioned; allowed: discussionOpened, comment")
+        refused("set", "updateKinds", "merged,mentioned", says: "unknown value mentioned; allowed: discussionOpened, pullOpened, comment")
         refused("set", "updateKinds", "[1]", says: "expected a list of text")
         refused("set", "updateKinds", "--add", "merge", says: "unknown value merge")
         refused("set", "updateKinds", "--remove", "merge", says: "unknown value merge")

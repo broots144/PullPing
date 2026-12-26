@@ -115,6 +115,7 @@ Not covered by any test today: everything in `AgentLauncher` (line 9), `Store.ru
 | `RemindersTests.testNoReminderWhileTheAuthorOwesAnAnswer`, `testAReviewOfTheHeadSlowsRemindersToOneADay` | no reminders on the author's turn; one a day after an automatic review |
 | `GitHubClientTests.testPermissionWarningAcrossRequests`, `testScopes`, `PollerTests.testMissingPermissionKeepsPartialData`; `GraphQLDecodingTests` | "Missing permission" for app and fine-grained tokens; CI status from the pull request |
 | `DiscussionTests`, `AppliesToTests`, `StoreAppliesToTests` | first discussion sync is silent; discussion 43 and issue 43 apart; rules and Handle with Agent stay off discussions until ticked; missing permission loses nothing |
+| `PullWatchTests`, `AgentStepTests.test_aListOnlyPullRequestOffersNothing` | Track Pull Requests: silent first sync, one alert per new one by a person, no automation or offer on one that is only on the list, clean-up, two accounts |
 | `DiscussionDraftTests.testOnlyTheDraftWindowPosts`, `StoreDiscussionDraftTests` | a background draft posts nothing without a click |
 | `NotifyTests.testOnlyOutcomesOnMineAreNew`, `testUpdateRules`, `SettingsTests`, `LastWordTests` | Updates defaults and per-repository lists; Waiting for My Reply never alerts, bots do not count, a reply takes it off |
 | `StoreConfigTests`, `SettingsCatalogTests`, `SettingsImportTests` | app and command line both keep their change; every setting round-trips; all-or-nothing import; no secret in any output |

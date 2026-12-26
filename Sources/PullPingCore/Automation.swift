@@ -535,9 +535,9 @@ extension Automation {
 
     /// The handler on a panel of `events`: the last one of its `kinds` (empty = every kind, as files from before the choice
     /// have it; `reviewReminder` follows `reviewRequested`), the event a click hands to the agent. nil = no buttons, also on an
-    /// item it does not apply to.
+    /// item it does not apply to or a pull request that is only on the watch list.
     public func handlerEvent(in events: [PREvent], on pr: TrackedPR) -> PREvent? {
-        guard covers(pr) else { return nil }
+        guard covers(pr), !pr.isListOnly else { return nil }
         return events.last { kinds.isEmpty || kinds.contains($0.kind == .reviewReminder ? .reviewRequested : $0.kind) }
     }
 }

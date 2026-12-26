@@ -115,7 +115,7 @@ final class NotifyTests: XCTestCase {
             for state in [PRState.open, .closed, .merged] {
                 var item = item
                 item.state = state
-                for kind in EventKind.allCases where kind != .discussionOpened {
+                for kind in EventKind.allCases where ![.discussionOpened, .pullOpened].contains(kind) {
                     let before = Notify.reason(event(kind), pr: item, updates: UpdateRules(kinds: []))
                     let added = before == nil && isMine && [.merged, .closed, .reopened, .answered].contains(kind)
                     XCTAssertEqual(reason(event(kind), item), added ? .update : before, "\(kind) on \(name), \(state)")

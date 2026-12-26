@@ -133,7 +133,7 @@ public struct PRSnapshot: Codable, Sendable, Equatable {
     public var autoMerge: Bool?
     public var updatedAt = Date.distantPast
     public var closedAt: Date?
-    /// Issues and discussions (`issueOpened`, `discussionOpened`); nil for pull requests.
+    /// `issueOpened`, `discussionOpened`, `pullOpened`.
     public var createdAt: Date?
     /// Discussions: I may close and reopen it. GitHub does not say who did, so it could have been me.
     public var viewerMayClose = false
@@ -202,6 +202,8 @@ public struct TrackedPR: Identifiable, Codable, Sendable, Equatable {
     /// An issue or discussion in a repository I watch (`IssueWatch`). Set by the Poller every poll, so `Attention.bucket` stays
     /// settings-free.
     @FalseIfMissing public var watched = false
+    /// A pull request that only the watch list found (`AppSettings.trackPullRequests`), none of my own searches. Ask `isListOnly`.
+    @FalseIfMissing public var foundByList = false
     /// Who spoke last on an open issue or discussion in a repository I own (`LastWord`); nil elsewhere and until it is read.
     public var lastWord: LastWord?
     /// Muted by its repository's mute (`RepoMute`), not one by one: Unmute Repository clears it.
@@ -218,7 +220,16 @@ public struct TrackedPR: Identifiable, Codable, Sendable, Equatable {
 }
 
 extension TrackedPR {
+    /// Takes over what I chose on `old`, the same item as another account tracked it.
+    mutating func keepChoices(of old: TrackedPR) {
+        (muted, mutedByRepo, hidden, markedUnread, lastReadAt) = (old.muted, old.mutedByRepo, old.hidden, old.markedUnread, old.lastReadAt)
+        (snoozedUntil, snoozedPopup, remindAt) = (old.snoozedUntil, old.snoozedPopup, old.remindAt)
+    }
+
     public var isPullRequest: Bool { !isIssue && !isDiscussion }
+    /// A pull request tracked only because its repository is on the watch list: no role for me, no review of mine. It starts and
+    /// offers no automation by itself, is read again only when it changes, and goes when its repository leaves the list.
+    public var isListOnly: Bool { isPullRequest && foundByList && roles.isEmpty && myReview == nil }
     /// "pull request", "issue", "discussion".
     public var noun: String { isIssue ? "issue" : isDiscussion ? "discussion" : "pull request" }
     /// What a rule's `appliesTo` calls it.
@@ -270,7 +281,7 @@ extension KeyedDecodingContainer {
 public enum EventKind: String, Codable, Sendable, CaseIterable, CodingKeyRepresentable {
     case comment, mentioned, reviewApproved, reviewChangesRequested, reviewCommented, reviewRequested, assigned, newCommits,
          ciPassed, ciFailed, readyForReview, convertedToDraft, merged, closed, reopened, reviewDismissed, retitled, labeled, reviewReminder,
-         conflicts, readyToMerge, reminder, issueOpened, discussionOpened, answered
+         conflicts, readyToMerge, reminder, issueOpened, discussionOpened, answered, pullOpened
 }
 
 extension EventKind {
@@ -302,13 +313,14 @@ extension EventKind {
         case .issueOpened: "New issue"
         case .discussionOpened: "New discussion"
         case .answered: "Answer marked"
+        case .pullOpened: "New pull request"
         }
     }
 }
 
 public struct PREvent: Identifiable, Codable, Sendable, Equatable {
     /// GitHub node id, or "ci:<oid>:<state>", "head:<oid>", "conflict:<oid>", "ready:<oid>", "rr:<login>:<date>", "assign:<login>:<date>", "reminder:<date>",
-    /// "remind:<date>" (Remind Me), "opened:<item id>" (`issueOpened`, `discussionOpened`), "reply:<node id>" (a reply to a
+    /// "remind:<date>" (Remind Me), "opened:<item id>" (`issueOpened`, `discussionOpened`, `pullOpened`), "reply:<node id>" (a reply to a
     /// discussion comment), "answered:<comment id>", "closed:<date>", "reopened:<date>" (discussions).
     /// Unique per PR only: key lists that mix PRs by `prID` + `id`.
     public let id: String
@@ -352,6 +364,8 @@ public struct TrackedState: Codable, Sendable, Equatable {
     public var discussionsSince: [UUID: [String: Date]]?
     /// The last poll that read all of an account's changed discussions: apart from `lastPollAt`, since they can fail alone.
     public var discussionsPolledAt: [UUID: Date]?
+    /// `watchedSince` for pull requests (`AppSettings.trackPullRequests`); nil while that is off.
+    public var pullsSince: [UUID: [String: Date]]?
     /// Muted repositories, `owner/name` lowercased (`RepoMute`); nil in files from before.
     public var mutedRepos: Set<String>?
     public init() {}

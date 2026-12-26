@@ -5,11 +5,11 @@ import Foundation
 /// (`AppSettings.updateKindsByRepo`). Pure.
 public struct UpdateRules: Sendable, Equatable {
     /// The kinds a checklist can hold, in the order lists show them. The rest have a reason of their own wherever they matter.
-    public static let choices: [EventKind] = [.discussionOpened, .comment, .reviewApproved, .reviewChangesRequested, .reviewCommented, .merged, .closed,
+    public static let choices: [EventKind] = [.discussionOpened, .pullOpened, .comment, .reviewApproved, .reviewChangesRequested, .reviewCommented, .merged, .closed,
                                               .reopened, .answered, .newCommits, .ciPassed, .ciFailed, .retitled, .labeled, .readyForReview,
                                               .convertedToDraft, .reviewDismissed]
     /// Talk and outcomes.
-    public static let defaults: Set<EventKind> = [.discussionOpened, .comment, .reviewApproved, .reviewChangesRequested, .reviewCommented, .merged, .closed,
+    public static let defaults: Set<EventKind> = [.discussionOpened, .pullOpened, .comment, .reviewApproved, .reviewChangesRequested, .reviewCommented, .merged, .closed,
                                                   .reopened, .answered]
     /// What the checklist decides on my own items. Not what they already say in their own way or on purpose don't: comments and
     /// reviews (New comments), an approval that is not enough to merge yet, failing CI.
@@ -34,7 +34,7 @@ public struct UpdateRules: Sendable, Equatable {
     func allow(_ event: PREvent, _ pr: TrackedPR) -> Bool {
         guard kinds(for: pr.repo).contains(event.kind) else { return false }
         // Items I only watch: what is new, by a person. Ten pull requests by one bot must not be ten pop-ups.
-        if event.kind == .discussionOpened { return event.bot != true }
+        if [.discussionOpened, .pullOpened].contains(event.kind) { return event.bot != true }
         return Attention.own(pr) && Self.onMine.contains(event.kind)
     }
 }

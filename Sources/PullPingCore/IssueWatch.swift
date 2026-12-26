@@ -24,10 +24,11 @@ public enum IssueWatch {
     /// `repo:` qualifiers are a union. Newest first, so new issues are on page 1 whatever the repository size.
     /// `excluded`: exact repositories left out (`-repo:`); one that is also in `extra` is dropped from it. nil when no positive
     /// scope is left: negatives alone, or `repo:X -repo:X`, cancel the scope and search all of GitHub (measured live).
-    public static func query(owned: Bool, extra: [String], excluded: [String] = []) -> String? {
+    /// `pulls`: open pull requests instead of issues.
+    public static func query(owned: Bool, extra: [String], excluded: [String] = [], pulls: Bool = false) -> String? {
         let scopes = (owned ? ["user:@me"] : []) + extra.filter { !isExcluded($0, excluded) }
             .map { $0.hasSuffix("/*") ? "user:" + $0.dropLast(2) : "repo:" + $0 }
-        return scopes.isEmpty ? nil : "is:issue is:open archived:false sort:created-desc " + (scopes + excluded.map { "-repo:" + $0 }).joined(separator: " ")
+        return scopes.isEmpty ? nil : "is:\(pulls ? "pr" : "issue") is:open archived:false sort:created-desc " + (scopes + excluded.map { "-repo:" + $0 }).joined(separator: " ")
     }
 
     /// What the account watches: `(owned ? ["<login>/*"] : []) + extra`, lowercased, no duplicates.

@@ -29,7 +29,7 @@ enum GraphQL {
       nodes(ids: $ids) {
         __typename
         ... on PullRequest {
-          id number title url isDraft state merged mergedAt closedAt updatedAt headRefOid headRefName baseRefName body
+          id number title url isDraft state merged mergedAt closedAt updatedAt createdAt headRefOid headRefName baseRefName body
           reviewDecision mergeStateStatus isInMergeQueue autoMergeRequest { enabledAt }
           author { __typename login avatarUrl }
           repository { nameWithOwner url isPrivate defaultBranchRef { name } }

@@ -312,13 +312,17 @@ and sign-in are the user's to do in the app).
 for every repository, `updateKindsByRepo` gives one repository (`owner/name`) or owner (`owner/*`) a list of its own, used
 instead of the checklist: `owner/name` wins over `owner/*`, which wins over `updateKinds`, and an empty list means no
 updates from there. Comments and reviews in it are for the repositories the user watches; on the user's own items they
-come as New comments (`needStyles`). `trackDiscussions` adds GitHub Discussions in the watched repositories:
+come as New comments (`needStyles`). `trackDiscussions` adds GitHub Discussions in the watched repositories, and
+`trackPullRequests` every open pull request in `watchedIssueRepos`; `pullOpened` in the checklist announces a new one. No
+rule or Handle with Agent offer starts from a pull request the user has no part in, only a hook on that one:
 
 ```bash
 pullping settings set updateKinds --add newCommits --remove closed
 pullping settings set updateKindsByRepo '{"octo-org/widgets":["merged","discussionOpened"],"octo-org/*":[]}' --merge
 pullping settings set updateKindsByRepo --remove octo-org/widgets       # back to the checklist
 pullping settings set trackDiscussions true
+pullping settings set watchedIssueRepos --add octo-org/widgets
+pullping settings set trackPullRequests true
 ```
 
 A copy of everything (settings, rules, which accounts are on; never a token, a linked session, a hook or the ntfy topic),

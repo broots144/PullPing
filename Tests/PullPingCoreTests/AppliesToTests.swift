@@ -115,7 +115,7 @@ final class AppliesToTests: XCTestCase {
     /// One entry was changed since: a first review that started within 30 minutes is no missed run (`PR_first missed`).
     func testPullRequestsAndIssuesBehaveAsBefore() throws {
         let file = try write()
-        let before = EventKind.allCases.filter { ![.discussionOpened, .answered].contains($0) }
+        let before = EventKind.allCases.filter { ![.discussionOpened, .answered, .pullOpened].contains($0) }
         let recorded = try JSONDecoder().decode([String: [String]].self, from: fixture("v0141-behaviour"))
         let now = V0141.behaviour(file, on: V0141.items(), kinds: before)
         XCTAssertGreaterThan(recorded.values.filter { !$0.isEmpty }.count, 200, "the recording is about something")

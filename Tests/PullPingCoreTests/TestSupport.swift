@@ -50,8 +50,11 @@ final class FakeTransport: GraphQLTransport, @unchecked Sendable {
 
     /// The watched-issues search of the last `discover` call; nil = none ran.
     func lastWatchedQuery() -> String? {
-        lastDiscoverQueries().first { ![SearchQueries.involved, SearchQueries.requested, SearchQueries.reviewed, SearchQueries.issues].contains($0) }
+        lastDiscoverQueries().first { !$0.hasPrefix("is:pr is:open archived:false sort:") && ![SearchQueries.involved, SearchQueries.requested, SearchQueries.reviewed, SearchQueries.issues].contains($0) }
     }
+
+    /// The watched pull requests search of the last `discover` call; nil = none ran.
+    func lastPullsQuery() -> String? { lastDiscoverQueries().first { $0.hasPrefix("is:pr is:open archived:false sort:") } }
 
     /// A GET, or a GraphQL query (not a mutation).
     static func isRead(_ request: URLRequest) -> Bool {
@@ -69,6 +72,8 @@ final class FakeGitHub: @unchecked Sendable {
     var issues: [String] = []
     var watched: [String] = []
     var watchedPage2: [String] = []
+    /// Found by the watched pull requests search.
+    var pulls: [String] = []
     var login = "dana"
     var remaining = 4000
     var failing = false
@@ -91,6 +96,7 @@ final class FakeGitHub: @unchecked Sendable {
             case SearchQueries.requested: search(requested)
             case SearchQueries.reviewed: search([])
             case SearchQueries.issues: search(issues)
+            case let q? where q.hasPrefix("is:pr"): search(pulls)
             default: search(watched, next: !watchedPage2.isEmpty)
             }
             body = #"{ "data": { "viewer": { "login": "\#(login)" }, "search": \#(found), \#(rate) } }"#
@@ -110,15 +116,16 @@ final class FakeGitHub: @unchecked Sendable {
 
 /// A `Refresh` node; `timeline` is a JSON array body.
 func prNode(_ id: String, number: Int, author: String = "dana", updatedAt: Date, state: String = "OPEN", head: String = "aaa1111",
-            ci: String? = nil, requested: [String] = [], teams: [String] = [], mergeState: String = "CLEAN", timeline: String = "") -> String {
+            ci: String? = nil, requested: [String] = [], teams: [String] = [], mergeState: String = "CLEAN", timeline: String = "",
+            repo: String = "octo-org/widgets", createdAt: Date? = nil, bot: Bool = false, body: String = "") -> String {
     let rollup = ci.map { #"{ "state": "\#($0)", "contexts": { "nodes": [] } }"# } ?? "null"
     let reviewRequests = (requested.map { #"{ "requestedReviewer": { "__typename": "User", "login": "\#($0)" } }"# }
         + teams.map { #"{ "requestedReviewer": { "__typename": "Team", "slug": "\#($0)" } }"# }).joined(separator: ",")
     return #"""
-    { "id": "\#(id)", "number": \#(number), "title": "PR \#(number)", "url": "https://github.com/octo-org/widgets/pull/\#(number)",
+    { "id": "\#(id)", "number": \#(number), "title": "PR \#(number)", "url": "https://github.com/\#(repo)/pull/\#(number)",
       "isDraft": false, "state": "\#(state)", "merged": \#(state == "MERGED"), "mergedAt": null, "closedAt": \#(state == "OPEN" ? "null" : "\"\(iso(updatedAt))\""),
-      "updatedAt": "\#(iso(updatedAt))", "headRefOid": "\#(head)", "baseRefName": "main", "body": "", "reviewDecision": null, "mergeStateStatus": "\#(mergeState)",
-      "author": { "login": "\#(author)" }, "repository": { "nameWithOwner": "octo-org/widgets" },
+      "updatedAt": "\#(iso(updatedAt))", "createdAt": \#(createdAt.map { "\"\(iso($0))\"" } ?? "null"), "headRefOid": "\#(head)", "baseRefName": "main", "body": "\#(body)", "reviewDecision": null, "mergeStateStatus": "\#(mergeState)",
+      "author": { "__typename": "\#(bot ? "Bot" : "User")", "login": "\#(author)" }, "repository": { "nameWithOwner": "\#(repo)" },
       "assignees": { "nodes": [] }, "reviewRequests": { "nodes": [\#(reviewRequests)] }, "latestReviews": { "nodes": [] },
       "commits": { "nodes": [ { "commit": { "oid": "\#(head)", "author": { "user": { "login": "\#(author)" } } } } ] }, "statusCheckRollup": \#(rollup),
       "timelineItems": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [\#(timeline)] } }

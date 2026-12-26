@@ -67,6 +67,7 @@ extension EventKind {
         case .reminder: ("reminded you", "alarm", .needsYou)
         case .issueOpened: ("opened this issue", "plus.circle", .needsYou)
         case .discussionOpened: ("started this discussion", "quote.bubble", .neutral)
+        case .pullOpened: ("opened this pull request", "plus.circle", .neutral)
         case .answered: ("marked an answer", "checkmark.bubble", .good)
         }
     }

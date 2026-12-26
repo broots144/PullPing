@@ -8,14 +8,18 @@ public struct PRStamp: Sendable, Equatable {
     public var inReviewed = false
     /// Found by the `involves` issue search (`SearchQueries.issues`).
     public var inIssues = false
-    /// Position in the watched search (`IssueWatch.query`, newest first); nil = not found by it.
+    /// Found by one of my three pull request searches.
+    public var inPulls = false
+    /// Position in its watched search (`IssueWatch.query`, issues or pull requests, newest first); nil = not found by it.
     public var watchedRank: Int?
+    /// Only the watch list found it: none of the searches for what involves me did.
+    public var onlyWatched: Bool { watchedRank != nil && !inIssues && !inPulls }
 }
 
 public struct Discovered: Sendable, Equatable {
     public var login: String
     public var stamps: [String: PRStamp] = [:]
-    public var involved = 0, requested = 0, reviewed = 0, issues = 0, watched = 0
+    public var involved = 0, requested = 0, reviewed = 0, issues = 0, watched = 0, watchedPulls = 0
     public var pages = 0
 }
 
@@ -23,14 +27,14 @@ extension GitHubClient {
     static let maxPages = 5
 
     /// Open PRs from the three searches, plus open issues when `issues` is on and the `watched` search (`IssueWatch.query`)
-    /// with them, up to 5 pages of 100 per search. One request per search (`GraphQL.discover`).
-    public func discover(issues: Bool = true, watched: String? = nil) async throws -> Discovered {
+    /// with them, and the `pulls` search (the same for pull requests), up to 5 pages of 100 per search. One request per search (`GraphQL.discover`).
+    public func discover(issues: Bool = true, watched: String? = nil, pulls: String? = nil) async throws -> Discovered {
         let watched = issues ? watched : nil
         let searches = [SearchQueries.involved, SearchQueries.requested, SearchQueries.reviewed]
-            + (issues ? [SearchQueries.issues] : []) + (watched.map { [$0] } ?? [])
+            + (issues ? [SearchQueries.issues] : []) + [watched, pulls].compactMap { $0 }
         var result = Discovered(login: "")
-        var rank = 0
         for query in searches {
+            var rank = 0
             let first: DiscoverData = try await run(GraphQL.discover, ["q": query])
             result.login = first.viewer.login
             let total = first.search.issueCount ?? 0
@@ -39,6 +43,7 @@ extension GitHubClient {
             case SearchQueries.requested: result.requested = total
             case SearchQueries.reviewed: result.reviewed = total
             case SearchQueries.issues: result.issues = total
+            case pulls: result.watchedPulls = total
             default: result.watched = total
             }
             var page = first.search, count = 1
@@ -48,7 +53,8 @@ extension GitHubClient {
                     stamp.inRequested = stamp.inRequested || query == SearchQueries.requested
                     stamp.inReviewed = stamp.inReviewed || query == SearchQueries.reviewed
                     stamp.inIssues = stamp.inIssues || query == SearchQueries.issues
-                    if query == watched && stamp.watchedRank == nil { (stamp.watchedRank, rank) = (rank, rank + 1) }
+                    stamp.inPulls = stamp.inPulls || [SearchQueries.involved, SearchQueries.requested, SearchQueries.reviewed].contains(query)
+                    if [watched, pulls].contains(query) && stamp.watchedRank == nil { (stamp.watchedRank, rank) = (rank, rank + 1) }
                     result.stamps[node.id] = stamp
                 }
                 result.pages += 1

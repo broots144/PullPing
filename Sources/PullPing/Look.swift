@@ -172,6 +172,7 @@ extension TrackedPR {
         case .reminder: "Reminder"
         case .issueOpened: "New issue by"
         case .discussionOpened: "New discussion by"
+        case .pullOpened: "New pull request by"
         case .newCommits: "Re-review"
         default: nil
         }

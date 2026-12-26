@@ -1,6 +1,6 @@
 /// `UpdateRules.choices` as Settings shows them: one checkbox per group. Pure.
 public enum UpdateGroup: CaseIterable, Sendable {
-    case discussions, comments, reviews, outcomes, answered, pushes, ci, labels, draft
+    case discussions, pulls, comments, reviews, outcomes, answered, pushes, ci, labels, draft
 
     /// Settings' list. Comments and reviews on my own items already alert as New comments: they only matter for watched
     /// repositories, which are not there yet.
@@ -9,6 +9,7 @@ public enum UpdateGroup: CaseIterable, Sendable {
     public var kinds: [EventKind] {
         switch self {
         case .discussions: [.discussionOpened]
+        case .pulls: [.pullOpened]
         case .comments: [.comment]
         case .reviews: [.reviewApproved, .reviewChangesRequested, .reviewCommented]
         case .outcomes: [.merged, .closed, .reopened]
@@ -23,6 +24,7 @@ public enum UpdateGroup: CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .discussions: "New discussions"
+        case .pulls: "New pull requests"
         case .comments: "Comments"
         case .reviews: "Reviews"
         case .outcomes: "Merged, closed, reopened"

@@ -8,10 +8,10 @@ public enum Stacks {
     public static let limit: TimeInterval = 15 * 60
 
     /// Pull request id → its stack, for open pull requests of one repository and author chained by base = head branch (two or
-    /// more). The default branch chains nothing: a release pull request from it would otherwise join everything based on it.
+    /// more), without those tracked only because of the watch list. The default branch chains nothing: a release pull request from it would otherwise join everything based on it.
     public static func keys(_ prs: [String: TrackedPR]) -> [String: String] {
         func branch(_ pr: TrackedPR, _ name: String) -> String { "\(pr.repo.lowercased())\n\(pr.authorLogin.lowercased())\n\(name)" }
-        let open = prs.values.filter { $0.state == .open && $0.isPullRequest }
+        let open = prs.values.filter { $0.state == .open && $0.isPullRequest && !$0.isListOnly }
         let heads = Dictionary(open.compactMap { pr in pr.headRef.map { (branch(pr, $0), pr.id) } }, uniquingKeysWith: min)
         var parent: [String: String] = [:]
         func root(_ id: String) -> String { parent[id].map(root) ?? id }
