@@ -102,7 +102,8 @@ public final class GitHubClient {
             return .rateLimited(resetAt: resetAt)
         }
         if errors.contains(where: { $0.message.contains("SAML") }) { return .ssoRequired }
-        let denied = errors.filter { $0.message.contains("Resource not accessible") }.map(permission)
+        // `workflowRun` only tells replaced checks apart: without it GitHub's own CI state is used, so nothing is missing.
+        let denied = errors.filter { $0.message.contains("Resource not accessible") && $0.path?.contains("workflowRun") != true }.map(permission)
         if !denied.isEmpty { return .missingPermission(denied.first { !$0.isEmpty } ?? "") }
         if !(200..<300).contains(http.statusCode) { return .failed("HTTP \(http.statusCode)") }
         if !hasData { return .failed(errors.first?.message ?? "Empty response") }

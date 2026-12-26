@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Handle with Agent no longer resumes a session that has nothing to do with the item.** Look for Earlier Sessions took any place where an item's address stood in a session, even in a file it had read before the item existed. An earlier session now counts only when it worked on the item: Claude Code's own record, a prompt that names it, a command that acts on it, or its branch. One that only mentions it is a second choice, by its name, after New Session. And New Session always starts a new one: its prompt no longer tells the agent to look for an earlier session and hand over to it.
+- A pull request no longer shows and notifies "CI failed" only because a check was cancelled when a newer run of the same workflow replaced it. PullPing now reads up to 100 checks per pull request (was 30).
 - Closing Settings no longer undoes a change that `pullping` made to the watched or excluded repositories while it was open.
 
 ## [0.15.1] - 2026-12-26
