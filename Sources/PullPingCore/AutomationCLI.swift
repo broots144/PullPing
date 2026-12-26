@@ -38,9 +38,8 @@ public struct RunRequest: Sendable {
 }
 
 public enum AutomationCLI {
-    /// `reviewReminder` and `reminder` are PullPing's own (a repeat, Remind Me), never a poll event. `pullOpened` comes only on pull
-    /// requests no rule runs on (`TrackedPR.isListOnly`).
-    public static let kinds = EventKind.allCases.filter { ![.reviewReminder, .reminder, .pullOpened].contains($0) }
+    /// `reviewReminder` and `reminder` are PullPing's own (a repeat, Remind Me), never a poll event.
+    public static let kinds = EventKind.allCases.filter { ![.reviewReminder, .reminder].contains($0) }
 
     /// Keep `pullping session set` in it as one unbroken literal (no interpolation): ~/Scripts/pullping-link-pr greps the binary for it.
     public static let help = """
@@ -73,7 +72,8 @@ public enum AutomationCLI {
           accounts list|enable|disable                The GitHub accounts PullPing polls (never their tokens).
           dismiss <ref> | undismiss <ref>             Take an item out of Needs Me until something new happens on it.
           pr mute|unmute|snooze|read                  A tracked pull request, issue or discussion, as its menu does.
-          repos mute|unmute|exclude|include           Mute a repository; leave one out of watched issues.
+          repos watch|unwatch                         Watch a repository or owner/*: new items, or --everything there.
+          repos mute|unmute|exclude|include           Mute a repository; leave one out of the watched ones.
           launchers                                   The terminal apps --launcher accepts.
           --version                                   PullPing's version.
 
@@ -99,10 +99,11 @@ public enum AutomationCLI {
                                               hooks: default the folder the --session Claude session started in, else
                                               the current directory; without --session {repo_dir}
           --scope any|mine|others             rules only; default any
-          --applies-to <involved,issues,discussions>
+          --applies-to <involved,watched,issues,discussions>
                                               rules only: the kinds of item it runs on. involved: pull requests that
-                                              involve you; default involved,issues. A rule never touches discussions
-                                              until you add them here
+                                              involve you; watched: the ones you only watch (trackPullRequests, you have no
+                                              part in them); default involved,issues. A rule never touches discussions or
+                                              pull requests you only watch until you add them here
           --repos <owner/name,owner/*,…>      rules only; default every repository. !owner/name or !owner/* leaves those
                                               out: '!octo-org/*' = every repository but octo-org's
           --actors <login,…>                  only events by these logins; default anyone
@@ -187,6 +188,7 @@ public enum AutomationCLI {
           pullping rule add --name "Fix failing CI" --on ciFailed --scope mine --repos 'octo-org/*'
           pullping rule add --name "Triage new issues" --on issueOpened --repos 'octo-org/*'
           pullping rule add --name "New discussions" --on discussionOpened --applies-to discussions
+          pullping rule add --name "New pull requests" --on pullOpened --applies-to watched --repos octo-org/widgets
         (issueOpened fires only on issues opened by others, so --scope mine never matches it.)
         """
 
@@ -692,7 +694,9 @@ public enum AutomationCLI {
             let alone = kinds.filter { [.discussionOpened, .answered].contains($0) && saved.kinds.contains($0) }.map(\.rawValue)
             let never = saved.isHook || saved.appliesTo.contains(.discussions) || alone.isEmpty ? ""
                 : "note: \(alone.joined(separator: " and ")) only \(alone.count == 1 ? "arrives" : "arrive") on discussions, which this rule does not apply to (--applies-to discussions)"
-            return (output, [note, never].filter { !$0.isEmpty }.joined(separator: "\n"), 0)
+            let unseen = saved.isHook || saved.appliesTo.contains(.watched) || !saved.kinds.contains(.pullOpened) ? ""
+                : "note: pullOpened only arrives on pull requests you only watch, which this rule does not apply to (--applies-to watched)"
+            return (output, [note, never, unseen].filter { !$0.isEmpty }.joined(separator: "\n"), 0)
         case "show":
             let (_, flags, positional) = try parse(args, options: [], flags: ["json"])
             guard positional.count == 1 else { throw Usage(message: "show takes one id prefix") }
@@ -817,9 +821,9 @@ public enum AutomationCLI {
         if let scope = values["scope"] { a.scope = try choice(scope, "--scope") }
         if let targets = values["applies-to"] {
             let names = list(targets)
-            guard !names.isEmpty else { throw Usage(message: "--applies-to needs at least one of involved, issues or discussions") }
+            guard !names.isEmpty else { throw Usage(message: "--applies-to needs at least one of involved, watched, issues or discussions") }
             a.appliesTo = Set(try names.map { raw in
-                guard let target = AutomationTarget(rawValue: raw) else { throw Usage(message: "--applies-to must be involved, issues or discussions (comma separated), got \(raw)") }
+                guard let target = AutomationTarget(rawValue: raw) else { throw Usage(message: "--applies-to must be involved, watched, issues or discussions (comma separated), got \(raw)") }
                 return target
             })
         }

@@ -381,7 +381,14 @@ struct NotificationsTab: View {
             }
             .disabled(!store.settings.notificationsEnabled)
             updates
-            DiscussionSettings(store: store)
+            Section {
+                Toggle("Count issues opened by bots", isOn: $store.settings.countBotIssues).controlSize(.mini)
+                    .onChange(of: store.settings.countBotIssues) { store.applyBotIssues() }
+            } header: {
+                Text("Waiting for My Reply")
+            } footer: {
+                Text("Lists an issue in your repositories that a bot opened and nobody answered, such as a bug report an app filed.").formFooter()
+            }
             Section {
                 Picker("Remind me every", selection: $store.settings.reminderMinutes) {
                     ForEach(AppSettings.reminderOptions, id: \.self) { Text($0 == 0 ? "Off" : "\($0) minutes").tag($0) }
@@ -400,7 +407,7 @@ struct NotificationsTab: View {
     private var updates: some View {
         let off = !store.settings.notificationsEnabled || store.settings.needStyle(.update) == .off
         return Section {
-            ForEach(UpdateGroup.shown, id: \.self) { group in
+            ForEach(UpdateGroup.allCases, id: \.self) { group in
                 // Checkboxes: a group with only some of its kinds ticked shows the mixed mark, which a switch can't.
                 Toggle(group.title, sources: group.kinds.map(ticked), isOn: \.self).toggleStyle(.checkbox)
             }
@@ -408,7 +415,7 @@ struct NotificationsTab: View {
             Text("Updates")
         } footer: {
             Text((off ? "Off: turn notifications on and set Updates under Notify Me When to Banner or Alert to choose. " : "")
-                 + "These events alert as Updates on your own pull requests, issues and discussions; New pull requests and New discussions are about repositories you watch. For a list of its own in one repository, use the command pullping settings.").formFooter()
+                 + "These events alert as Updates on your own pull requests, issues and discussions, and on everything in repositories set to Everything in Settings › Repositories, where a repository can also have a list of its own. New pull requests and New discussions are about every repository you watch. Comments and reviews on your own items come as New comments instead.").formFooter()
         }
         .disabled(off)
     }
@@ -612,102 +619,6 @@ struct ShortcutsTab: View {
             // A blank, not an empty Text: an empty cell dropped the row's shortcut to a second line.
             Text(verbatim: key.isEmpty ? " " : key).frame(width: 64, alignment: .trailing).foregroundStyle(keyStyle)
         }
-    }
-}
-
-// MARK: Repositories
-
-/// Every repository-level setting on one pane: which repositories' issues and pull requests are tracked, and the muted repositories.
-struct RepositoriesTab: View {
-    static let height: CGFloat = 540  // one muted repository and the footer (render); more scroll
-    @Bindable var store: Store
-    /// Other Repositories and Excluded Repositories as typed; parsed and saved on Return, when the field loses focus (SET-4)
-    /// and when Settings closes.
-    @State private var repos: String
-    @State private var rejected: [String] = []
-    @FocusState private var reposFocused: Bool
-    @State private var excluded: String
-    @State private var rejectedExcluded: [String] = []
-    @FocusState private var excludedFocused: Bool
-
-    init(store: Store) {
-        self.store = store
-        _repos = State(initialValue: store.settings.watchedIssueRepos.joined(separator: ", "))
-        _excluded = State(initialValue: store.settings.excludedIssueRepos.joined(separator: ", "))
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Track Issues", isOn: $store.settings.trackIssues).controlSize(.mini)
-                    .onChange(of: store.settings.trackIssues) { store.refresh() }  // the next poll adds or drops them
-                Toggle("Track Issues in My Repositories", isOn: $store.settings.watchOwnedIssues).controlSize(.mini)
-                    .disabled(!store.settings.trackIssues)
-                    .onChange(of: store.settings.watchOwnedIssues) { store.refresh() }
-                Toggle("Track Pull Requests", isOn: $store.settings.trackPullRequests).controlSize(.mini)
-                    .onChange(of: store.settings.trackPullRequests) { store.refresh() }
-                TextField("Other Repositories", text: $repos, prompt: Text(verbatim: "owner/name, owner/*"))  // a format, not repositories already watched
-                    .disabled(!store.settings.trackIssues && !store.settings.trackPullRequests)
-                    .focused($reposFocused)
-                    .onSubmit(commitRepos)
-                    .onChange(of: reposFocused) { if !reposFocused { commitRepos() } }
-                    // Closing Settings (red button, ⌘W) ends no editing and keeps this view: commit what was typed.
-                    .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
-                        if (note.object as? NSWindow)?.contentViewController is SettingsTabs { commitRepos(); commitExcluded() }
-                    }
-                if !rejected.isEmpty {
-                    Text(verbatim: "Not added: \(rejected.joined(separator: ", ")). Use owner/name, or owner/* for every repository of an owner (at most \(IssueWatch.maxRepos)).")
-                        .font(.subheadline).foregroundStyle(Theme.bad)
-                }
-                TextField("Excluded Repositories", text: $excluded, prompt: Text(verbatim: "owner/name"))
-                    .disabled(!store.settings.trackIssues && !store.settings.trackPullRequests)
-                    .focused($excludedFocused)
-                    .onSubmit(commitExcluded)
-                    .onChange(of: excludedFocused) { if !excludedFocused { commitExcluded() } }
-                if !rejectedExcluded.isEmpty {
-                    Text(verbatim: "Not excluded: \(rejectedExcluded.joined(separator: ", ")). Use owner/name (at most \(IssueWatch.maxRepos)).")
-                        .font(.subheadline).foregroundStyle(Theme.bad)
-                }
-            } header: {
-                Text("Issues and Pull Requests")
-            } footer: {
-                Text("Track Issues adds open issues you opened, are assigned to, are mentioned in or comment on. Track Issues in My Repositories adds every open issue in repositories your accounts own, and tells you when someone opens a new one; Other Repositories adds more. Excluded Repositories leaves repositories out of both. To watch only some of your own, exclude the rest, or turn Track Issues in My Repositories off and list them under Other Repositories. Track Pull Requests adds every open pull request in Other Repositories, with one notification when someone opens a new one; to include your own, add yourlogin/*. The ones you have no part in never need you, and rules and Handle with Agent leave them alone. What you are part of stays tracked.").formFooter()
-            }
-            Section {
-                let muted = store.mutedRepos
-                if muted.isEmpty { Text("No Muted Repositories").foregroundStyle(.secondary) }
-                ForEach(muted, id: \.self) { repo in
-                    LabeledContent {
-                        Button("Unmute") { store.setReposMuted([repo], false) }.accessibilityLabel(Text(verbatim: "Unmute \(repo)"))
-                    } label: {
-                        Text(verbatim: repo)
-                    }
-                }
-            } header: {
-                Text("Muted Repositories")
-            } footer: {
-                Text("Pull requests and issues in a muted repository stay listed, but never notify, never count and never start automations on their own, new ones included. To mute one, right-click a pull request or issue and choose Mute owner/name. Edit > Undo reverses it.").formFooter()
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func commitRepos() {
-        let parsed = IssueWatch.parse(repos)
-        rejected = parsed.rejected
-        repos = parsed.patterns.joined(separator: ", ")
-        guard parsed.patterns != store.settings.watchedIssueRepos else { return }
-        store.settings.watchedIssueRepos = parsed.patterns
-        store.refresh()
-    }
-
-    private func commitExcluded() {
-        let parsed = IssueWatch.parse(excluded, wildcards: false)
-        rejectedExcluded = parsed.rejected
-        excluded = parsed.patterns.joined(separator: ", ")
-        guard parsed.patterns != store.settings.excludedIssueRepos else { return }
-        store.settings.excludedIssueRepos = parsed.patterns
-        store.refresh()
     }
 }
 
@@ -1375,7 +1286,7 @@ struct RuleEditorSheet: View {
                 } header: {
                     Text("Applies to")
                 } footer: {
-                    Text(handler ? "Which items get the buttons and the menu item." : "New discussion and Answer marked only arrive on discussions.").formFooter()
+                    Text(handler ? "Which items get the buttons and the menu item." : "New discussion and Answer marked only arrive on discussions, New pull request only on pull requests in watched repositories: the ones you have no part in.").formFooter()
                 }
                 if !handler {  // which pull requests, mode: rules only
                     Section {

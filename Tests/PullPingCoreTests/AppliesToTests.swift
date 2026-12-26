@@ -77,6 +77,78 @@ final class AppliesToTests: XCTestCase {
         }
     }
 
+    /// The same for a pull request that is only on the watch list, whatever its repository's level: every kind of event, alone and all at
+    /// once, by anyone, held and queued runs, a manual first review running, missed runs. Only a click reaches one.
+    func testNothingFromBeforeStartsOnAPullRequestIOnlyWatch() throws {
+        var file = try write()
+        for everything in [false, true] {
+            for state in [PRState.open, .merged, .closed] {
+                var pr = V0141.item("PR_list", 90, roles: [])
+                (pr.foundByList, pr.everything, pr.state, pr.headOID) = (true, everything, state, "ddd")
+                XCTAssertTrue(pr.isListOnly)
+                let result = V0141.behaviour(file, on: [pr], kinds: EventKind.allCases).filter { !$0.key.hasSuffix(" menu") }
+                XCTAssertEqual(result.filter { !$0.value.isEmpty }, [:], "\(everything) \(state)")
+                let all = EventKind.allCases.map { V0141.event(pr, $0) }
+                XCTAssertEqual(V0141.plan(all, [pr], file), [])
+                XCTAssertNil(file.handler.handlerEvent(in: all, on: pr))
+                for a in file.automations {
+                    let held = [WaitingRun(automationID: a.id, event: all[0], sessionID: "s", since: V0141.now.addingTimeInterval(-600))]
+                    let waiting = AutomationMatcher.resume(waiting: held, prs: [pr.id: pr], automations: file.automations, runs: [], settingsEnabled: true, paused: false,
+                                                           accounts: [V0141.account], now: V0141.now, sessions: file.sessions)
+                    XCTAssertTrue(waiting.start.isEmpty && waiting.keep.isEmpty, a.name)
+                    let stack = Stacks.release(held: held, prs: [pr.id: pr], automations: file.automations, runs: [], settingsEnabled: true, paused: false,
+                                               accounts: [V0141.account], now: V0141.now, sessions: file.sessions, count: 3)
+                    XCTAssertTrue(stack.start.isEmpty && stack.keep.isEmpty, a.name)
+                    let queue = [QueuedRun(automationID: a.id, event: all[0]), QueuedRun(automationID: a.id, event: all[0], firstReview: V0141.now),
+                                 QueuedRun(automationID: a.id, event: all[0], delay: .init(since: V0141.now.addingTimeInterval(-7200), rule: a.name, item: pr.ref))]
+                    let plan = V0141.plan([], [pr], file, queue: queue)
+                    XCTAssertFalse(plan.contains { $0.hasPrefix("auto") || $0.hasPrefix("offer") }, "\(a.name): \(plan)")
+                }
+            }
+        }
+        // I started a review there by hand, and then they push: nothing follows it by itself.
+        var pr = V0141.item("PR_list", 90, roles: [])
+        (pr.foundByList, pr.headOID) = (true, "ddd")
+        for a in file.automations { file.runs.append(RunRecord(automationID: a.id, prID: pr.id, eventID: "manual:1", at: V0141.now.addingTimeInterval(-300), ok: true, detail: "")) }
+        XCTAssertEqual(V0141.plan([V0141.event(pr, .newCommits), V0141.event(pr, .comment)], [pr], file), [])
+    }
+
+    /// The opt-in: a rule or Handle with Agent that applies to `watched` acts there like anywhere else, and only that one does.
+    func testTheWatchedTarget() {
+        var watched = V0141.item("PR_list", 90, roles: [])
+        watched.foundByList = true
+        var involved = watched
+        involved.roles = [.commenter]
+        XCTAssertEqual([watched.target, involved.target], [.watched, .involved])
+        for mode in [RunMode.auto, .ask] {
+            for kind in [EventKind.pullOpened, .comment, .merged, .newCommits, .ciFailed] {
+                func plan(_ targets: Set<AutomationTarget>, _ pr: TrackedPR) -> [String] {
+                    var file = AutomationFile(), a = Automation(name: "R", kinds: [kind], workingDirectory: "/tmp", createdAt: t0)
+                    (a.appliesTo, a.mode) = (targets, mode)
+                    file.automations = [a]
+                    return V0141.plan([V0141.event(pr, kind)], [pr], file)
+                }
+                let started = [mode == .auto ? "auto R" : "offer R"]
+                XCTAssertEqual(plan([.watched], watched), started, kind.rawValue)
+                XCTAssertEqual(plan([.watched], involved), [], "not the ones that involve me")
+                XCTAssertEqual(plan([.involved, .issues, .discussions], watched), [], "\(kind): every other target ticked is not enough")
+                XCTAssertEqual(plan([.involved], involved), started)
+            }
+        }
+        var a = Automation(name: "R", kinds: [.comment], workingDirectory: "/tmp", createdAt: t0)
+        XCTAssertNil(a.refusal(on: watched), "by hand, a rule for pull requests runs on any")
+        a.appliesTo = [.issues]
+        XCTAssertEqual(a.refusal(on: watched), "R does not apply to pull requests you only watch")
+        a.appliesTo = [.watched]
+        XCTAssertEqual(a.refusal(on: involved), "R does not apply to pull requests that involve you")
+        XCTAssertEqual(a.itemNoun, "pull request")
+        // Handle with Agent: the default kinds have the opening, and it shows once the target is ticked.
+        var handler = Automation.defaultHandler()
+        XCTAssertNil(handler.handlerEvent(in: [V0141.event(watched, .pullOpened)], on: watched))
+        handler.appliesTo.insert(.watched)
+        XCTAssertEqual(handler.handlerEvent(in: [V0141.event(watched, .pullOpened)], on: watched)?.kind, .pullOpened)
+    }
+
     /// Background triage can run on a discussion, so nothing but the target keeps an old broad triage rule from one: it is not even
     /// considered there (no "not started" line either), also when it ran on the issue of the same number.
     func testAnOldTriageRuleStaysOnIssues() throws {
@@ -134,13 +206,13 @@ final class AppliesToTests: XCTestCase {
             }
         }
         let gained = try handler(previous)
-        XCTAssertEqual(gained.handler.kinds, Automation.handlerKinds2.union([.discussionOpened]))
-        XCTAssertEqual(gained.version, 3)
+        XCTAssertEqual(gained.handler.kinds, Automation.defaultHandlerKinds)
+        XCTAssertEqual(gained.version, 4)
         XCTAssertNil(gained.handler.handlerEvent(in: EventKind.allCases.map { V0141.event(discussion(), $0) }, on: discussion()), "and still shows nothing there")
         XCTAssertEqual(try handler([]).handler.kinds, [], "every kind stays every kind")
         XCTAssertEqual(try handler(["comment"]).handler.kinds, [.comment])
         store.mutate { $0.handler.kinds = Automation.handlerKinds2 }
-        XCTAssertEqual(store.load().handler.kinds, Automation.handlerKinds2, "a version 3 file is not migrated again")
+        XCTAssertEqual(store.load().handler.kinds, Automation.handlerKinds2, "a current file is not migrated again")
         XCTAssertEqual(gained.handler.prompt, Automation.defaultHandlerPrompt)
         XCTAssertTrue(gained.automations.allSatisfy { $0.prompt == Automation.defaultPrompt })
     }
@@ -178,13 +250,13 @@ final class AppliesToTests: XCTestCase {
                 json["automations"] = all
             }
         }
-        let mixed = try targets(["issues", "watched"])
+        let mixed = try targets(["issues", "newer"])
         XCTAssertEqual(mixed.automations[0].appliesTo, [.issues])
-        XCTAssertEqual(try targets(["watched"]).automations[0].appliesTo, [])
+        XCTAssertEqual(try targets(["newer"]).automations[0].appliesTo, [])
         XCTAssertFalse(V0141.items().contains { mixed.automations[0].covers($0) && !$0.isIssue })
         store.mutate { $0.findSessions = true }
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.url!)) as? [String: Any])
-        XCTAssertEqual((saved["automations"] as? [[String: Any]])?.first?["appliesTo"] as? [String], ["watched"])
+        XCTAssertEqual((saved["automations"] as? [[String: Any]])?.first?["appliesTo"] as? [String], ["newer"])
         XCTAssertEqual(try targets("nonsense").automations[0].appliesTo, Automation.defaultTargets)
     }
 
@@ -228,6 +300,9 @@ final class AppliesToTests: XCTestCase {
         // A kind that only a discussion has, on a rule that never sees one: said at once.
         XCTAssertTrue(run(["rule", "add", "--name", "D", "--on", "discussionOpened"]).error.contains("--applies-to discussions"))
         XCTAssertEqual(run(["rule", "add", "--name", "D", "--on", "discussionOpened", "--applies-to", "discussions"]).error, "")
+        XCTAssertTrue(run(["rule", "add", "--name", "P", "--on", "pullOpened"]).error.contains("--applies-to watched"))
+        XCTAssertEqual(run(["rule", "add", "--name", "P", "--on", "pullOpened", "--applies-to", "watched"]).error, "")
+        XCTAssertEqual(store.load().automations.last?.appliesTo, [.watched])
     }
 
     /// `run`, `handler run --dry-run`, `session resume` and `background run` on a discussion.
@@ -333,7 +408,7 @@ final class AppliesToTests: XCTestCase {
         XCTAssertEqual(desk.facts(delivery(i), in: store.load(), launchError: nil, now: t0).link?.sessionID, "for-issue")
         // The activity log.
         let log = dir.appendingPathComponent("activity.jsonl")
-        ActivityLog.write([d, i].map { ActivityEntry(event: V0141.event($0, .comment), pr: $0, account: me, panel: .banner, quiet: nil, phone: false, at: t0) }, appendingTo: log)
+        ActivityLog.write([d, i].map { ActivityEntry(event: V0141.event($0, .comment), pr: $0, account: me, panel: .banner, quiet: nil, phone: false, updates: .everything, at: t0) }, appendingTo: log)
         for (ref, words, other) in [(page, "octo-org/widgets discussion #43", "octo-org/widgets #43"), (short, "octo-org/widgets #43", "discussion")] {
             let lines = run(["activity", "--pr", ref], env: ["PULLPING_ACTIVITY": log.path]).output
             XCTAssertEqual(lines.split(separator: "\n").count, 1)

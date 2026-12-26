@@ -89,7 +89,7 @@ extension GitHubClient {
                             commentCount: item.comments?.totalCount ?? 0, commentPath: comment?.path, commentBody: comment?.body,
                             detail: item.afterCommit?.abbreviatedOid ?? item.currentTitle ?? item.label?.name
                                 ?? item.stateReason.map { $0.lowercased().replacingOccurrences(of: "_", with: " ") },
-                            actorIsBot: item.author?.isBot ?? false)
+                            actorIsBot: item.author?.isBot ?? false, doneByBot: item.actor?.isBot ?? false)
     }
 }
 

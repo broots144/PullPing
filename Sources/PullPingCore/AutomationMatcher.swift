@@ -55,9 +55,10 @@ public enum AutomationMatcher {
     }
 
     /// `myReview`: a trigger condition only, so the Run menu (`applicable`) still lists the rule. The same goes for a pull request that
-    /// is tracked only because of the watch list (`isListOnly`): no event there starts or offers a rule, only a hook of its own.
+    /// is tracked only because of the watch list (`isListOnly`): an event there starts or offers only a hook of its own, and a rule
+    /// that says so (`Automation.startsOn`).
     public static func matches(_ a: Automation, pr: TrackedPR, event: PREvent, me: String, sessions: [SessionLink] = []) -> Bool {
-        a.enabled && a.kinds.contains(event.kind) && (a.isHook || !pr.isListOnly) && fits(a, pr, sessions: sessions) && eligible(event, pr: pr, me: me)
+        a.enabled && a.kinds.contains(event.kind) && a.startsOn(pr) && fits(a, pr, sessions: sessions) && eligible(event, pr: pr, me: me)
             && (a.actors.isEmpty || a.actors.contains { $0.lowercased() == event.actor.lowercased() })
             && (a.myReview?.takes(event, pr: pr) ?? true)
     }

@@ -1,7 +1,7 @@
 import Foundation
 
-/// Issues in repositories I watch (Settings → Repositories → Track Issues in My Repositories, Other Repositories, Excluded
-/// Repositories). Pure.
+/// The repositories I watch (Settings → Repositories: My Repositories, Other Repositories, Excluded Repositories): their issues, pull
+/// requests and discussions, each with a switch of its own. Pure.
 public enum IssueWatch {
     public static let maxRepos = 20
 
@@ -49,7 +49,25 @@ public enum IssueWatch {
         isExcluded(repo, excluded) ? nil : patterns.filter { AutomationMatcher.repoMatches($0, repo) }.map { since[$0] ?? now }.min()
     }
 
+    /// Whether `repo` is at level Everything: every event there alerts, as its checklist says (`UpdateRules`), not only what is new.
+    /// Its own entry in Other Repositories decides, else its owner's (`owner/*`), else My Repositories. `logins`: my accounts'.
+    public static func everything(_ repo: String, _ s: AppSettings, logins: some Sequence<String>) -> Bool {
+        guard !isExcluded(repo, s.excludedIssueRepos) else { return false }
+        let entries = s.watchedIssueRepos.filter { AutomationMatcher.repoMatches($0, repo) }
+        if let entry = entries.first(where: { !$0.hasSuffix("/*") }) ?? entries.first { return s.everythingRepos.contains(entry) }
+        return s.watchOwnedIssues && s.everythingInMine && logins.contains { AutomationMatcher.repoMatches($0 + "/*", repo) }
+    }
+
     private static func isExcluded(_ repo: String, _ excluded: [String]) -> Bool {
         excluded.contains { $0.caseInsensitiveCompare(repo) == .orderedSame }
+    }
+}
+
+extension StateStore {
+    /// Marks the items of repositories at level Everything (`TrackedPR.everything`): on every check, and when the choice changes.
+    public func applyLevels(_ settings: AppSettings, logins: some Sequence<String>) {
+        let changed = state.prs.values.filter { $0.everything != IssueWatch.everything($0.repo, settings, logins: logins) }.map(\.id)
+        guard !changed.isEmpty else { return }
+        update { state in for id in changed { state.prs[id]?.everything.toggle() } }
     }
 }

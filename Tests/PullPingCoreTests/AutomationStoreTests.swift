@@ -171,7 +171,7 @@ final class AutomationStoreTests: XCTestCase {
         try Data(json.utf8).write(to: url)
         let file = AutomationStore(url: url).load()
         let a = try XCTUnwrap(file.automations.first)
-        XCTAssertEqual(file.version, 3)  // no version = 1, migrated on load
+        XCTAssertEqual(file.version, 4)  // no version = 1, migrated on load
         XCTAssertTrue(file.enabled)
         XCTAssertEqual(a.kinds, [.comment])
         XCTAssertEqual([a.enabled, a.isHook], [true, false])
@@ -234,14 +234,14 @@ final class AutomationStoreTests: XCTestCase {
     /// A new handler gets the actionable kinds; one saved before the choice keeps [] (every kind).
     func testHandlerKinds() throws {
         XCTAssertEqual(Automation.defaultHandler().kinds, [.comment, .mentioned, .reviewRequested, .reviewChangesRequested, .reviewCommented,
-                                                           .reviewApproved, .reviewDismissed, .assigned, .ciFailed, .readyForReview, .reopened, .issueOpened, .discussionOpened])
+                                                           .reviewApproved, .reviewDismissed, .assigned, .ciFailed, .readyForReview, .reopened, .issueOpened, .discussionOpened, .pullOpened])
         XCTAssertEqual(AutomationFile().handler.kinds, Automation.defaultHandlerKinds)
         let old = #"{ "handler": { "id": "00000000-0000-4000-8000-00000000AC71", "name": "Handle with Agent", "kinds": [], "prompt": "p", "workingDirectory": "{repo_dir}", "createdAt": "\#(iso(t0))" } }"#
         try Data(old.utf8).write(to: url)
         XCTAssertEqual(AutomationStore(url: url).load().handler.kinds, [])
     }
 
-    /// Version 2 adds `issueOpened` to a handler that still has version 1's default kinds, version 3 `discussionOpened`; edited
+    /// Version 2 adds `issueOpened` to a handler that still has version 1's default kinds, version 3 `discussionOpened`, version 4 `pullOpened`; edited
     /// kinds, and a version 2 file without `issueOpened`, stay as they are.
     func testHandlerKindsMigration() throws {
         func load(version: Int, kinds: [EventKind]) throws -> AutomationFile {
@@ -252,14 +252,14 @@ final class AutomationStoreTests: XCTestCase {
         let legacy = Array(Automation.legacyHandlerKinds)
         let migrated = try load(version: 1, kinds: legacy)
         XCTAssertEqual(migrated.handler.kinds, Automation.defaultHandlerKinds)
-        XCTAssertEqual(migrated.version, 3)
+        XCTAssertEqual(migrated.version, 4)
         AutomationStore(url: url).mutate { $0.findSessions = true }  // saved on the next change
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        XCTAssertEqual(saved["version"] as? Int, 3)
+        XCTAssertEqual(saved["version"] as? Int, 4)
         XCTAssertEqual(AutomationStore(url: url).load().handler.kinds, Automation.defaultHandlerKinds)
         XCTAssertEqual(try load(version: 1, kinds: [.ciFailed, .comment]).handler.kinds, [.ciFailed, .comment], "edited kinds stay")
         XCTAssertEqual(try load(version: 2, kinds: legacy).handler.kinds, Automation.legacyHandlerKinds, "a version 2 file is not migrated again")
-        XCTAssertEqual(AutomationFile().version, 3)
+        XCTAssertEqual(AutomationFile().version, 4)
     }
 
     func testSetLinkReplacesCaseInsensitively() {

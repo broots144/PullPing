@@ -47,16 +47,16 @@ enum GraphQL {
             nodes { __typename
               ... on IssueComment { id createdAt url body author { __typename login } }
               ... on PullRequestReview { id submittedAt url body state author { __typename login } comments(first: 1) { totalCount nodes { body path } } }
-              ... on ReadyForReviewEvent { id createdAt actor { login } }
-              ... on ConvertToDraftEvent { id createdAt actor { login } }
-              ... on MergedEvent { id createdAt actor { login } }
-              ... on ClosedEvent { id createdAt actor { login } }
-              ... on ReopenedEvent { id createdAt actor { login } }
-              ... on HeadRefForcePushedEvent { id createdAt actor { login } afterCommit { abbreviatedOid } }
-              ... on ReviewDismissedEvent { id createdAt actor { login } }
-              ... on RenamedTitleEvent { id createdAt actor { login } currentTitle }
-              ... on LabeledEvent { id createdAt actor { login } label { name } }
-              ... on UnlabeledEvent { id createdAt actor { login } label { name } }
+              ... on ReadyForReviewEvent { id createdAt actor { __typename login } }
+              ... on ConvertToDraftEvent { id createdAt actor { __typename login } }
+              ... on MergedEvent { id createdAt actor { __typename login } }
+              ... on ClosedEvent { id createdAt actor { __typename login } }
+              ... on ReopenedEvent { id createdAt actor { __typename login } }
+              ... on HeadRefForcePushedEvent { id createdAt actor { __typename login } afterCommit { abbreviatedOid } }
+              ... on ReviewDismissedEvent { id createdAt actor { __typename login } }
+              ... on RenamedTitleEvent { id createdAt actor { __typename login } currentTitle }
+              ... on LabeledEvent { id createdAt actor { __typename login } label { name } }
+              ... on UnlabeledEvent { id createdAt actor { __typename login } label { name } }
             }
           }
         }
@@ -69,11 +69,11 @@ enum GraphQL {
             pageInfo { hasNextPage endCursor }
             nodes { __typename
               ... on IssueComment { id createdAt url body author { __typename login } }
-              ... on ClosedEvent { id createdAt actor { login } stateReason }
-              ... on ReopenedEvent { id createdAt actor { login } }
-              ... on RenamedTitleEvent { id createdAt actor { login } currentTitle }
-              ... on LabeledEvent { id createdAt actor { login } label { name } }
-              ... on UnlabeledEvent { id createdAt actor { login } label { name } }
+              ... on ClosedEvent { id createdAt actor { __typename login } stateReason }
+              ... on ReopenedEvent { id createdAt actor { __typename login } }
+              ... on RenamedTitleEvent { id createdAt actor { __typename login } currentTitle }
+              ... on LabeledEvent { id createdAt actor { __typename login } label { name } }
+              ... on UnlabeledEvent { id createdAt actor { __typename login } label { name } }
             }
           }
         }

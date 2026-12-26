@@ -46,7 +46,7 @@ public actor Poller {
     private let saveTokens: @Sendable (Account, OAuthTokens) async -> Bool
     private let store: StateStore
     private let settings: @Sendable () -> AppSettings
-    private let hooks: @Sendable () -> [PRRef]
+    private let automations: @Sendable () -> [Automation]
     private let now: @Sendable () -> Date
     private var busy: Set<UUID> = []
     private var failures: [UUID: Int] = [:]
@@ -65,11 +65,11 @@ public actor Poller {
 
     /// `refreshToken` / `saveTokens`: the Sign in with GitHub refresh token and where a refreshed pair goes (the keychain in the app);
     /// `saveTokens` returns false when the pair was not saved (keychain write failed, account removed meanwhile).
-    /// `hooks`: the items that agent hooks follow: CI is waited for there also on a list-only pull request.
+    /// `automations`: the enabled rules and hooks: where one acts on it, CI is waited for also on a list-only pull request.
     public init(transport: GraphQLTransport, tokenProvider: @escaping @Sendable (Account) -> String?,
                 refreshToken: @escaping @Sendable (Account) -> String? = { _ in nil },
                 saveTokens: @escaping @Sendable (Account, OAuthTokens) async -> Bool = { _, _ in true }, state: StateStore,
-                settings: @escaping @Sendable () -> AppSettings, hooks: @escaping @Sendable () -> [PRRef] = { [] },
+                settings: @escaping @Sendable () -> AppSettings, automations: @escaping @Sendable () -> [Automation] = { [] },
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.transport = transport
         self.tokenProvider = tokenProvider
@@ -77,7 +77,7 @@ public actor Poller {
         self.saveTokens = saveTokens
         self.store = state
         self.settings = settings
-        self.hooks = hooks
+        self.automations = automations
         self.now = now
     }
 
@@ -203,8 +203,11 @@ public actor Poller {
             let s = settings(), trackIssues = s.trackIssues
             let found = try await client.discover(issues: trackIssues, watched: trackIssues
                 ? IssueWatch.query(owned: s.watchOwnedIssues, extra: s.watchedIssueRepos, excluded: s.excludedIssueRepos) : nil, pulls: s.trackPullRequests
-                ? IssueWatch.query(owned: false, extra: s.watchedIssueRepos, excluded: s.excludedIssueRepos, pulls: true) : nil)
-            let patterns = trackIssues ? IssueWatch.patterns(login: found.login, owned: s.watchOwnedIssues, extra: s.watchedIssueRepos) : []
+                ? IssueWatch.query(owned: s.watchOwnedIssues, extra: s.watchedIssueRepos, excluded: s.excludedIssueRepos, pulls: true) : nil)
+            let watchList = IssueWatch.patterns(login: found.login, owned: s.watchOwnedIssues, extra: s.watchedIssueRepos), patterns = trackIssues ? watchList : []
+            // Every account's: a pull request in what another of mine owns is on the list too, whoever polls.
+            let logins = ownLogins.union([found.login.lowercased()])
+            let pullList = logins.reduce(watchList) { list, login in list + IssueWatch.patterns(login: login, owned: s.watchOwnedIssues, extra: []) }
             stats.login = found.login
             (stats.involved, stats.requested, stats.reviewed, stats.issues, stats.watched, stats.watchedPulls, stats.pages)
                 = (found.involved, found.requested, found.reviewed, found.issues, found.watched, found.watchedPulls, found.pages)
@@ -240,9 +243,20 @@ public actor Poller {
             }
             // Another account had it from the list alone: it starts over here, or a request for my review would count as old.
             func takesOver(_ old: TrackedPR, _ state: TrackedState) -> Bool { old.isListOnly && old.accountID != account.id && !held(old, state) }
-            // CI is not waited for on a list-only PR, unless a hook follows it: in a busy repository that would read dozens on every poll.
-            let followed = before.prs.values.contains { $0.isListOnly && $0.ci == .pending } ? hooks() : []
-            func waitsForCI(_ old: TrackedPR) -> Bool { !old.isListOnly || followed.contains { $0.matches(old) } }
+            // CI is not waited for on a list-only PR, unless its result was asked for (an update ticked at level Everything, a rule, a
+            // hook): in a busy repository that would read dozens on every poll.
+            let ci: Set<EventKind> = [.ciPassed, .ciFailed], updates = s.updates
+            let pending = before.prs.values.contains { $0.isListOnly && $0.ci == .pending }
+            // With or without a linked session: that is decided when the event is there.
+            let followers = !pending ? [] : automations().map { rule -> Automation in
+                var rule = rule
+                rule.sessionID = nil
+                return rule
+            }
+            func waitsForCI(_ old: TrackedPR) -> Bool {
+                !old.isListOnly || (!updates.kinds(for: old.repo).isDisjoint(with: ci) && IssueWatch.everything(old.repo, s, logins: logins))
+                    || followers.contains { $0.isHook ? $0.pr!.matches(old) : !$0.kinds.isDisjoint(with: ci) && $0.startsOn(old) && AutomationMatcher.fits($0, old) }
+            }
 
             // 3. Changed = new, updated, state changed, or CI still pending (CI completion does not bump updatedAt),
             // or the requested search disagrees with the team-request role (the search index lags the PR),
@@ -300,7 +314,7 @@ public actor Poller {
                     // Checked again: another account's poll may have stored it meanwhile.
                     if let entry, held(entry, state) { continue }
                     let previous = entry.flatMap { takesOver($0, state) ? $0 : nil }, list = viaList(snapshot.id)
-                    let pullsSince = isNew && list ? IssueWatch.since(snapshot.repo, patterns: s.watchedIssueRepos, since: before.pullsSince?[account.id] ?? [:],
+                    let pullsSince = isNew && list ? IssueWatch.since(snapshot.repo, patterns: watchList, since: before.pullsSince?[account.id] ?? [:],
                                                                      excluded: s.excludedIssueRepos, now: t) : nil
                     var (pr, new) = EventEngine.diff(old: previous == nil ? entry : nil, snapshot: snapshot, me: found.login, accountID: account.id,
                                                      inRequestedSearch: stamp?.inRequested ?? false, inReviewedSearch: stamp?.inReviewed ?? false,
@@ -328,12 +342,12 @@ public actor Poller {
                 let current = state
                 state.prs = state.prs.filter { id, pr in
                     !pr.isListOnly || (s.trackPullRequests && (stamps[id]?.watchedRank != nil
-                        || IssueWatch.matches(pr.repo, s.watchedIssueRepos, excluded: s.excludedIssueRepos)
+                        || IssueWatch.matches(pr.repo, pullList, excluded: s.excludedIssueRepos)
                         || (pr.accountID != account.id && polled(pr.accountID, current))))
                 }
                 if s.trackPullRequests {
                     let dates = state.pullsSince?[account.id] ?? [:]
-                    state.pullsSince = (state.pullsSince ?? [:]).merging([account.id: Dictionary(s.watchedIssueRepos.map { ($0, dates[$0] ?? t) },
+                    state.pullsSince = (state.pullsSince ?? [:]).merging([account.id: Dictionary(watchList.map { ($0, dates[$0] ?? t) },
                                                                                                 uniquingKeysWith: { a, _ in a })]) { $1 }
                 } else { state.pullsSince = nil }
                 var all = state.watchedSince ?? [:]
@@ -392,6 +406,7 @@ public actor Poller {
             discussionFailures[account.id] = count == 0 ? nil
                 : (count, t.addingTimeInterval(count == 1 ? 0 : Self.backoff(failures: count - 1, interval: Double(s.pollIntervalMinutes * 60))))
         }
+        store.applyLevels(s, logins: logins)
         // A failure is only a missed update: the next poll asks again.
         result.stats.lastWords = (try? await client.readLastWords(account.id, logins: logins, countBots: s.countBotIssues, store: store)) ?? 0
         result.stats.extraCost = client.cost

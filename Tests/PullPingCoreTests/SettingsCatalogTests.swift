@@ -38,7 +38,7 @@ class SettingsCase: XCTestCase {
     /// A valid value for every key that is not its default. A new setting needs one here.
     var samples: [String: String] {
         ["trackIssues": "false", "watchOwnedIssues": "false", "watchedIssueRepos": "octo-org/widgets,octo-org/*", "excludedIssueRepos": "octo-org/legacy",
-         "trackDiscussions": "true", "trackPullRequests": "true", "countBotIssues": "true", "notificationsEnabled": "false", "pausedUntil": t0.ISO8601Format(), "autoHideSeconds": "12", "playSound": "false",
+         "everythingRepos": "octo-org/widgets", "everythingInMine": "true", "trackDiscussions": "true", "trackPullRequests": "true", "countBotIssues": "true", "notificationsEnabled": "false", "pausedUntil": t0.ISO8601Format(), "autoHideSeconds": "12", "playSound": "false",
          "needStyles": #"{"mentioned":"off"}"#, "updateKinds": "merged,closed", "updateKindsByRepo": #"{"octo-org/widgets":["merged"],"octo-org/*":[]}"#,
          "ignoreBots": "true", "reminderMinutes": "0", "alertStyles": #"{"review":"capsule"}"#, "groupRows": "alwaysExpanded", "app.menuBarIcon": "false",
          "badgeMode": "allUnread", "badgeReasons": "to review", "menuBarDot": "false", "ntfyServer": "https://ntfy.example.org", "ntfyTopic": "team-prs",
@@ -151,7 +151,7 @@ final class SettingsCatalogTests: SettingsCase {
         refused("set", "pausedUntil", "soon", says: "ISO 8601")
         refused("set", "automations.folders", "--add", "/nowhere/at/all", says: "not an existing folder")
         refused("set", "handler.kinds", "[]", says: "needs at least one kind, or all")
-        refused("set", "handler.appliesTo", "[]", says: "needs at least one of involved, issues, discussions")
+        refused("set", "handler.appliesTo", "[]", says: "needs at least one of involved, watched, issues, discussions")
         refused("set", "handler.prompt", " ", says: "the text is empty")
         refused("set", "prompts", #"{"review":""}"#, "--merge", says: "review: the text is empty")
         refused("set", "prompts", "--remove", "reviews", says: "unknown entry reviews")
@@ -163,6 +163,17 @@ final class SettingsCatalogTests: SettingsCase {
         refused("set", "ignoreBots", "--add", "x", says: "--add needs a list setting", status: 2)
         refused("set", "updateKinds", "merged", "--add", "closed", says: "not both", status: 2)
         XCTAssertTrue(run("set", "targets", #"[{"id":"g","launcher":"ghostty"}]"#, installed: { $0 != .ghostty }).error.contains("Ghostty is not installed"))
+    }
+
+    /// A level belongs to an entry of the watch list: none without one, and it goes with it.
+    func testALevelNeedsItsRepository() {
+        refused("set", "everythingRepos", "octo-org/widgets", says: "octo-org/widgets is not in watchedIssueRepos (pullping repos watch octo-org/widgets --everything does both)")
+        run("set", "watchedIssueRepos", "octo-org/widgets,octo-org/*")
+        XCTAssertEqual(run("set", "everythingRepos", "Octo-Org/Widgets").output, #"everythingRepos = ["octo-org/widgets"]"#)
+        XCTAssertEqual(run("set", "watchedIssueRepos", "--remove", "octo-org/widgets").output,
+                       #"watchedIssueRepos = ["octo-org/*"]"# + "\n" + #"everythingRepos: ["octo-org/widgets"] → []"#)
+        run("set", "watchedIssueRepos", "--add", "octo-org/widgets")
+        XCTAssertEqual(saved.everythingRepos, [], "watched again: at New Items")
     }
 
     func testListsAndObjectsChangeInPart() {
@@ -283,7 +294,9 @@ final class SettingsCatalogTests: SettingsCase {
             return p.settings
         }
         for (mine, theirs) in zip(keys, keys.dropFirst() + keys.prefix(1)) {
-            let old = AppSettings(), app = try with(mine, old), disk = try with(theirs, old)
+            var old = AppSettings()
+            if [mine, theirs].contains("everythingRepos") { old.watchedIssueRepos = ["octo-org/widgets"] }  // a level needs its repository
+            let app = try with(mine, old), disk = try with(theirs, old)
             prefs.set(DefaultsKey.settings, try JSONEncoder().encode(disk))
             prefs.save(app, was: old)
             XCTAssertEqual(prefs.settings, try with(theirs, app), "\(mine) in the app, \(theirs) from the command line")

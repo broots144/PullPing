@@ -202,7 +202,7 @@ final class DiscussionTests: XCTestCase {
         hub.items["D_1"]!.comments = [.init(id: "C_1", author: "bob", at: at(200)), .init(id: "C_3", at: at(500))]
         let later = try await poll(540)
         XCTAssertEqual(later.events.map(\.id), ["C_3"])
-        XCTAssertEqual(Notify.reason(later.events[0], pr: try item()), .newComments)
+        XCTAssertEqual(Notify.reason(later.events[0], pr: try item(), updates: .everything), .newComments)
         XCTAssertEqual(try item().roles, [.commenter, .mentioned])
     }
 

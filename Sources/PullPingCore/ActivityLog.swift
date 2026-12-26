@@ -134,7 +134,7 @@ public struct ActivityEntry: Codable, Sendable, Equatable {
     }
 
     /// A poll event or reminder and what PullPing did with it.
-    public init(event e: PREvent, pr: TrackedPR, account: String, panel: Panel, quiet: Quiet?, phone: Bool, at: Date) {
+    public init(event e: PREvent, pr: TrackedPR, account: String, panel: Panel, quiet: Quiet?, phone: Bool, updates: UpdateRules, at: Date) {
         self.init(at: at, kind: .event, pr: pr, account: account)
         url = e.url ?? pr.url
         event = e.kind
@@ -144,7 +144,7 @@ public struct ActivityEntry: Codable, Sendable, Equatable {
         self.quiet = quiet
         self.phone = phone
         own = e.isOwn && e.bot != true ? true : nil
-        need = quiet == .activityOnly ? nil : Notify.reason(e, pr: pr)
+        need = quiet == .activityOnly ? nil : Notify.reason(e, pr: pr, updates: updates)
     }
 
     /// A launch PullPing started (app or `pullping run`); `error` nil = it started.

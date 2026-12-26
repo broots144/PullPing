@@ -312,17 +312,23 @@ and sign-in are the user's to do in the app).
 for every repository, `updateKindsByRepo` gives one repository (`owner/name`) or owner (`owner/*`) a list of its own, used
 instead of the checklist: `owner/name` wins over `owner/*`, which wins over `updateKinds`, and an empty list means no
 updates from there. Comments and reviews in it are for the repositories the user watches; on the user's own items they
-come as New comments (`needStyles`). `trackDiscussions` adds GitHub Discussions in the watched repositories, and
-`trackPullRequests` every open pull request in `watchedIssueRepos`; `pullOpened` in the checklist announces a new one. No
-rule or Handle with Agent offer starts from a pull request the user has no part in, only a hook on that one:
+come as New comments (`needStyles`).
+
+**Watched repositories** are the user's own (`watchOwnedIssues`) and the ones in `watchedIssueRepos`. `trackIssues`,
+`trackPullRequests` and `trackDiscussions` say what is followed there. Each has a level: at first only new items alert;
+with `--everything` (setting `everythingRepos`; `everythingInMine` for the user's own) every event ticked in its checklist
+does, by people, never by bots. A pull request the user has no part in starts no rule and offers no Handle with Agent until
+that rule or the handler applies to `watched`; ask before adding it, and before `--auto` there, since anyone can open one:
 
 ```bash
 pullping settings set updateKinds --add newCommits --remove closed
 pullping settings set updateKindsByRepo '{"octo-org/widgets":["merged","discussionOpened"],"octo-org/*":[]}' --merge
 pullping settings set updateKindsByRepo --remove octo-org/widgets       # back to the checklist
-pullping settings set trackDiscussions true
-pullping settings set watchedIssueRepos --add octo-org/widgets
 pullping settings set trackPullRequests true
+pullping settings set trackDiscussions true
+pullping repos watch octo-org/widgets --everything       # without --everything: new items only
+pullping repos unwatch octo-org/widgets
+pullping rule add --name "New pull requests" --on pullOpened --applies-to watched --repos octo-org/widgets --by "<your agent> setup"
 ```
 
 A copy of everything (settings, rules, which accounts are on; never a token, a linked session, a hook or the ntfy topic),

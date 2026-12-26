@@ -391,12 +391,15 @@ private struct Catalog {
     mutating func accountsAndRepositories() {
         section("Repositories")
         app("trackIssues", .flag, "Track open issues you opened, are assigned to, are mentioned in or comment on.")
-        app("watchOwnedIssues", .flag, "With trackIssues: every open issue in repositories your accounts own.")
+        app("watchOwnedIssues", .flag, "Watch the repositories your accounts own: every open issue (with trackIssues), pull request (trackPullRequests) and discussion (trackDiscussions) there.")
         app("watchedIssueRepos", .list("owner/name or owner/*, at most \(IssueWatch.maxRepos)", max: IssueWatch.maxRepos, ordered: false, Self.repo(wildcards: true)),
-            "More repositories whose issues are tracked (with trackIssues), and whose pull requests are (with trackPullRequests).")
+            "More repositories to watch, for the same three. pullping repos watch and unwatch change one at a time.")
+        app("everythingRepos", .list("entries of watchedIssueRepos", max: IssueWatch.maxRepos, ordered: false, Self.repo(wildcards: true)),
+            "The watched repositories at level Everything: every event ticked in their Updates checklist (updateKinds, updateKindsByRepo) alerts, not only new issues, pull requests and discussions. owner/name wins over owner/*. Bots stay quiet.")
+        app("everythingInMine", .flag, "The same level for the repositories your accounts own, with watchOwnedIssues. A repository in watchedIssueRepos follows its own level.")
         app("excludedIssueRepos", .list("owner/name, at most \(IssueWatch.maxRepos)", max: IssueWatch.maxRepos, ordered: false, Self.repo(wildcards: false)),
             "Repositories left out of the watched ones.")
-        app("trackPullRequests", .flag, "Track every open pull request in watchedIssueRepos, not only those that involve you, also with trackIssues off. Rules and Handle with Agent leave the ones you have no part in alone.")
+        app("trackPullRequests", .flag, "Track every open pull request in the watched repositories, not only those that involve you, also with trackIssues off. Rules and Handle with Agent leave the ones you have no part in alone, unless they apply to watched.")
         app("trackDiscussions", .flag, "Track GitHub Discussions in the same repositories as the watched issues, also with trackIssues off.")
         app("countBotIssues", .flag, "Waiting for My Reply also lists issues in your own repositories that a bot opened and nobody answered.")
     }
@@ -411,7 +414,7 @@ private struct Catalog {
         app("needStyles", .map("reason (\(reasons.joined(separator: ", ")))", key: Self.oneOf(reasons), value: .choice(NotificationStyle.allCases.map(\.rawValue))),
             "How each reason notifies: a banner hides by itself, an alert stays. A reminder you set always stays.")
         app("updateKinds", .names(Self.updateKinds),
-            "The Updates checklist: what alerts though nobody waits for you, everywhere but the repositories in updateKindsByRepo. comment and the review kinds are for watched repositories: on your own items New comments tells you.")
+            "The Updates checklist: what alerts though nobody waits for you, everywhere but the repositories in updateKindsByRepo. comment and the review kinds are for repositories at level Everything (everythingRepos): on your own items New comments tells you.")
         app("updateKindsByRepo", .map("owner/name or owner/*", key: Self.repo(wildcards: true), value: .names(Self.updateKinds)),
             "A checklist of its own for one repository or owner, used instead of updateKinds, never added to it. owner/name wins over owner/*; an empty list = no updates from there.")
         app("ignoreBots", .flag, "Comments, reviews, mentions, new issues and CI results by bots stay quiet and start nothing.")
@@ -488,7 +491,7 @@ private struct Catalog {
             h.kinds.isEmpty ? ["all"] : kinds.filter { raw in h.kinds.contains { $0.rawValue == raw } }
         }, write: { h, value in h.kinds = Set((value as? [String] ?? []).compactMap(EventKind.init)) })  // all: empty = every kind
         let targets = AutomationTarget.allCases
-        handler("appliesTo", "appliesTo", .names(targets.map(\.rawValue)), "The items it is for: involved = pull requests; discussions are off until you add them.",
+        handler("appliesTo", "appliesTo", .names(targets.map(\.rawValue)), "The items it is for: involved = pull requests that involve you; watched = the ones you only watch. watched and discussions are off until you add them.",
                 read: { h in targets.filter(h.appliesTo.contains).map(\.rawValue) },
                 write: { h, value in h.appliesTo = Set((value as? [String] ?? []).compactMap(AutomationTarget.init)) })
         handler("agent", "agent", .choice(AgentKind.allCases.map(\.rawValue)), "The agent it starts.", read: { $0.agent.rawValue },

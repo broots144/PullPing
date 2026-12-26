@@ -10,11 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Dismiss** on every pull request, issue and discussion: one click takes it out of Needs Me and the menu-bar number until someone else does something new on it. It is in the panel, the main window, the menus and on notifications, with Undo, the key D (⇧⌘D) and `pullping dismiss <url>` / `undismiss`. An issue or discussion that waits for your reply says **No Reply Needed**.
 - **What an item is, at a glance**: a pull request, an issue and a discussion each have their own tile (colour, shape and icon) and their own word before the repository, in the panel, the window and the notifications. The first pill says why it needs you and is filled in its colour.
-- **Track Pull Requests** (Settings → Repositories, off by default) follows every open pull request in Other Repositories, not only those that involve you, with one banner when a person other than you opens a new one (New pull requests, under Settings → Notifications → Updates). What was open before is listed quietly. The ones you have no part in stay under Watching and never in Needs Me, and rules, background reviews and Handle with Agent offers leave them alone. Turning it off, or taking the repository off the list, removes them. News on them shows in the list but does not light the menu-bar dot. Thanks to @broots144 for the feature (#38, #41).
+- **Track Pull Requests** (Settings → Repositories, off by default) follows every open pull request in your watched repositories, not only those that involve you, with one banner when a person other than you opens a new one (New pull requests, under Settings → Notifications → Updates). What was open before is listed quietly. The ones you have no part in stay under Watching, in a section of their own, and never in Needs Me, and rules, background reviews and Handle with Agent offers leave them alone. Turning it off, or taking the repository off the list, removes them. News on them shows in the list but does not light the menu-bar dot. Thanks to [@broots144](https://github.com/broots144) ([#38](https://github.com/roypadina/PullPing/issues/38), [#41](https://github.com/roypadina/PullPing/pull/41)).
+- **Everything, per repository.** Each watched repository, and My Repositories, has a level in Settings → Repositories: New Items, as before, or Everything, which also tells you when other people comment, review, merge or close there. The Updates list says which events, and **Events…** gives a repository a list of its own. Bots stay quiet, and only ticked events light the menu-bar dot. It builds on @broots144's Track Pull Requests.
+- `pullping repos watch <owner/name | owner/*> [--everything]` and `pullping repos unwatch`; settings `everythingRepos` and `everythingInMine`.
+- **Rules for pull requests you only watch**: tick Pull requests in watched repositories under Applies to (`--applies-to watched`), for a rule or for Handle with Agent. Until you do, nothing starts there. New event for rules: New pull request (`pullOpened`). New prompt text: New pull request in a watched repository (`pullping prompts show newPullRequest`).
 
 ### Changed
 - **Hide is now Dismiss.** Items you hid come back when something new happens on them; use Mute for one that should stay away. `pullping pr hide` still works. Dismissing also marks the item read and stops its review reminders.
 - On notifications, Dismiss takes Mute's place (Mute is under Snooze ⌄). Dismiss All, which only closes the notifications, is now called Close All.
+- Settings → Repositories has one row per watched repository instead of a line of text, and Track Discussions moved there from Notifications. Issues in My Repositories is now called Issues in Watched Repositories.
+
+### Fixed
+- Closing Settings no longer undoes a change that `pullping` made to the watched or excluded repositories while it was open.
 
 ## [0.15.1] - 2026-12-26
 

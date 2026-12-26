@@ -71,7 +71,7 @@ public struct SupportPromptState: Codable, Equatable, Sendable {
     public static func moment(_ event: PREvent, pr: TrackedPR) -> Moment? {
         guard event.seeded != true, pr.isPullRequest, pr.roles.contains(.author) else { return nil }
         if event.kind == .merged || (event.kind == .reviewApproved && !event.isOwn) { return .success }
-        return Notify.reason(event, pr: pr).map(trouble.contains) == true ? .stress : nil
+        return Notify.reason(event, pr: pr, updates: UpdateRules(kinds: [])).map(trouble.contains) == true ? .stress : nil
     }
 
     /// The receipt's "Kept quiet": others' updates, and bot or CI events `ignoreBots` silenced, that asked nothing of you and

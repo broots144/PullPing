@@ -6,6 +6,5 @@ final class UpdateGroupsTests: XCTestCase {
         let grouped = UpdateGroup.allCases.flatMap(\.kinds)
         XCTAssertEqual(grouped.count, Set(grouped).count)
         XCTAssertEqual(Set(grouped), Set(UpdateRules.choices))
-        XCTAssertEqual(UpdateGroup.shown.count, UpdateGroup.allCases.count - 2, "comments and reviews: not yet")
     }
 }

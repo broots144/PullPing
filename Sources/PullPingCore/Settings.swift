@@ -99,13 +99,19 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var phoneOthers: Set<EventKind> = []
     /// Open issues I'm involved in are tracked alongside pull requests (Settings > Repositories).
     public var trackIssues = true
-    /// With `trackIssues`: every open issue in repositories the account owns (`IssueWatch`).
+    /// My Repositories are watched: the open issues (with `trackIssues`), pull requests (`trackPullRequests`) and discussions
+    /// (`trackDiscussions`) in what the account owns (`IssueWatch`).
     public var watchOwnedIssues = true
     /// With `trackIssues`: more repositories, `owner/name` or `owner/*` (`IssueWatch.parse`d patterns).
     public var watchedIssueRepos: [String] = []
     /// With `trackIssues`: repositories left out of the watched search (`IssueWatch.parse(_, wildcards: false)`).
     public var excludedIssueRepos: [String] = []
-    /// Open pull requests in `watchedIssueRepos` without `excludedIssueRepos`, whether or not issues are on (`TrackedPR.isListOnly`).
+    /// The entries of `watchedIssueRepos` at level Everything: every event the checklist has alerts there, not only what is new
+    /// (`IssueWatch.everything`). One that is not in that list means nothing.
+    public var everythingRepos: [String] = []
+    /// The same for the repositories my accounts own, with `watchOwnedIssues`.
+    public var everythingInMine = false
+    /// Open pull requests in the watched repositories (the same list as the watched issues), whether or not issues are on (`TrackedPR.isListOnly`).
     public var trackPullRequests = false
     /// Discussions in the watched repositories (`DiscussionWatch`): the same list as the watched issues, whether or not those are on.
     public var trackDiscussions = false
@@ -168,6 +174,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         watchOwnedIssues = try value(.watchOwnedIssues, watchOwnedIssues)
         watchedIssueRepos = try value(.watchedIssueRepos, watchedIssueRepos)
         excludedIssueRepos = try value(.excludedIssueRepos, excludedIssueRepos)
+        everythingRepos = try value(.everythingRepos, everythingRepos)
+        everythingInMine = try value(.everythingInMine, everythingInMine)
         trackPullRequests = try value(.trackPullRequests, trackPullRequests)
         trackDiscussions = try value(.trackDiscussions, trackDiscussions)
         countBotIssues = try value(.countBotIssues, countBotIssues)

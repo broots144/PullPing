@@ -20,8 +20,9 @@ public enum EventEngine {
         var events: [PREvent] = []
 
         /// `bot`: by a bot or CI (`PREvent.bot`); silent with `ignoreBots`, and its mention doesn't make me `.mentioned`.
+        /// `app`: by a bot, but nothing `ignoreBots` silences (`PREvent.app`).
         /// `text`: the full body the event quotes (`PREvent.excerpt`), `path` its inline comment's file.
-        func add(_ id: String, _ kind: EventKind, _ actor: String, _ at: Date, _ summary: String, _ url: URL?, silent: Bool, bot: Bool = false,
+        func add(_ id: String, _ kind: EventKind, _ actor: String, _ at: Date, _ summary: String, _ url: URL?, silent: Bool, bot: Bool = false, app: Bool = false,
                  text: String? = nil, path: String? = nil) {
             guard seen.insert(id).inserted else { return }
             pr.seenEventIDs.append(id)
@@ -30,6 +31,7 @@ public enum EventEngine {
                                 isOwn: silent || quiet)
             if silent && isNew { event.seeded = true }
             if bot { event.bot = true }
+            if app { event.app = true }
             event.excerpt = text.flatMap { PopupText.excerpt($0, me: meLower) }
             event.path = path
             events.append(event)
@@ -73,16 +75,16 @@ public enum EventEngine {
                 }
             case "ClosedEvent":
                 if mergedMinutes.contains(minute(node.at)) { seen.insert(node.id); pr.seenEventIDs.append(node.id) }  // merged says it
-                else { add(node.id, .closed, node.actor, node.at, node.detail.map { "as \($0)" } ?? "", s.url, silent: silent) }
+                else { add(node.id, .closed, node.actor, node.at, node.detail.map { "as \($0)" } ?? "", s.url, silent: silent, app: node.doneByBot) }
             case "HeadRefForcePushedEvent":
                 forcePushed = true
-                add(node.id, .newCommits, node.actor, node.at, "force-pushed \(node.detail ?? "")", s.url, silent: silent)
+                add(node.id, .newCommits, node.actor, node.at, "force-pushed \(node.detail ?? "")", s.url, silent: silent, app: node.doneByBot)
             case "RenamedTitleEvent":
-                add(node.id, .retitled, node.actor, node.at, node.detail ?? "", s.url, silent: silent)
+                add(node.id, .retitled, node.actor, node.at, node.detail ?? "", s.url, silent: silent, app: node.doneByBot)
             case "LabeledEvent", "UnlabeledEvent":
-                add(node.id, .labeled, node.actor, node.at, (node.type == "LabeledEvent" ? "added " : "removed ") + (node.detail ?? ""), s.url, silent: silent)
+                add(node.id, .labeled, node.actor, node.at, (node.type == "LabeledEvent" ? "added " : "removed ") + (node.detail ?? ""), s.url, silent: silent, app: node.doneByBot)
             default:
-                if let kind = simple[node.type] { add(node.id, kind, node.actor, node.at, "", node.url ?? s.url, silent: silent, bot: node.actorIsBot) }
+                if let kind = simple[node.type] { add(node.id, kind, node.actor, node.at, "", node.url ?? s.url, silent: silent, bot: node.actorIsBot, app: node.doneByBot) }
             }
         }
 
@@ -92,7 +94,8 @@ public enum EventEngine {
             let headChanged = !old.headOID.isEmpty && old.headOID != s.headOID
             if headChanged && !forcePushed {
                 let actor = s.headAuthorLogin ?? "someone"
-                add("head:\(s.headOID)", .newCommits, actor, now, "pushed \(s.headOID.prefix(7))", s.url, silent: mine(actor))
+                add("head:\(s.headOID)", .newCommits, actor, now, "pushed \(s.headOID.prefix(7))", s.url, silent: mine(actor),
+                    app: actor.hasSuffix("[bot]"))  // a commit names its author, not an account's kind
             }
             // A new head starts over: report only once its CI settles. Open only: GitHub keeps computing a closed or merged
             // pull request's mergeability (often DIRTY once the base moves on), and nothing is left to fix there.

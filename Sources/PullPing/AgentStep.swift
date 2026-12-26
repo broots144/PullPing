@@ -81,7 +81,7 @@ extension Store {
     /// What a click would start; a pull request that is only on the watch list offers nothing until
     /// the user started a run on it from its menu.
     private func agentOffer(_ pr: TrackedPR, menu: (@MainActor () -> NSMenu)?) -> AgentStep? {
-        guard handlerShown(for: pr), !pr.isListOnly || clickedRuns[pr.id] != nil else { return nil }
+        guard handlerShown(for: pr), handler.startsOn(pr) || clickedRuns[pr.id] != nil else { return nil }
         let id = pr.id
         let place = automationFile.defaultTarget.name, noun = pr.isPullRequest ? "pull request" : pr.noun
         if let link = link(for: pr) {

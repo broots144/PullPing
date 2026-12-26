@@ -99,6 +99,7 @@ final class FeedbackUsageTests: XCTestCase {
         store.settings.ntfyTopic = "secret-topic"
         store.settings.ntfyServer = "https://ntfy.example.org"
         store.settings.watchedIssueRepos = ["secret-org/private-repo"]
+        store.settings.everythingRepos = ["secret-org/private-repo"]
         store.settings.excludedIssueRepos = ["secret-org/other-repo"]
         let settings = store.usageSettings()
         let report = UsageData.report(installDate: Date(timeIntervalSinceNow: -10 * 86400), settings: settings,
@@ -107,13 +108,13 @@ final class FeedbackUsageTests: XCTestCase {
         XCTAssertEqual(Set(settings.keys), [
             "accounts", "pollMinutes", "notifications", "sound", "autoHide", "reminderMinutes", "inboxLayout", "badgeMode", "menuBarIcon",
             "menuBarDot", "phonePush", "phoneSelfHosted", "trackIssues", "watchOwnedIssues", "watchedRepos", "excludedRepos", "ignoreBots",
-            "trackPullRequests", "trackDiscussions", "countBotIssues", "updateKinds", "updatesByRepo", "updatesStyle",
+            "trackPullRequests", "everythingInMine", "everythingRepos", "trackDiscussions", "countBotIssues", "updateKinds", "updatesByRepo", "updatesStyle",
             "singleKeyShortcuts", "groupAlwaysExpanded", "sessionCleanup", "activityDays", "retentionDays", "automations", "rules", "launchAtLogin",
             "styleReview", "styleFix", "styleDirect", "styleReady", "styleComments", "styleUpdate", "styleNote",
             "markRead", "sessionDays", "autoRuns", "paused", "needDefault", "needAlerts", "needOff", "badgeReasons", "phoneMine",
             "phoneOthers", "phoneToken", "phoneFallback", "accountsOff", "accountsOAuth", "handlerOn", "handlerAgent", "handlerMode",
             "autoFocus", "findSessions", "background", "bgDailyCap", "openTargets", "openWith", "customPrompts", "repoFolders",
-            "rulesAuto", "rulesBackground", "rulesDiscussions", "rulesDelay", "rulesCodex", "rulesOff", "hooks", "focusShowRules", "focusKeepRules", "handlerFocus"])
+            "rulesAuto", "rulesBackground", "rulesDiscussions", "rulesWatched", "rulesDelay", "rulesCodex", "rulesOff", "hooks", "focusShowRules", "focusKeepRules", "handlerFocus"])
         XCTAssertEqual(report["installAge"] as? String, "8-30")
         let text = String(data: try JSONSerialization.data(withJSONObject: report), encoding: .utf8)!
         for secret in ["secret-topic", "example.org", "secret-org", "private-repo", "other-repo"] {

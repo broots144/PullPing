@@ -36,7 +36,8 @@ extension AutomationCLI {
 
         Updates: updateKinds is the checklist for every repository. A repository in updateKindsByRepo uses its own list
         instead, never both: owner/name wins over owner/*, which wins over updateKinds. comment and the review kinds are
-        for the repositories you watch: on your own items "New comments" (needStyles) tells you.
+        for repositories at level Everything (pullping repos watch --everything, everythingInMine), where every event of
+        its checklist alerts: on your own items "New comments" (needStyles) tells you.
 
         Import checks the whole file first and then applies all of it or nothing. It prints each change as key: old → new, or
         "no changes"; --dry-run only prints. Unknown keys refuse the file. What the file leaves out stays as it is. Rules are
@@ -70,10 +71,19 @@ extension AutomationCLI {
         """
 
     static let reposHelp = """
-        Usage: pullping repos mute|unmute|exclude|include <owner/name>
+        Usage: pullping repos watch <owner/name | owner/*> [--everything] | unwatch <owner/name | owner/*>
+               pullping repos mute|unmute|exclude|include <owner/name>
 
+          watch            Follow a repository you have no part in, or all of an owner's (settings watchedIssueRepos and
+                           everythingRepos). Without --everything: what is new there, one alert each. --everything: every
+                           event ticked in its Updates checklist alerts; bots stay quiet. Again on a watched one: sets its
+                           level. What is followed: trackIssues, trackPullRequests, trackDiscussions (pullping settings).
+          unwatch          Off the list, with its level.
           mute|unmute      Mute Repository: its items are muted, new ones too (queued for the app, like pullping pr).
-          exclude|include  Leave a repository out of the watched-issue search (setting excludedIssueRepos).
+          exclude|include  Leave a repository out of the watched ones (setting excludedIssueRepos).
+
+        The repositories you own are watched already (watchOwnedIssues); all events there: pullping settings set
+        everythingInMine true. A checklist for one repository: pullping settings set updateKindsByRepo … --merge.
         """
 
     static func settings(_ command: String, _ args: [String], prefs: Prefs, store: AutomationStore, env: [String: String], now: Date,
@@ -261,7 +271,7 @@ extension AutomationCLI {
                 let used = Set(file.targets.map(\.launcher)), installed = context.installed
                 context.installed = { used.contains($0) || installed($0) }
                 try body(&state, context)
-                try state.settle()
+                try state.settle(from: before)
                 state.file.mirrorTargets()
                 var result = Changes(lines: SettingsFile.changes(before, state), state: state, queued: nil)
                 let login = state.switches[DefaultsKey.openAtLogin]
@@ -327,11 +337,37 @@ extension AutomationCLI {
         }
     }
 
+    /// `repos watch|unwatch`: the list and the level in one change, then what is followed there.
+    private static func watch(_ raw: String, on: Bool, everything: Bool, prefs: Prefs, store: AutomationStore, env: [String: String], now: Date) throws -> String {
+        let parsed = IssueWatch.parse(raw)
+        guard parsed.patterns.count == 1, parsed.rejected.isEmpty, let repo = parsed.patterns.first else { throw Usage(message: "expected owner/name or owner/*, got \(raw)") }
+        let context = SettingContext(env: env, now: now, by: "", installed: { _ in true })
+        let changes = try change(prefs: prefs, store: store, context: context, inFile: false) { state, context in
+            for (key, add) in [("watchedIssueRepos", on), ("everythingRepos", on && everything)] {
+                let setting = Setting.byKey[key]!
+                setting.put(try edited(setting, setting.read(state), add: add ? repo : nil, remove: add ? nil : repo, context), &state, context)
+            }
+        }
+        guard on else { return changes.lines.isEmpty ? "\(repo) was not watched." : "No longer watching \(repo)." }
+        let settings = prefs.settings
+        let kinds = [("issues", settings.trackIssues, "trackIssues"), ("pull requests", settings.trackPullRequests, "trackPullRequests"),
+                     ("discussions", settings.trackDiscussions, "trackDiscussions")]
+        let followed = kinds.filter(\.1).map(\.0), off = kinds.filter { !$0.1 }
+        var lines = ["Watching \(repo): \(everything ? "every event ticked for it" : "what is new"), on \(followed.isEmpty ? "nothing yet" : followed.joined(separator: " and "))."]
+        lines += off.map { "note: \($0.0) are not followed (pullping settings set \($0.2) true)" }
+        if settings.excludedIssueRepos.contains(repo) { lines.append("note: \(repo) is in Excluded Repositories, which wins (pullping repos include \(repo))") }
+        return lines.joined(separator: "\n")
+    }
+
     /// `pr …` and `repos mute|unmute`: queued (`StateRequest`); `repos exclude|include`: the setting.
     static func queue(_ group: String, _ command: String, _ args: [String], prefs: Prefs, store: AutomationStore, env: [String: String], now: Date,
                       state: () -> TrackedState, appRunning: () -> Bool) throws -> String {
-        let (values, _, positional) = try parse(args, options: ["by"], flags: [])
+        let (values, flags, positional) = try parse(args, options: ["by"], flags: group == "repos" && command == "watch" ? ["everything"] : [])
         if ["--help", "help"].contains(command) { throw HelpRequested() }
+        if group == "repos", ["watch", "unwatch"].contains(command) {
+            guard positional.count == 1 else { throw Usage(message: "\(command) needs one owner/name or owner/*") }
+            return try watch(positional[0], on: command == "watch", everything: flags.contains("everything"), prefs: prefs, store: store, env: env, now: now)
+        }
         guard let target = positional.first else { throw Usage(message: "\(command) needs \(group == "pr" ? "a pull request" : "a repository")") }
         var request: StateRequest
         if group == "repos" {

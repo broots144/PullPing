@@ -92,6 +92,8 @@ public struct TimelineNode: Codable, Sendable, Equatable {
     public var detail: String?
     /// The author is a GitHub App (`__typename` "Bot": `claude`, `github-actions`); comments and reviews only, false elsewhere.
     @FalseIfMissing public var actorIsBot = false
+    /// The same for everything else (a push, a merge, a label): `PREvent.app`.
+    @FalseIfMissing public var doneByBot = false
 }
 
 /// Normalized output of `Refresh` for one PR or issue.
@@ -204,6 +206,8 @@ public struct TrackedPR: Identifiable, Codable, Sendable, Equatable {
     @FalseIfMissing public var watched = false
     /// A pull request that only the watch list found (`AppSettings.trackPullRequests`), none of my own searches. Ask `isListOnly`.
     @FalseIfMissing public var foundByList = false
+    /// In a repository at level Everything (`IssueWatch.everything`). Set by the Poller every poll, as `watched`.
+    @FalseIfMissing public var everything = false
     /// Who spoke last on an open issue or discussion in a repository I own (`LastWord`); nil elsewhere and until it is read.
     public var lastWord: LastWord?
     /// Muted by its repository's mute (`RepoMute`), not one by one: Unmute Repository clears it.
@@ -228,12 +232,14 @@ extension TrackedPR {
 
     public var isPullRequest: Bool { !isIssue && !isDiscussion }
     /// A pull request tracked only because its repository is on the watch list: no role for me, no review of mine. It starts and
-    /// offers no automation by itself, is read again only when it changes, and goes when its repository leaves the list.
+    /// offers only automations that say so (`AutomationTarget.watched`), is read again only when it changes, and goes when its repository leaves the list.
     public var isListOnly: Bool { isPullRequest && foundByList && roles.isEmpty && myReview == nil }
+    /// Tracked only because its repository is watched: a list-only pull request, or an issue or discussion without a role for me.
+    public var isWatchedOnly: Bool { isListOnly || (!isPullRequest && watched && roles.isEmpty) }
     /// "pull request", "issue", "discussion".
     public var noun: String { isIssue ? "issue" : isDiscussion ? "discussion" : "pull request" }
     /// What a rule's `appliesTo` calls it.
-    public var target: AutomationTarget { isDiscussion ? .discussions : isIssue ? .issues : .involved }
+    public var target: AutomationTarget { isDiscussion ? .discussions : isIssue ? .issues : isListOnly ? .watched : .involved }
     /// What session links, hooks and commands know it by.
     public var ref: PRRef { PRRef(repo: repo, number: number, discussion: isDiscussion) }
 }
@@ -338,6 +344,8 @@ public struct PREvent: Identifiable, Codable, Sendable, Equatable {
     /// true = by a GitHub App (a bot) or CI's result (`ciPassed`, `ciFailed`): no person. With `AppSettings.ignoreBots` such an
     /// event is silent (`isOwn` too). nil otherwise, so state files only grow on those.
     public var bot: Bool?
+    /// true = by a bot, where `ignoreBots` does not silence it (a push, a merge, a label): quiet on what I only watch. nil otherwise.
+    public var app: Bool?
     /// The body as plain text, ≤ 400 chars (`PopupText.excerpt`; a mention's paragraph naming me first): the pop-up's quote.
     /// nil for events without text, and on events from before 0.11.0 (the pop-up then shows `summary`).
     public var excerpt: String?

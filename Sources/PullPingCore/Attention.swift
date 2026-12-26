@@ -68,6 +68,15 @@ public enum Attention {
         !pr.muted && !pr.hidden && (pr.snoozedUntil ?? .distantPast) <= now && unread(pr) > 0
     }
 
+    /// Lights the menu-bar dot. What I only watch would keep it on in a busy repository, so a pull request there never does; at
+    /// level Everything, what its checklist lets through does (`updates`), for issues and discussions too. A due reminder always does.
+    public static func lightsDot(_ pr: TrackedPR, updates: UpdateRules, now: Date) -> Bool {
+        guard isNew(pr, now: now) else { return false }
+        guard pr.isWatchedOnly, !reminderDue(pr) else { return true }
+        guard pr.everything else { return !pr.isListOnly }
+        return pr.events.contains { !$0.isOwn && $0.at > (pr.lastReadAt ?? .distantPast) && Notify.reason($0, pr: pr, updates: updates) != nil }
+    }
+
     /// One pass: each item adds `needs` (it has a reason in `counting`) and `new` (`isNew`) to its bucket. Muted and hidden
     /// items add nothing.
     public static func signals(_ prs: some Sequence<TrackedPR>, counting: Set<NeedReason> = Set(NeedReason.counted),

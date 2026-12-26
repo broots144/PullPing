@@ -33,8 +33,10 @@ public struct UpdateRules: Sendable, Equatable {
     /// Whether an event by someone else that is not my turn alerts.
     func allow(_ event: PREvent, _ pr: TrackedPR) -> Bool {
         guard kinds(for: pr.repo).contains(event.kind) else { return false }
-        // Items I only watch: what is new, by a person. Ten pull requests by one bot must not be ten pop-ups.
-        if [.discussionOpened, .pullOpened].contains(event.kind) { return event.bot != true }
-        return Attention.own(pr) && Self.onMine.contains(event.kind)
+        if Attention.own(pr) && Self.onMine.contains(event.kind) { return true }
+        // A bot's is quiet: ten pull requests by one must not be ten pop-ups. CI is no bot here, it has a tick of its own.
+        guard event.app != true, event.bot != true || [.ciPassed, .ciFailed].contains(event.kind) else { return false }
+        // What is new, wherever I watch; the rest only in a repository at level Everything.
+        return [.discussionOpened, .pullOpened].contains(event.kind) || pr.everything
     }
 }

@@ -11,7 +11,14 @@ extension Setting {
 
 extension ConfigState {
     /// The app reads its settings leniently (an unknown value becomes a default): whatever it would not keep as given is refused.
-    mutating func settle() throws {
+    /// `old`: what was stored before this change.
+    mutating func settle(from old: ConfigState) throws {
+        // A level belongs to an entry of the list: it goes with it, and none is set without one.
+        let watched = app["watchedIssueRepos"] as? [String] ?? [], levels = app["everythingRepos"] as? [String] ?? []
+        if let stray = levels.first(where: { !watched.contains($0) && !(old.app["everythingRepos"] as? [String] ?? []).contains($0) }) {
+            throw AutomationCLI.Failure(message: "everythingRepos: \(stray) is not in watchedIssueRepos (pullping repos watch \(stray) --everything does both); nothing changed")
+        }
+        app["everythingRepos"] = levels.filter(watched.contains)
         guard let decoded = (try? JSONSerialization.data(withJSONObject: app)).flatMap({ try? JSONDecoder().decode(AppSettings.self, from: $0) }) else {
             throw AutomationCLI.Failure(message: "PullPing can't read that value; nothing changed")
         }

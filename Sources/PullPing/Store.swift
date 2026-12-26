@@ -87,29 +87,31 @@ enum Filter: String, CaseIterable {
             case .needsMe:
                 if [.review, .reReview, .teamReview].contains(bucket) { return "To Review" }
                 if Attention.needReason(pr) == .waitingReply { return "Waiting for My Reply" }  // no unread reason is left
-                if bucket == .issueWatched { return "Issues in My Repositories" }  // by bucket: reading it doesn't move the row
+                if bucket == .issueWatched { return "Issues in Watched Repositories" }  // by bucket: reading it doesn't move the row
                 return pr.isPullRequest && pr.roles.contains(.author) ? "Your Pull Requests" : "Mentions, Assigned & Reminders"
             case .myPRs: return [.fix, .merge].contains(bucket) ? "Your Turn" : bucket == .draft ? "Drafts" : "Waiting on Others"
             case .reviews: return [.review, .reReview].contains(bucket) ? "Needs Your Review" : bucket == .teamReview ? "Team Requests" : "Reviewed"
             case .issues:
-                return bucket == .issueAssigned ? "Assigned to Me" : bucket == .issueMine ? "Opened by Me" : bucket == .issueWatched ? "In My Repositories" : "Mentioned"
+                return bucket == .issueAssigned ? "Assigned to Me" : bucket == .issueMine ? "Opened by Me" : bucket == .issueWatched ? "In Watched Repositories" : "Mentioned"
             case .discussions: return bucket == .discussionMine ? "Started by Me" : bucket == .discussionPart ? "Taking Part" : "In Watched Repositories"
-            case .watching, .closed: return ""
+            case .watching: return pr.isListOnly ? "In Watched Repositories" : ""
+            case .closed: return ""
             case .mutedHidden: return pr.hidden ? "Dismissed" : "Muted"
             }
         }
         let order: [String] = switch self {
-        case .needsMe: ["To Review", "Your Pull Requests", "Mentions, Assigned & Reminders", "Issues in My Repositories", "Waiting for My Reply"]
+        case .needsMe: ["To Review", "Your Pull Requests", "Mentions, Assigned & Reminders", "Issues in Watched Repositories", "Waiting for My Reply"]
         case .myPRs: ["Your Turn", "Waiting on Others", "Drafts"]
         case .reviews: ["Needs Your Review", "Team Requests", "Reviewed"]
-        case .issues: ["Assigned to Me", "Opened by Me", "In My Repositories", "Mentioned"]
+        case .issues: ["Assigned to Me", "Opened by Me", "In Watched Repositories", "Mentioned"]
         case .discussions: ["Started by Me", "Taking Part", "In Watched Repositories"]
-        case .watching, .closed: [""]
+        case .watching: ["", "In Watched Repositories"]
+        case .closed: [""]
         case .mutedHidden: ["Muted", "Dismissed"]
         }
-        let queues: Set<String> = ["To Review", "Your Pull Requests", "Mentions, Assigned & Reminders", "Your Turn", "Needs Your Review", "Team Requests",
-                                   "Assigned to Me", "Opened by Me", "Mentioned", "Issues in My Repositories", "In My Repositories", "Waiting for My Reply",
-                                   "Started by Me", "Taking Part"]
+        let queues = Set(["To Review", "Your Pull Requests", "Mentions, Assigned & Reminders", "Your Turn", "Needs Your Review", "Team Requests",
+                          "Assigned to Me", "Opened by Me", "Mentioned", "Issues in Watched Repositories", "Waiting for My Reply",
+                          "Started by Me", "Taking Part"]).union(self == .issues ? ["In Watched Repositories"] : [])
         let grouped = Dictionary(grouping: prs, by: by)
         return order.compactMap { title in
             grouped[title].map { ListSection(title: title, prs: queues.contains(title) ? $0 : Attention.sorted($0, counting: []), collapsed: title == "Drafts") }
@@ -352,7 +354,7 @@ final class Store {
                             refreshToken: { Keychain.get($0.refreshService) },
                             saveTokens: { await self.saveTokens($0, $1) },
                             state: state, settings: { AppSettings.load() },
-                            hooks: { [automationStore] in automationStore.load().automations.filter(\.enabled).compactMap(\.pr) })
+                            automations: { [automationStore] in automationStore.load().automations.filter(\.enabled) })
         self.poller = poller
         syncing = !accounts.filter(\.enabled).isEmpty
         Task { await poller.start(accounts: { await self.accounts }, onReport: { await self.handle($0) }) }
@@ -437,13 +439,10 @@ final class Store {
                                  counting: settings.badgeReasons, now: now)
     }
 
-    /// Items new in any enabled account: the menu-bar dot and its "N new". Not a pull request that is only on the watch list (in a
-    /// busy repository the dot would always be on), unless a reminder I set on it is due.
+    /// Items new in any enabled account: the menu-bar dot and its "N new" (`Attention.lightsDot`).
     var newCount: Int {
-        let enabled = enabledIDs
-        return tracked.prs.values.filter {
-            enabled.contains($0.accountID) && Attention.isNew($0, now: now) && (!$0.isListOnly || Attention.reminderDue($0))
-        }.count
+        let enabled = enabledIDs, updates = settings.updates
+        return tracked.prs.values.filter { enabled.contains($0.accountID) && Attention.lightsDot($0, updates: updates, now: now) }.count
     }
     /// Settings > Menu Bar: the menu-bar dot is on, and the count isn't All unread (that number already counts unread).
     var menuBarDot: Bool { settings.menuBarDot && settings.badgeMode != .allUnread }
@@ -810,6 +809,12 @@ final class Store {
         reload()
     }
 
+    /// A repository's level changed: its items follow at once (the dot), without asking GitHub.
+    func applyLevels() {
+        state.applyLevels(settings, logins: accounts.map(\.login))
+        reload()
+    }
+
     func reload() {
         tracked = state.state
         automationFile = automationStore.load()
@@ -897,13 +902,13 @@ final class Store {
             let prOffers = offers.filter { $0.pr.id == prID }
             let offered = Set(prOffers.map(\.event.id))
             let quiet = group.map { ActivityEntry.Quiet.reason($0, pr: pr, settings: settings, offered: offered.contains($0.id), now: t) }
-            let styled = zip(group, quiet).filter { $0.1 == nil }.map { event, _ in (event, Notify.reason(event, pr: pr).map(settings.needStyle) ?? .alert) }
+            let styled = zip(group, quiet).filter { $0.1 == nil }.map { event, _ in (event, Notify.reason(event, pr: pr, updates: settings.updates).map(settings.needStyle) ?? .alert) }
             if persist, snoozedAt == nil { SupportPrompt.shared.observed(group.filter(isNew), pr: pr, pinged: styled.map(\.0).filter(isNew)) }
             let alert = !prOffers.isEmpty || styled.contains { $0.1 == .alert }
             let user = account(pr.accountID)?.login ?? ""
             if snoozedAt == nil { logged += zip(group, quiet).filter { isNew($0.0) }.map { event, quiet in
                 ActivityEntry(event: event, pr: pr, account: user, panel: quiet != nil ? .notShown : alert ? .alert : .banner, quiet: quiet,
-                              phone: settings.pushesToPhone(event, pr: pr, now: t), at: t)
+                              phone: settings.pushesToPhone(event, pr: pr, now: t), updates: settings.updates, at: t)
             } }
             guard !styled.isEmpty else { continue }
             let (actions, waiting) = agentButtons(pr, events: styled.map(\.0), offers: prOffers, now: t)
@@ -969,7 +974,7 @@ final class Store {
                 title: "\(event.kind.label): \(pr.ref.words)",
                 body: pr.title + "\n" + (event.summary.isEmpty ? event.line : "\(event.actor): \(event.summary)")
                     + (login(for: pr).map { "\nAccount: \($0)" } ?? ""),
-                priority: Notify.reason(event, pr: pr).map(settings.needStyle) == .alert ? 4 : 3,
+                priority: Notify.reason(event, pr: pr, updates: settings.updates).map(settings.needStyle) == .alert ? 4 : 3,
                 tags: [event.kind.rawValue], click: pr.url, flow: "pr-event")
             Task { _ = await Ntfy.send(message, config: config, transport: URLSessionTransport()) }
         }
@@ -1094,6 +1099,7 @@ final class Store {
         // What the Settings window does besides, when one of these changes there.
         if before.activityDays != settings.activityDays { compactActivity() }
         if before.countBotIssues != settings.countBotIssues { applyBotIssues() }
+        if before.everythingRepos != settings.everythingRepos || before.everythingInMine != settings.everythingInMine { applyLevels() }
         if (before.trackIssues, before.watchOwnedIssues, before.trackPullRequests, before.trackDiscussions)
             != (settings.trackIssues, settings.watchOwnedIssues, settings.trackPullRequests, settings.trackDiscussions)
             || before.watchedIssueRepos != settings.watchedIssueRepos || before.excludedIssueRepos != settings.excludedIssueRepos { refresh() }

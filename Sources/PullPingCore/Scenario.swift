@@ -3,7 +3,7 @@ import Foundation
 /// What an agent run is about, from the `NeedReason` of the pull request: picks the task text that fills a prompt's `{task}`
 /// (Settings → Automations → Prompts, `pullping prompts`).
 public enum Scenario: String, CaseIterable, Codable, Sendable, Identifiable {
-    case review, reReview, changesRequested, comments, ciFailed, conflicts, readyToMerge, assigned, issueTriage, discussion, general
+    case review, reReview, changesRequested, comments, ciFailed, conflicts, readyToMerge, assigned, issueTriage, newPullRequest, discussion, general
 
     public var id: String { rawValue }
 
@@ -19,6 +19,7 @@ public enum Scenario: String, CaseIterable, Codable, Sendable, Identifiable {
         case .readyToMerge: "Ready to merge"
         case .assigned: "Assigned to me"
         case .issueTriage: "New issue"
+        case .newPullRequest: "New pull request in a watched repository"
         case .discussion: "Discussion activity"
         case .general: "Anything else"
         }
@@ -47,7 +48,10 @@ public enum Scenario: String, CaseIterable, Codable, Sendable, Identifiable {
     public static func derive(events: [PREvent], pr: TrackedPR) -> Scenario {
         if pr.isDiscussion { return .discussion }
         let rank = { (r: NeedReason) in NeedReason.allCases.firstIndex(of: r) ?? NeedReason.allCases.count }
-        return Scenario(events.compactMap { Notify.reason($0, pr: pr, updates: UpdateRules(kinds: [])) }.min { rank($0) < rank($1) } ?? Attention.needReason(pr))
+        let reason = events.compactMap { Notify.reason($0, pr: pr, updates: UpdateRules(kinds: [])) }.min { rank($0) < rank($1) } ?? Attention.needReason(pr)
+        // One I only watch: nobody asked me anything, so its opening is what it is about, also for a run by hand.
+        if reason == nil, pr.isListOnly, events.isEmpty || events.contains(where: { $0.kind == .pullOpened }) { return .newPullRequest }
+        return Scenario(reason)
     }
 
     /// `{resume_note}` when the earlier session gets the event, resumed or pushed (empty for a new session).
@@ -83,6 +87,8 @@ public enum Scenario: String, CaseIterable, Codable, Sendable, Identifiable {
             "This was assigned to me. Read it and its discussion, find the code it is about, and give me a short plan: what is asked, where the change goes, open questions. Do not change code before I agree."
         case .issueTriage:
             "Someone opened this issue in a repository I maintain. Read it and its discussion (in a terminal: `gh issue view {pr_number} --repo {repo} --comments`), look for duplicates among open and closed issues when you can search them, and find the code it is about. Tell me: what is asked or reported, in three lines; whether it is a bug, a feature request, a question or spam; what is missing to act on it; the labels you would add; then a reply I could post. Do not comment, label, assign or close anything on GitHub: draft the reply and wait for my OK."
+        case .newPullRequest:
+            "Someone opened this pull request in a repository I follow. Read the description, the diff and the code around it where needed. Tell me what it does in three lines and what could go wrong, each point with file and line, and write a draft comment for me. Do not post anything on GitHub."
         case .discussion:
             "Someone wrote in this discussion in a repository I follow. Read it and its replies (in a terminal: `gh api graphql`; `gh pr view` and `gh issue view` don't read discussions, and a pull request or issue can have the same number), check the code or docs it is about, and write a draft reply for me. Do not post anything on GitHub."
         case .general:

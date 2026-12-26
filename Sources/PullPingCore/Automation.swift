@@ -196,21 +196,24 @@ public enum MyReviewCondition: String, Codable, Sendable, CaseIterable {
 public enum AutomationScope: String, Codable, Sendable, CaseIterable { case any, mine, others }
 /// What kind of item a rule or Handle with Agent acts on (`Automation.appliesTo`, `--applies-to`).
 public enum AutomationTarget: String, Codable, Sendable, CaseIterable {
-    /// Any tracked pull request.
+    /// Pull requests that involve me. By hand also the ones I only watch.
     case involved
+    /// Pull requests tracked only because their repository is watched (`TrackedPR.isListOnly`): never without this one.
+    case watched
     case issues, discussions
 
     /// The editors' checkboxes.
     public var title: String {
         switch self {
         case .involved: "Pull requests that involve me"
+        case .watched: "Pull requests in watched repositories"
         case .issues: "Issues"
         case .discussions: "Discussions"
         }
     }
 
     /// In a sentence: "pull requests, issues".
-    public var words: String { self == .involved ? "pull requests" : rawValue }
+    public var words: String { self == .involved ? "pull requests" : self == .watched ? "pull requests you only watch" : rawValue }
 }
 
 public struct PRRef: Codable, Sendable, Hashable {
@@ -386,17 +389,21 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
     public var itemNoun: String {
         let possible: Set<AutomationTarget> = background == .triage ? [.issues, .discussions] : kinds == [.issueOpened] ? [.issues] : Set(AutomationTarget.allCases)
         let items = possible.intersection(pr.map { $0.discussion == true ? [.discussions] : Automation.defaultTargets } ?? appliesTo)
-        if items.isEmpty || items.contains(.involved) { return "pull request" }
+        if items.isEmpty || !items.isDisjoint(with: [.involved, .watched]) { return "pull request" }
         return items.count == 2 ? "issue or discussion" : items == [.issues] ? "issue" : "discussion"
     }
 
     public static let defaultTargets: Set<AutomationTarget> = [.involved, .issues]
     /// Whether it may act on this kind of item at all: the one check behind every automatic run, offer, menu, button and command.
     /// A hook only follows its own item, so there a pull request or issue and a discussion of the same number stay apart.
-    public func covers(_ pr: TrackedPR) -> Bool { self.pr.map { ($0.discussion == true) == pr.isDiscussion } ?? appliesTo.contains(pr.target) }
+    public func covers(_ pr: TrackedPR) -> Bool {
+        self.pr.map { ($0.discussion == true) == pr.isDiscussion } ?? (appliesTo.contains(pr.target) || (pr.isListOnly && appliesTo.contains(.involved)))
+    }
+    /// Whether it may start or offer itself there: on a pull request I only watch, a rule that says so, or a hook I put on it.
+    public func startsOn(_ pr: TrackedPR) -> Bool { isHook || !pr.isListOnly || appliesTo.contains(.watched) }
     /// Why a run asked for by hand doesn't start there, or nil.
     public func refusal(on pr: TrackedPR) -> String? {
-        covers(pr) ? nil : isHook ? "\(name) is for \(self.pr!.words)" : "\(name) does not apply to \(pr.target.words)"
+        covers(pr) ? nil : isHook ? "\(name) is for \(self.pr!.words)" : "\(name) does not apply to \(pr.target == .involved && appliesTo.contains(.watched) ? "pull requests that involve you" : pr.target.words)"
     }
 
     public init(id: UUID = UUID(), name: String, kinds: Set<EventKind>, prompt: String = Automation.defaultPrompt,
@@ -516,7 +523,9 @@ extension Automation {
 
     /// A new handler's notifications: the ones an agent can act on (not CI passed, merged, closed, new commits, draft, title or
     /// labels). `reviewReminder` follows `reviewRequested`.
-    public static let defaultHandlerKinds: Set<EventKind> = handlerKinds2.union([.discussionOpened])
+    public static let defaultHandlerKinds: Set<EventKind> = handlerKinds3.union([.pullOpened])
+    /// The default kinds before `pullOpened` (file version 3): a handler that still has them exactly gains it on load.
+    static let handlerKinds3: Set<EventKind> = handlerKinds2.union([.discussionOpened])
     /// The default kinds before `discussionOpened` (file version 2): a handler that still has them exactly gains it on load.
     static let handlerKinds2: Set<EventKind> = legacyHandlerKinds.union([.issueOpened])
     /// The default kinds before `issueOpened` (file version 1): a handler that still has them exactly gains it on load.
@@ -535,9 +544,9 @@ extension Automation {
 
     /// The handler on a panel of `events`: the last one of its `kinds` (empty = every kind, as files from before the choice
     /// have it; `reviewReminder` follows `reviewRequested`), the event a click hands to the agent. nil = no buttons, also on an
-    /// item it does not apply to or a pull request that is only on the watch list.
+    /// item it does not apply to (`startsOn`).
     public func handlerEvent(in events: [PREvent], on pr: TrackedPR) -> PREvent? {
-        guard covers(pr), !pr.isListOnly else { return nil }
+        guard covers(pr), startsOn(pr) else { return nil }
         return events.last { kinds.isEmpty || kinds.contains($0.kind == .reviewReminder ? .reviewRequested : $0.kind) }
     }
 }
@@ -592,7 +601,7 @@ public struct RunRecord: Codable, Sendable, Hashable {
 
 public struct AutomationFile: Codable, Sendable, Equatable {
     public static let runCap = 500
-    public var version = 3
+    public var version = 4
     /// Settings > Automations > Run Automations (`pullping automations on|off`): here, not in the settings blob, so the CLI can write it.
     public var enabled = true
     public var automations: [Automation] = []
@@ -681,7 +690,11 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         // Version 3 adds `discussionOpened` the same way; it shows nothing until Handle with Agent applies to discussions.
         if version < 3 {
             if handler.kinds == Automation.handlerKinds2 { handler.kinds.insert(.discussionOpened) }
-            version = 3
+        }
+        // Version 4: `pullOpened`, which shows nothing until Handle with Agent applies to watched pull requests.
+        if version < 4 {
+            if handler.kinds == Automation.handlerKinds3 { handler.kinds.insert(.pullOpened) }
+            version = 4
         }
         mirrorTargets()
     }

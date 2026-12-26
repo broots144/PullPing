@@ -365,13 +365,13 @@ final class EventEngineTests: XCTestCase {
         (pr, events) = diff(pr, mine(.success, "CLEAN"))
         XCTAssertEqual(events.map(\.id), ["ready:aaa1111"])
         XCTAssertEqual(events.first.map { [$0.kind.label, $0.actor] }, ["Ready to merge", "CI"])
-        XCTAssertEqual(Notify.reason(events[0], pr: pr), .readyToMerge)
+        XCTAssertEqual(Notify.reason(events[0], pr: pr, updates: .everything), .readyToMerge)
         XCTAssertEqual(diff(pr, mine(.success, "CLEAN")).events, [], "once")
         // CI passing straight into a clean state says it itself: no second event.
         (pr, events) = diff(pr, mine(.pending, "UNKNOWN", head: "bbb2222"))
         (pr, events) = diff(pr, mine(.success, "CLEAN", head: "bbb2222"))
         XCTAssertEqual(events.map(\.kind), [.ciPassed])
-        XCTAssertEqual(Notify.reason(events[0], pr: pr), .readyToMerge)
+        XCTAssertEqual(Notify.reason(events[0], pr: pr, updates: .everything), .readyToMerge)
     }
 
     // MARK: ignoreBots
@@ -395,10 +395,10 @@ final class EventEngineTests: XCTestCase {
         XCTAssertEqual(events.map(\.bot), [true, true])
         XCTAssertNil(events[0].seeded)
         XCTAssertFalse(pr.roles.contains(.mentioned), "a bot's mention doesn't make me mentioned")
-        XCTAssertTrue(events.allSatisfy { Notify.reason($0, pr: pr) == nil })
+        XCTAssertTrue(events.allSatisfy { Notify.reason($0, pr: pr, updates: .everything) == nil })
         XCTAssertEqual(Attention.unread(pr), 0)
         XCTAssertEqual(ActivityEntry.Quiet.reason(events[0], pr: pr, settings: AppSettings(), offered: false, now: t0), .bot)
-        XCTAssertNil(ActivityEntry(event: events[0], pr: pr, account: me, panel: .notShown, quiet: .bot, phone: false, at: t0).own)
+        XCTAssertNil(ActivityEntry(event: events[0], pr: pr, account: me, panel: .notShown, quiet: .bot, phone: false, updates: .everything, at: t0).own)
     }
 
     func testBotMentionNotifiesWithoutIgnoreBots() {
@@ -406,7 +406,7 @@ final class EventEngineTests: XCTestCase {
         XCTAssertEqual(events.map(\.isOwn), [false])
         XCTAssertEqual(events.first?.bot, true)
         XCTAssertTrue(pr.roles.contains(.mentioned))
-        XCTAssertEqual(Notify.reason(events[0], pr: pr), .mentioned)
+        XCTAssertEqual(Notify.reason(events[0], pr: pr, updates: .everything), .mentioned)
     }
 
     func testPeopleStayLoudWithIgnoreBots() {
@@ -436,15 +436,15 @@ final class EventEngineTests: XCTestCase {
         (pr, events) = botDiff(pr, mine(.failure, "BLOCKED"), ignoreBots: true)
         XCTAssertEqual(events.map(\.kind), [.ciFailed])
         XCTAssertEqual(events.map(\.isOwn), [true])
-        XCTAssertNil(Notify.reason(events[0], pr: pr))
+        XCTAssertNil(Notify.reason(events[0], pr: pr, updates: .everything))
         (pr, events) = botDiff(pr, mine(.success, "CLEAN"), ignoreBots: true)
         XCTAssertEqual(events.map(\.kind), [.ciPassed, .readyToMerge])
         XCTAssertEqual(events.map(\.isOwn), [true, false])
-        XCTAssertEqual(Notify.reason(events[1], pr: pr), .readyToMerge)
+        XCTAssertEqual(Notify.reason(events[1], pr: pr, updates: .everything), .readyToMerge)
         // Off: CI failed notifies as before.
         let loudFail = botDiff(botDiff(nil, mine(.pending, "BLOCKED"), ignoreBots: false).pr, mine(.failure, "BLOCKED"), ignoreBots: false)
         XCTAssertEqual(loudFail.events.map(\.isOwn), [false])
-        XCTAssertEqual(Notify.reason(loudFail.events[0], pr: loudFail.pr), .ciFailed)
+        XCTAssertEqual(Notify.reason(loudFail.events[0], pr: loudFail.pr, updates: .everything), .ciFailed)
     }
 
     func testReviewTurnFieldsAreCopied() {

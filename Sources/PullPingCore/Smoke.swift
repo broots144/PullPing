@@ -22,6 +22,7 @@ public enum SmokeRunner {
         let poller = Poller(transport: transport, tokenProvider: { _ in token }, state: store, settings: {
             var settings = AppSettings()
             settings.trackDiscussions = true
+            settings.trackPullRequests = true
             return settings
         })
         guard let result = await poller.poll(account: Account(id: accountID, login: viewer.login)) else { return 1 }

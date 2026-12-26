@@ -27,7 +27,7 @@ final class ActivityLogTests: XCTestCase {
     }
 
     func entry(_ at: Date, number: Int = 12) -> ActivityEntry {
-        ActivityEntry(event: event(), pr: pr(number), account: "dana", panel: .banner, quiet: nil, phone: false, at: at)
+        ActivityEntry(event: event(), pr: pr(number), account: "dana", panel: .banner, quiet: nil, phone: false, updates: .everything, at: at)
     }
 
     func testAppendThenReadRoundTrips() {
@@ -131,22 +131,22 @@ final class ActivityLogTests: XCTestCase {
     func testEventEntryRecordsTheNeed() throws {
         var mine = pr()
         mine.roles = [.author]
-        let entry = ActivityEntry(event: event(), pr: mine, account: "dana", panel: .banner, quiet: nil, phone: false, at: t0)
+        let entry = ActivityEntry(event: event(), pr: mine, account: "dana", panel: .banner, quiet: nil, phone: false, updates: .everything, at: t0)
         XCTAssertEqual(entry.need, .newComments)
         let decoded = try ActivityLog.decoder.decode(ActivityEntry.self, from: ActivityLog.encoder.encode(entry))
         XCTAssertEqual(decoded.need, .newComments)
         XCTAssertNil(ActivityEntry(event: event(.labeled), pr: mine, account: "dana", panel: .notShown, quiet: .activityOnly,
-                                   phone: false, at: t0).need)
+                                   phone: false, updates: .everything, at: t0).need)
         let old = #"{"at":"2026-11-01T10:00:00Z","kind":"event","event":"comment","quiet":"styleOff"}"#  // before 0.7.0
         XCTAssertNil(try ActivityLog.decoder.decode(ActivityEntry.self, from: Data(old.utf8)).need)
     }
 
     func testEventEntryRecordsWhatHappened() {
-        let shown = ActivityEntry(event: event(.ciFailed, actor: "CI"), pr: pr(), account: "dana", panel: .alert, quiet: nil, phone: true, at: t0)
+        let shown = ActivityEntry(event: event(.ciFailed, actor: "CI"), pr: pr(), account: "dana", panel: .alert, quiet: nil, phone: true, updates: .everything, at: t0)
         XCTAssertEqual(shown.what, "CI failed")
         XCTAssertEqual(shown.outcome, "alert, phone")
         XCTAssertNil(shown.own)
-        let mine = ActivityEntry(event: event(actor: me, own: true), pr: pr(), account: "dana", panel: .notShown, quiet: .own, phone: false, at: t0)
+        let mine = ActivityEntry(event: event(actor: me, own: true), pr: pr(), account: "dana", panel: .notShown, quiet: .own, phone: false, updates: .everything, at: t0)
         XCTAssertEqual(mine.what, "Comment added · dana")
         XCTAssertEqual(mine.outcome, "not shown: your own")
         XCTAssertEqual(mine.own, true)
@@ -182,7 +182,7 @@ final class ActivityLogTests: XCTestCase {
 
     func testCLIFiltersAndJSON() throws {
         XCTAssertEqual(cli([]).output, "No activity.")
-        let muted = ActivityEntry(event: event(.reviewApproved), pr: pr(), account: "dana", panel: .notShown, quiet: .muted, phone: false,
+        let muted = ActivityEntry(event: event(.reviewApproved), pr: pr(), account: "dana", panel: .notShown, quiet: .muted, phone: false, updates: .everything,
                                   at: t0.addingTimeInterval(-7200))
         ActivityLog.write([muted, entry(t0.addingTimeInterval(-1800), number: 7), entry(t0.addingTimeInterval(-60))], appendingTo: url)
 

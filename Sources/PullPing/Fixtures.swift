@@ -60,7 +60,7 @@ enum Fixtures {
         func shown(_ minutes: Double, _ prID: String, _ eventID: String, _ panel: ActivityEntry.Panel, quiet: ActivityEntry.Quiet? = nil,
                    phone: Bool = false) -> ActivityEntry? {
             guard let pr = store.tracked.prs[prID], let event = pr.events.first(where: { $0.id == eventID }) else { return nil }
-            return ActivityEntry(event: event, pr: pr, account: login(pr), panel: panel, quiet: quiet, phone: phone, at: ago(minutes))
+            return ActivityEntry(event: event, pr: pr, account: login(pr), panel: panel, quiet: quiet, phone: phone, updates: .everything, at: ago(minutes))
         }
         func ran(_ minutes: Double, _ prID: String, _ automation: Automation, event: EventKind) -> ActivityEntry? {
             store.tracked.prs[prID].map { ActivityEntry(run: automation, pr: $0, account: login($0), event: event, error: nil, at: ago(minutes)) }
@@ -72,7 +72,7 @@ enum Fixtures {
         gone.url = URL(string: "https://github.com/octo-org/widgets/pull/101")!
         let merged = PREvent(id: "E0", prID: gone.id, kind: .merged, actor: "alice", at: ago(1560), summary: "", url: nil, isOwn: false)
         let fixCI = Automation(name: "Fix failing CI", kinds: [.ciFailed], workingDirectory: "{worktree_dir}")
-        let entries = [ActivityEntry(event: merged, pr: gone, account: personal.login, panel: .notShown, quiet: .activityOnly, phone: true, at: ago(1560)),
+        let entries = [ActivityEntry(event: merged, pr: gone, account: personal.login, panel: .notShown, quiet: .activityOnly, phone: true, updates: .everything, at: ago(1560)),
                        shown(1500, "PR_7", "E10", .notShown, quiet: .own), shown(240, "PR_1", "E1", .notShown, quiet: .own),
                        shown(180, "PR_5", "E8", .notShown, quiet: .activityOnly), ran(170, "PR_5", Automation.defaultHandler(), event: .comment),
                        shown(90, "PR_1", "E2", .banner), shown(40, "PR_2", "E4", .alert, phone: true),

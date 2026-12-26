@@ -4,9 +4,9 @@ import Foundation
 public enum Notify {
     /// The reason an event pops a panel, or nil: Activity only (new commits I don't have to re-review, labels, comments on
     /// others' pull requests without a mention…). My turn first, else an update the checklist lets through (`updates`: the
-    /// gate passes the settings', a panel that already shows the event leaves it out). Muting, snoozing and styles come after
+    /// settings'; `.everything` for a panel that already shows the event). Muting, snoozing and styles come after
     /// (`Quiet`).
-    public static func reason(_ event: PREvent, pr: TrackedPR, updates: UpdateRules = .everything) -> NeedReason? {
+    public static func reason(_ event: PREvent, pr: TrackedPR, updates: UpdateRules) -> NeedReason? {
         guard !event.isOwn else { return nil }
         return turn(event, pr: pr) ?? (updates.allow(event, pr) ? .update : nil)
     }
@@ -38,14 +38,14 @@ public enum Notify {
     /// (`Reminders.reason`), other events while their reason holds (a push needs no re-review once I approved).
     public static func stillAsking(_ events: [PREvent], pr: TrackedPR) -> [PREvent] {
         let waiting = Reminders.reason(pr) != nil
-        return events.filter { [.reviewRequested, .reviewReminder].contains($0.kind) ? waiting : reason($0, pr: pr) != nil }
+        return events.filter { [.reviewRequested, .reviewReminder].contains($0.kind) ? waiting : reason($0, pr: pr, updates: .everything) != nil }
     }
 
     /// The event that asks the most of me (`reason`, `NeedReason` order; ties → the latest), else the latest: a panel's title,
     /// symbol and hue.
     public static func lead(_ events: [PREvent], pr: TrackedPR) -> (event: PREvent, reason: NeedReason?)? {
         let rank = { (r: NeedReason?) in r.flatMap { NeedReason.allCases.firstIndex(of: $0) } ?? NeedReason.allCases.count }
-        return events.reversed().map { ($0, reason($0, pr: pr)) }.min { rank($0.1) < rank($1.1) }
+        return events.reversed().map { ($0, reason($0, pr: pr, updates: .everything)) }.min { rank($0.1) < rank($1.1) }
     }
 
     /// A pull request panel's case for its style (the summary and notes are decided by the panel).

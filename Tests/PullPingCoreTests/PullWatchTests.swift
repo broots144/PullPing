@@ -3,12 +3,12 @@ import XCTest
 
 /// Track Pull Requests: open pull requests in Other Repositories, also the ones I have no part in (`TrackedPR.isListOnly`).
 final class PullWatchTests: XCTestCase {
-    final class Box: @unchecked Sendable { var settings = AppSettings(), hooks: [PRRef] = [] }
+    final class Box: @unchecked Sendable { var settings = AppSettings(), automations: [Automation] = [] }
     let account = Account(login: "dana"), erin = Account(login: "erin")
     let github = FakeGitHub(), erins = FakeGitHub(), clock = Clock(), box = Box(), store = StateStore(url: nil)
     lazy var poller = Poller(transport: SwitchTransport { [github, erins] in $0 == "erin-token" ? erins.transport : github.transport },
                              tokenProvider: { "\($0.login)-token" }, state: store, settings: { [box] in box.settings },
-                             hooks: { [box] in box.hooks }, now: { [clock] in clock.now })
+                             automations: { [box] in box.automations }, now: { [clock] in clock.now })
 
     /// One poller, a GitHub per token.
     struct SwitchTransport: GraphQLTransport {
@@ -117,7 +117,7 @@ final class PullWatchTests: XCTestCase {
         pull("PR_4", 4, created: at(4), author: "renovate", bot: true)
         let loud = try await poll(6)
         XCTAssertEqual(opened(loud.events), ["PR_4"], "listed as new")
-        XCTAssertNil(Notify.reason(loud.events[0], pr: store.state.prs["PR_4"]!), "a bot's pops up nowhere, whatever Ignore Bots says")
+        XCTAssertNil(Notify.reason(loud.events[0], pr: store.state.prs["PR_4"]!, updates: .everything), "a bot's pops up nowhere, whatever Ignore Bots says")
     }
 
     /// One that asks for my review says that, not that it is new, also when only the list finds it yet.
@@ -151,12 +151,39 @@ final class PullWatchTests: XCTestCase {
     func testAHookWaitsForCI() async throws {
         for n in [1, 2] { pull("PR_\(n)", n, created: at(-60), ci: "PENDING") }
         try await poll(0)
-        box.hooks = [PRRef(repo: "octo-org/widgets", number: 1)]
+        var hook = Automation(name: "H", kinds: [.ciPassed], workingDirectory: "/tmp")
+        hook.pr = PRRef(repo: "octo-org/widgets", number: 1)
+        box.automations = [hook]
         for n in [1, 2] { pull("PR_\(n)", n, created: at(-60), ci: "SUCCESS") }
         let result = try await poll(3)
         XCTAssertEqual(result.events.map(\.kind), [.ciPassed])
         XCTAssertEqual(result.events.map(\.prID), ["PR_1"])
         XCTAssertEqual(refreshed().filter { $0 == "PR_2" }.count, 1)
+    }
+
+    /// The same for an update ticked at level Everything, and for a rule that applies there: without them nobody asked for CI.
+    func testAnUpdateOrARuleWaitsForCI() async throws {
+        var rule = Automation(name: "R", kinds: [.ciFailed], workingDirectory: "/tmp")
+        (rule.appliesTo, rule.sessionID) = ([.watched], Automation.linkedSession)
+        var other = rule
+        other.appliesTo = [.involved]
+        let cases: [(String, waits: Bool, (inout AppSettings) -> Void, [Automation])] = [
+            ("a rule", true, { _ in }, [rule]), ("a rule for others", false, { _ in }, [other]),
+            ("ticked", true, { $0.everythingRepos = ["octo-org/*"]; $0.updateKinds.insert(.ciFailed) }, []),
+            ("ticked, New Items", false, { $0.updateKinds.insert(.ciFailed) }, []), ("not ticked", false, { $0.everythingRepos = ["octo-org/*"] }, []),
+        ]
+        for (what, waits, change, automations) in cases {
+            store.update { $0 = TrackedState() }
+            box.settings = AppSettings()
+            configure()
+            change(&box.settings)
+            box.automations = automations
+            pull("PR_1", 1, created: at(-60), ci: "PENDING")
+            try await poll(0)
+            pull("PR_1", 1, created: at(-60), ci: "FAILURE")
+            let result = try await poll(3)
+            XCTAssertEqual(result.events.map(\.kind), waits ? [.ciFailed] : [], what)
+        }
     }
 
     /// A request for my review makes it mine to follow, found by my search or not; once withdrawn it is only on the list again.
@@ -272,6 +299,50 @@ final class PullWatchTests: XCTestCase {
         for minute in [0.0, 3, 6] { try await poll(minute) }
         XCTAssertNotNil(store.state.prs["PR_1"])
         XCTAssertEqual(refreshed(), ["PR_1"])
+    }
+
+    // MARK: My own repositories, and the level
+
+    /// My Repositories are on the same list: someone else's pull request there is announced, and stays with either account's poll.
+    func testMyOwnRepositoriesAreWatchedToo() async throws {
+        (box.settings.watchOwnedIssues, box.settings.watchedIssueRepos) = (true, [])
+        _ = await poller.pollAll(accounts: [account, erin], reason: .timer)
+        XCTAssertEqual(github.transport.lastPullsQuery(), "is:pr is:open archived:false sort:created-desc user:@me")
+        XCTAssertEqual(Set(try XCTUnwrap(store.state.pullsSince?[account.id]).keys), ["dana/*"])
+        pull("PR_1", 1, created: at(1), repo: "Dana/tools")
+        let result = try await poll(3)
+        XCTAssertEqual(opened(result.events), ["PR_1"])
+        github.pulls = []  // the search lags, or erin polls alone
+        clock.now = at(6)
+        _ = await poller.poll(account: erin)
+        XCTAssertNotNil(store.state.prs["PR_1"], "dana's repository, whoever polls")
+        try await poll(9)
+        XCTAssertNotNil(store.state.prs["PR_1"])
+        box.settings.watchOwnedIssues = false
+        try await poll(12)
+        XCTAssertNil(store.state.prs["PR_1"])
+    }
+
+    /// A poll marks the level before its events are judged, on what it brings and on what was there.
+    func testAPollSetsTheLevel() async throws {
+        try await poll(0)
+        pull("PR_1", 1, created: at(1))
+        try await poll(3)
+        XCTAssertEqual(store.state.prs["PR_1"]?.everything, false)
+        box.settings.everythingRepos = ["octo-org/*"]
+        pull("PR_1", 1, created: at(1), updated: at(5), timeline: """
+            { "__typename": "IssueComment", "id": "IC_1", "createdAt": "\(iso(at(5)))", "url": "https://github.com/x", "body": "Hi", "author": { "login": "bob" } }
+            """)
+        pull("PR_2", 2, created: at(5))
+        let result = try await poll(6)
+        func reasons(_ events: [PREvent]) -> [String: NeedReason?] {
+            Dictionary(uniqueKeysWithValues: events.filter { !$0.isOwn }.map { ($0.id, Notify.reason($0, pr: store.state.prs[$0.prID]!, updates: AppSettings().updates)) })
+        }
+        XCTAssertEqual(reasons(result.events), ["IC_1": .update, "opened:PR_2": .update])
+        XCTAssertEqual(store.state.prs.values.filter(\.everything).count, 2)
+        box.settings.everythingRepos = []
+        try await poll(9)
+        XCTAssertEqual(reasons(result.events)["IC_1"], .some(nil), "back at New Items")
     }
 
     // MARK: Two accounts

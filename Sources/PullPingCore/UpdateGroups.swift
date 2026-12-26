@@ -2,10 +2,6 @@
 public enum UpdateGroup: CaseIterable, Sendable {
     case discussions, pulls, comments, reviews, outcomes, answered, pushes, ci, labels, draft
 
-    /// Settings' list. Comments and reviews on my own items already alert as New comments: they only matter for watched
-    /// repositories, which are not there yet.
-    public static let shown = allCases.filter { $0 != .comments && $0 != .reviews }
-
     public var kinds: [EventKind] {
         switch self {
         case .discussions: [.discussionOpened]

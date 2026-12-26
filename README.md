@@ -61,7 +61,7 @@ brew install --cask roypadina/tap/pullping
 - **Select several, mark as unread.** Select many rows at once and act on all of them; Mark as Read turns into Mark as Unread to bring an item back.
 - **Dismiss.** One click on any item, in the panel, the window or a notification, takes it out of **Needs Me** and the menu-bar number until someone else does something new on it: a comment, a push, a review request, a merge. Checks and conflicts bring back only your own pull requests. For an item that waits for your reply the button says **No Reply Needed**. Undo is right there, and until it returns the item is under **Muted & Dismissed**.
 - **Snooze, mute, mark as read, stop tracking.** All of them from the panel, the menu bar and the main window. Mark as Read clears the dot, but an item that waits for you stays; Mute silences an item for good; Snooze silences its notifications for a time.
-- **Repositories.** Mute a whole repository (its new pull requests and issues too), leave repositories out of Issues in My Repositories, and narrow the window or the panel to one repository without changing any count.
+- **Repositories.** Mute a whole repository (its new pull requests and issues too), leave repositories out of the watched ones, and narrow the window or the panel to one repository without changing any count.
 - **Keyboard friendly.** Arrow keys and Return in the panel, menu commands with shortcuts, single keys on a focused list (O, U, M, H, R; Settings → Shortcuts), VoiceOver announcements for new notifications and for what a key did.
 - **`pullping://` links** for Shortcuts and Raycast.
 - Universal binary, no third-party dependencies, no crash reporting. One anonymous usage report a day, which you can turn off (see [Privacy](#privacy)); `pullping analytics` reads only the local activity log.
@@ -129,16 +129,12 @@ open dist/PullPing.app
 Which pull requests are tracked: open pull requests that you opened, that are assigned to you,
 that request your review (directly or through a team), or that you commented on, reviewed or
 were mentioned in. **Settings → Repositories → Track Pull Requests** (off by default) adds every open pull request in
-**Other Repositories** below ([details](#pull-requests-in-other-repositories)). Merged and closed ones stay for 1, 3 (default), 7 or 14 days, so a late comment
+your [watched repositories](#watched-repositories). Merged and closed ones stay for 1, 3 (default), 7 or 14 days, so a late comment
 still reaches you.
 
 Which issues are tracked: open issues you opened, are assigned to, are mentioned in or commented on, plus every open
-issue in the repositories your accounts own (**Settings → Repositories → Track Issues in My Repositories**, on by default)
-and in **Other Repositories** (`owner/name`, or `owner/*` for every repository of a user or organization; at most 20).
-**Excluded Repositories** (`owner/name`, at most 20) leaves repositories out of both; issues you are part of there stay
-tracked. To watch only some of your own repositories, exclude the rest, or turn Track Issues in My Repositories off and
-list the ones you want under Other Repositories.
-They stay under **Issues** while they are open (In My Repositories for the ones you only watch). Issues that were
+issue in your watched repositories, which are the ones your accounts own until you change that.
+They stay under **Issues** while they are open (In Watched Repositories for the ones you only watch). Issues that were
 already open when PullPing started watching a repository are listed quietly; only issues opened after that notify.
 
 | Command | Shortcut |
@@ -205,28 +201,47 @@ app is never interrupted. Everything else is listed in [Activity](#activity) wit
 - **Phone (ntfy):** in **Settings → Phone**, enter a server (default `https://ntfy.sh`) and a topic, subscribe to the same topic in the ntfy phone app, then tick the kinds of event to send, for your own pull requests and for others. Nothing is sent until you tick one. Sends follow the same rules as panels (never your own actions, never muted, snoozed or paused pull requests) but are chosen per kind of event, not per reason, so a merge can still go to your phone. An optional access token (for a protected server) and a fallback topic URL (used when the server fails) are kept in your login keychain. **Send Test Notification** checks the setup.
 - Your own actions never notify you. **Ignore bots** (`pullping settings set ignoreBots true`) keeps events by bots and CI results just as quiet. An optional sound plays once when panels appear. Every action on a panel also exists in the menu-bar panel and the menus, for keyboard and VoiceOver use.
 
-### Pull requests in Other Repositories
+### Watched repositories
 
-**Settings → Repositories → Track Pull Requests** (off by default) follows every open pull request in **Other Repositories**
-(`owner/name` or `owner/*`, without **Excluded Repositories**), not only those that involve you. It works with Track Issues on
-or off. To include your own repositories, add `yourlogin/*`.
+**Settings → Repositories** says what PullPing follows beyond what involves you:
 
-- When someone else opens one, you get a banner; a bot's is only listed. **Settings → Notifications → Updates → New pull
-  requests** turns the banner off. What was open before you turned it on is listed quietly.
-- One you have no part in stays under **Watching**, never in Needs Me. What is new on it shows as a
-  dot in the lists and in Activity, but does not light the menu-bar dot. No rule, background review, Handle with Agent offer or stack handling starts from it by itself; you can still
-  run one from its menu, and a hook for that pull request works.
-- Once it involves you (a review request, a mention, your comment), it is like any other pull request.
-- One you have no part in is read again only when it changes on GitHub. CI that finishes is no such change, so its CI status can be
-  behind until the next push, comment or review, unless a hook follows that pull request.
-- Turning it off, or taking a repository off the list, removes the ones you have no part in.
+- **What:** Track Issues (on), Track Pull Requests and Track Discussions (off by default).
+- **Where:** **My Repositories** (all your accounts own; on by default) and the repositories you add, `owner/name`, or `owner/*`
+  for all of a user or organization, at most 20. **Excluded Repositories** (`owner/name`, at most 20) leaves some out; what you
+  are part of there stays tracked. To watch only some of your own, exclude the rest, or turn My Repositories off and add the ones you want.
+- **How much:** each has a level. **New Items** (the default) tells you when someone opens an issue, a pull request or a
+  discussion. **Everything** also tells you what other people do on them later: comments, reviews, merges and the other events
+  ticked under **Settings → Notifications → Updates**. **Events…** gives a repository a list of its own.
+
+A repository's own entry wins over `owner/*`, and both win over My Repositories. What was open before you started watching is
+listed quietly, your own actions never notify, and a bot's are only listed. From the command line:
+
+```bash
+pullping settings set trackPullRequests true
+pullping repos watch octo-org/widgets --everything     # without --everything: New Items
+pullping repos unwatch octo-org/widgets
+pullping settings set everythingInMine true            # Everything for My Repositories
+pullping settings set updateKindsByRepo '{"octo-org/widgets":["merged","comment"]}' --merge
+```
+
+Pull requests you have no part in:
+
+- They stay under **Watching → In Watched Repositories**, never in Needs Me. Once one involves you (a review request, a mention,
+  your comment), it is like any other pull request.
+- What is new on one shows as a dot in the lists and in Activity. The menu-bar dot lights only at level Everything, and only for ticked events.
+- No rule, background review, Handle with Agent offer or stack handling starts from one, at either level, until you tick **Pull requests in
+  watched repositories** for that rule or for Handle with Agent (`--applies-to watched`). You can always run one from its menu, and
+  a hook for that pull request works.
+- One is read again only when it changes on GitHub. CI that finishes is no such change, so its CI status can be behind until the
+  next push, comment or review, unless something asks for the result: CI results ticked at level Everything, a rule on CI that applies to it, or a hook. In a busy repository that reads every pull request with running CI on each check.
+- Turning Track Pull Requests off, or taking the repository off the list, removes them.
 
 ### Discussions
 
-**Settings → Notifications → Track discussions in watched repositories** (off by default) follows the open discussions in your watched
-repositories, the same list as the watched issues (**Settings → Repositories**). They get a list of their own: Started by
+**Settings → Repositories → Track Discussions** (off by default) follows the open discussions in your
+[watched repositories](#watched-repositories). They get a list of their own: Started by
 Me, Taking Part and In Watched Repositories. A new discussion by a person is a banner; comments and replies notify where
-you started it or wrote in it, mentions always; the rest of a discussion you only watch shows as a dot and in Activity.
+you started it or wrote in it, mentions always; the rest of a discussion you only watch shows as a dot and in Activity, or notifies at level Everything.
 What was open before you turned it on is listed quietly.
 
 - A fine-grained token needs **Discussions: Read** (Read and write to post a drafted reply). Without it the account shows
@@ -664,8 +679,8 @@ An automation lets an event on GitHub start a process on your Mac, so PullPing k
   the last error), at most its number of
   successful runs per pull request, and at most 3 automatic starts per check (setting `autoRunsPerPoll`); the rest
   queue and start on the next checks.
-- **New kinds of item stay out until you say so.** A rule and Handle with Agent act on pull requests and issues. Discussions
-  are off for each of them until you tick them under **Applies to** (`--applies-to involved,issues,discussions`); a hook
+- **New kinds of item stay out until you say so.** A rule and Handle with Agent act on pull requests and issues. Discussions, and
+  pull requests you only watch, are off for each of them until you tick them under **Applies to** (`--applies-to involved,watched,issues,discussions`); a hook
   follows the one item it was made for.
 - **Agents' automations show.** Automations written by agents are marked CLI in Settings, and the first time one is
   set to run automatically PullPing tells you.
@@ -717,7 +732,7 @@ only through the toggle you turn on yourself.
 - **Fine-grained tokens and CI.** CI status may be incomplete with fine-grained tokens; use a classic token when CI matters.
 - **Sign in with GitHub** tokens can be blocked by organizations that restrict OAuth apps until an owner approves PullPing. Personal access tokens always work.
 - **GitHub.com only.** GitHub Enterprise Server is not supported yet.
-- **Issues in your repositories.** At most 20 Other Repositories and 20 Excluded Repositories. When the watched repositories hold more than 500 open issues, PullPing starts with the 500 newest and then follows every newer one; older ones are not listed. The same goes for pull requests in Other Repositories. For discussions it is the 500 last updated.
+- **Watched repositories.** At most 20 added ones and 20 Excluded Repositories. When the watched repositories hold more than 500 open issues, PullPing starts with the 500 newest and then follows every newer one; older ones are not listed. The same goes for pull requests. For discussions it is the 500 last updated.
 - **Rate limit.** GitHub gives each token a budget of 5,000 API points per hour; PullPing uses a small fraction. When a token runs low it pauses refreshing until the limit resets and shows "Rate limited" on the account.
 - **Not notarized.** See [First launch](#first-launch).
 

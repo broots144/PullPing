@@ -194,7 +194,7 @@ final class UpgradeQATests: QACase {
         }
         let rules = try XCTUnwrap(try json(Data(a.output.utf8))["rules"] as? [[String: Any]])
         XCTAssertTrue(rules.contains { ($0["kinds"] as? [String] ?? []).count > 20 }, "HARNESS: a rule with more than 20 kinds")
-        XCTAssertTrue(rules.contains { ($0["appliesTo"] as? [String] ?? []).count == 3 }, "HARNESS: a rule with all three applies-to values")
+        XCTAssertTrue(rules.contains { ($0["appliesTo"] as? [String] ?? []).count == AutomationTarget.allCases.count }, "HARNESS: a rule with every applies-to value")
         let order = AutomationCLI.kinds.map(\.rawValue)
         for rule in rules {
             let name = rule["name"] as? String ?? "?"

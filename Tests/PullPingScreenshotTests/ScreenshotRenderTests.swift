@@ -246,11 +246,11 @@ final class ScreenshotRenderTests: XCTestCase {
             filter.sections(store.prs(.all, filter)).map { "\($0.title): " + $0.prs.map(\.id).joined(separator: " ") }
         }
         XCTAssertEqual(sections(.needsMe), ["To Review: PR_3 PR_9 PR_13", "Your Pull Requests: PR_2 PR_1", "Mentions, Assigned & Reminders: PR_15 D_1 I_1",
-                                         "Issues in My Repositories: I_5", "Waiting for My Reply: I_6"])
+                                         "Issues in Watched Repositories: I_5", "Waiting for My Reply: I_6"])
         XCTAssertEqual(sections(.discussions), ["Started by Me: D_1", "Taking Part: D_3", "In Watched Repositories: D_2"])
         XCTAssertEqual(sections(.myPRs), ["Your Turn: PR_2 PR_1", "Waiting on Others: PR_11 PR_12 PR_10", "Drafts: PR_4"])
         XCTAssertEqual(sections(.reviews), ["Needs Your Review: PR_3 PR_9", "Team Requests: PR_13", "Reviewed: PR_8 PR_14"])
-        XCTAssertEqual(sections(.issues), ["Assigned to Me: I_4", "Opened by Me: I_1", "In My Repositories: I_5 I_6"])
+        XCTAssertEqual(sections(.issues), ["Assigned to Me: I_4", "Opened by Me: I_1", "In Watched Repositories: I_5 I_6"])
         XCTAssertEqual(Attention.lead(store.tracked.prs["I_5"]!)?.text, "New issue by @dave")
         XCTAssertNil(Attention.lead(store.tracked.prs["I_6"]!), "read: no chip")
         XCTAssertEqual(sections(.watching), [": PR_15 PR_5 PR_6"])
@@ -771,7 +771,7 @@ final class ScreenshotRenderTests: XCTestCase {
 
     /// The panel on a plain backdrop with room for its edge.
     /// `height`: the card's room, not the panel's empty area below it.
-    private func panel(_ model: PanelModel, height: CGFloat? = nil) -> some View {
+    func panel(_ model: PanelModel, height: CGFloat? = nil) -> some View {
         NotificationContent(model: model, onOpen: {}, onSnooze: { _ in }, onMute: {}, onDismiss: {}, onHover: { _ in }, forceExpanded: true)
             .frame(height: height, alignment: .top)
             .padding(20)

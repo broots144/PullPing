@@ -55,7 +55,7 @@ pullping rule add --name "Fix failing CI" --on ciFailed --scope mine --repos 'oc
 
 - Every command that takes `--pr` also takes an issue or a discussion. A discussion only by its URL: `owner/repo#12` is a pull request or an issue.
 - On a discussion or an issue in someone's repository, write a draft and show it to the user. Post only when they said so.
-- Rules and Handle with Agent leave discussions alone until `--applies-to involved,issues,discussions` says otherwise; only the user decides that.
+- Rules and Handle with Agent leave discussions, and pull requests the user only watches, alone until `--applies-to involved,watched,issues,discussions` says otherwise; only the user decides that.
 - `pullping rule list|show <id> --json` before you change anything; `rule edit <id>` changes only what you pass; `rule|hook enable|disable|rm <id>`; `pullping runs` and `pullping activity --pr <url>` show what happened.
 - Pass `--by <who you are>`. Use `--auto` only when the user asked for runs without a confirmation, and say so.
 - How a run opens: `pullping automations focus show|keep` (keep = open without showing, the default for runs that start on their own). `--focus show|keep` on a rule, hook, linked session (`session set`) or one `run` / `session resume` chooses its own.
@@ -72,11 +72,13 @@ pullping settings describe --json      # key → {value, default, allowed, type,
 pullping settings set updateKinds --add newCommits --remove closed
 pullping settings set updateKindsByRepo '{"octo-org/widgets":["merged"]}' --merge
 pullping settings set trackDiscussions true
+pullping repos watch octo-org/widgets --everything    # repos unwatch takes it off
 pullping settings export before.json   # a copy first; import before.json puts it back
 pullping settings import new.json --dry-run
 ```
 
 - Read the key first (`settings describe <key>`), change only what was asked, and tell the user old and new. A refused value changes nothing; the error names the allowed ones.
-- Updates (merged, closed, new discussions…): `updateKinds` is the checklist for every repository; a repository or `owner/*` in `updateKindsByRepo` uses its own list instead (`owner/name` wins, `[]` = none; `--remove owner/name` goes back). Comments and reviews there are for watched repositories; `trackDiscussions` tracks GitHub Discussions in them, and `trackPullRequests` every open pull request in `watchedIssueRepos` (`pullOpened` announces a new one; no rule starts from one the user has no part in).
+- Updates (merged, closed, new discussions…): `updateKinds` is the checklist for every repository; a repository or `owner/*` in `updateKindsByRepo` uses its own list instead (`owner/name` wins, `[]` = none; `--remove owner/name` goes back). Comments and reviews there are for repositories at level Everything.
+- Watched repositories: the user's own (`watchOwnedIssues`) and `pullping repos watch <owner/name | owner/*>`. `trackIssues`, `trackPullRequests` and `trackDiscussions` say what is followed there. Without `--everything` only new items alert; with it (`everythingRepos`, `everythingInMine` for the user's own) every ticked event by a person does.
 - `import` applies the whole file or nothing; show the user the `--dry-run` and wait for a yes, also before `reset --all`. Ask before turning on rules that run on their own, `background.enabled`, `handler.findSessions` or `app.usageData`.
 - Tokens, sign-in and the phone token are not reachable from here: the user sets them in the app.
