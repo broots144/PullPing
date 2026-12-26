@@ -128,7 +128,8 @@ open dist/PullPing.app
 
 Which pull requests are tracked: open pull requests that you opened, that are assigned to you,
 that request your review (directly or through a team), or that you commented on, reviewed or
-were mentioned in. Merged and closed ones stay for 1, 3 (default), 7 or 14 days, so a late comment
+were mentioned in. **Settings → Repositories → Track Pull Requests** (off by default) adds every open pull request in
+**Other Repositories** below ([details](#pull-requests-in-other-repositories)). Merged and closed ones stay for 1, 3 (default), 7 or 14 days, so a late comment
 still reaches you.
 
 Which issues are tracked: open issues you opened, are assigned to, are mentioned in or commented on, plus every open
@@ -181,7 +182,7 @@ When something on a pull request you are tracking needs you, PullPing shows a sm
 top right of the screen your mouse is on. It never takes keyboard focus, so typing in another
 app is never interrupted. Everything else is listed in [Activity](#activity) without a panel.
 
-- **What notifies:** a review requested from you or your team, a re-review (requested again, or the author pushed after you requested changes), and on your own pull requests changes requested, CI failed, conflicts with the base branch, new comments, and ready to merge (approved, checks green, mergeable); a new issue someone opens in your repositories, and new comments on your issues and on issues in your repositories; plus mentions and assignments anywhere. Then **Updates**, which ask nothing of you: someone else merged, closed or reopened your pull request or issue, a new [discussion](#discussions), an answer marked where you take part. New commits, CI passed (unless it makes your pull request ready to merge), labels, title and draft changes on your own items are **Activity only** until you tick them under **Updates**; comments, merges and closes on other people's pull requests always are. A merged or closed pull request raises no conflict, CI, review or ready-to-merge notification.
+- **What notifies:** a review requested from you or your team, a re-review (requested again, or the author pushed after you requested changes), and on your own pull requests changes requested, CI failed, conflicts with the base branch, new comments, and ready to merge (approved, checks green, mergeable); a new issue someone opens in your repositories, and new comments on your issues and on issues in your repositories; plus mentions and assignments anywhere. Then **Updates**, which ask nothing of you: someone else merged, closed or reopened your pull request or issue, a new [discussion](#discussions) or a new [pull request in Other Repositories](#pull-requests-in-other-repositories), an answer marked where you take part. New commits, CI passed (unless it makes your pull request ready to merge), labels, title and draft changes on your own items are **Activity only** until you tick them under **Updates**; comments, merges and closes on other people's pull requests always are. A merged or closed pull request raises no conflict, CI, review or ready-to-merge notification.
 - **Styles, per reason:** Off, Banner (hides after 5, 8, 12 or 20 seconds; hovering pauses it) or Alert (stays until you act), in **Settings → Notifications**.
 - **Defaults:** Alert for review requested, re-review, changes requested, CI failed, mentioned, assigned and new issue; Banner for team review, conflicts, new comments, ready to merge and updates.
 - **Updates:** the checklist in **Settings → Notifications** is one list for every repository. A repository can have its own: `pullping settings set updateKindsByRepo '{"octo-org/widgets":["merged","closed"]}' --merge` (`owner/*` works too; the repository's own list wins). An update never puts an item in Needs Me.
@@ -203,6 +204,22 @@ app is never interrupted. Everything else is listed in [Activity](#activity) wit
 - **Pause:** right-click the menu-bar icon → **Pause Notifications** for 1 hour, 3 hours or until tomorrow 9:00. Panels, phone notifications and reminders stay quiet until then.
 - **Phone (ntfy):** in **Settings → Phone**, enter a server (default `https://ntfy.sh`) and a topic, subscribe to the same topic in the ntfy phone app, then tick the kinds of event to send, for your own pull requests and for others. Nothing is sent until you tick one. Sends follow the same rules as panels (never your own actions, never muted, snoozed or paused pull requests) but are chosen per kind of event, not per reason, so a merge can still go to your phone. An optional access token (for a protected server) and a fallback topic URL (used when the server fails) are kept in your login keychain. **Send Test Notification** checks the setup.
 - Your own actions never notify you. **Ignore bots** (`pullping settings set ignoreBots true`) keeps events by bots and CI results just as quiet. An optional sound plays once when panels appear. Every action on a panel also exists in the menu-bar panel and the menus, for keyboard and VoiceOver use.
+
+### Pull requests in Other Repositories
+
+**Settings → Repositories → Track Pull Requests** (off by default) follows every open pull request in **Other Repositories**
+(`owner/name` or `owner/*`, without **Excluded Repositories**), not only those that involve you. It works with Track Issues on
+or off. To include your own repositories, add `yourlogin/*`.
+
+- When someone else opens one, you get a banner; a bot's is only listed. **Settings → Notifications → Updates → New pull
+  requests** turns the banner off. What was open before you turned it on is listed quietly.
+- One you have no part in stays under **Watching**, never in Needs Me. Its comments and pushes show as a dot and in
+  Activity. No rule, background review, Handle with Agent offer or stack handling starts from it by itself; you can still
+  run one from its menu, and a hook for that pull request works.
+- Once it involves you (a review request, a mention, your comment), it is like any other pull request.
+- One you have no part in is read again only when it changes on GitHub. CI that finishes is no such change, so its CI status can be
+  behind until the next push, comment or review, unless a hook follows that pull request.
+- Turning it off, or taking a repository off the list, removes the ones you have no part in.
 
 ### Discussions
 
@@ -300,7 +317,7 @@ starts it at once. **Settings → Automations → Run Automations** (or `pullpin
 **Recent Runs** there shows what started and what failed.
 
 **Handle with Agent.** Turn it on in **Settings → Automations → Handle with Agent** (or `pullping handler on`) and the
-notifications you pick, every card in the menu-bar panel and the pull request's menu get **Handle with Agent**: one click starts
+notifications you pick, every card in the menu-bar panel ([except these](#pull-requests-in-other-repositories)) and the pull request's menu get **Handle with Agent**: one click starts
 your agent on that pull request or issue with a prompt you can edit (by default: read it with `gh`, then the task of
 its scenario, [below](#prompts): explain and propose, then wait for your OK; a new session links itself to the pull
 request and, when a round ends, does what the `sessionLife` prompt text says). Once a run starts (a click, or a rule on its own), the pop-up stops asking:
@@ -700,7 +717,7 @@ only through the toggle you turn on yourself.
 - **Fine-grained tokens and CI.** CI status may be incomplete with fine-grained tokens; use a classic token when CI matters.
 - **Sign in with GitHub** tokens can be blocked by organizations that restrict OAuth apps until an owner approves PullPing. Personal access tokens always work.
 - **GitHub.com only.** GitHub Enterprise Server is not supported yet.
-- **Issues in your repositories.** At most 20 Other Repositories and 20 Excluded Repositories. When the watched repositories hold more than 500 open issues, PullPing starts with the 500 newest and then follows every newer one; older ones are not listed. For discussions it is the 500 last updated.
+- **Issues in your repositories.** At most 20 Other Repositories and 20 Excluded Repositories. When the watched repositories hold more than 500 open issues, PullPing starts with the 500 newest and then follows every newer one; older ones are not listed. The same goes for pull requests in Other Repositories. For discussions it is the 500 last updated.
 - **Rate limit.** GitHub gives each token a budget of 5,000 API points per hour; PullPing uses a small fraction. When a token runs low it pauses refreshing until the limit resets and shows "Rate limited" on the account.
 - **Not notarized.** See [First launch](#first-launch).
 

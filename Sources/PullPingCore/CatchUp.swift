@@ -25,7 +25,7 @@ public enum CatchUp {
         let own = Set(events.filter { $0.isOwn && $0.seeded != true && $0.kind == .newCommits }.map(\.prID))
         let news = Set(events.filter { !$0.isOwn && asks.contains($0.kind) }.map(\.prID))
         var next: [String: SeenHead] = [:], missed: [QueuedRun] = []
-        for pr in prs.values.sorted(by: { $0.id < $1.id }) where pr.state == .open && pr.isPullRequest && !pr.headOID.isEmpty && !pr.roles.contains(.author) {
+        for pr in prs.values.sorted(by: { $0.id < $1.id }) where pr.state == .open && pr.isPullRequest && !pr.headOID.isEmpty && !pr.roles.contains(.author) && !pr.isListOnly {
             var head = known?[pr.id].flatMap { $0.oid == pr.headOID ? $0 : nil } ?? SeenHead(oid: pr.headOID, since: now, done: known?[pr.id] == nil)
             defer { next[pr.id] = head }
             if known != nil, news.contains(pr.id) { (head.since, head.done) = (now, false); continue }  // asked for now, also on an older commit

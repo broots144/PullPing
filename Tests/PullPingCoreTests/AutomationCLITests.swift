@@ -154,10 +154,11 @@ final class AutomationCLITests: XCTestCase {
 
     func testKindsAndHelp() {
         let kinds = run(["hook", "kinds"]).output.split(separator: "\n")
-        XCTAssertEqual(kinds.count, EventKind.allCases.count - 2)
+        XCTAssertEqual(kinds.count, EventKind.allCases.count - 3)
         XCTAssertTrue(kinds.contains { $0.hasPrefix("reviewApproved") && $0.hasSuffix("Review approved") })
         XCTAssertFalse(kinds.contains { $0.hasPrefix("reviewReminder") })
         XCTAssertFalse(kinds.contains { $0.hasPrefix("reminder") }, "Remind Me never comes from a poll")
+        XCTAssertFalse(kinds.contains { $0.hasPrefix("pullOpened") }, "no rule runs on a pull request that is only on the watch list")
         XCTAssertTrue(kinds.contains("issueOpened" + String(repeating: " ", count: 13) + "New issue"))
         let helps = [["hook", "--help"]: "hook", ["hook"]: "hook", ["hook", "help"]: "hook", ["hook", "add", "--pr", "x", "--help"]: "hook",
                      ["rule"]: "rule", ["rule", "edit", "--help"]: "rule", ["runs", "--help"]: "runs", ["automations"]: "automations",
@@ -508,7 +509,7 @@ final class AutomationCLITests: XCTestCase {
 
     func testKindsJSON() throws {
         let kinds = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(run(["kinds", "--json"]).output.utf8)) as? [[String: String]])
-        XCTAssertEqual(kinds.count, EventKind.allCases.count - 2)
+        XCTAssertEqual(kinds.count, EventKind.allCases.count - 3)
         XCTAssertEqual(kinds.first, ["kind": "comment", "label": "Comment added"])
     }
 

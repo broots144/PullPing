@@ -7,7 +7,7 @@ public enum PollReason: Sendable { case timer, manual, wake, networkBack, accoun
 /// Counts for logs and smoke mode.
 public struct PollStats: Sendable, Equatable {
     public var login = ""
-    public var involved = 0, requested = 0, reviewed = 0, issues = 0, watched = 0, pages = 0, discoverCost = 0
+    public var involved = 0, requested = 0, reviewed = 0, issues = 0, watched = 0, watchedPulls = 0, pages = 0, discoverCost = 0
     public var tracked = 0, changed = 0, new = 0, dropped = 0
     public var batches = 0, refreshed = 0, refreshCost = 0
     /// Discussions found, discussions refreshed, last words read, and what these cost.
@@ -35,7 +35,7 @@ public struct PollReport: Sendable {
 public actor Poller {
     static let log = Logger(subsystem: "com.padina.pullping", category: "poller")
     static let minRemaining = 300
-    /// New watched issues refreshed per poll (newest first); the rest follow on the next polls.
+    /// New watched issues and pull requests refreshed per poll (newest first); the rest follow on the next polls.
     static let maxFreshWatched = 100
     static let maxBackoff: TimeInterval = 30 * 60
     static let manualGap: TimeInterval = 10
@@ -46,6 +46,7 @@ public actor Poller {
     private let saveTokens: @Sendable (Account, OAuthTokens) async -> Bool
     private let store: StateStore
     private let settings: @Sendable () -> AppSettings
+    private let hooks: @Sendable () -> [PRRef]
     private let now: @Sendable () -> Date
     private var busy: Set<UUID> = []
     private var failures: [UUID: Int] = [:]
@@ -55,6 +56,8 @@ public actor Poller {
     private var lastManual: Date?
     /// Every account's login, lowercased (`pollAll`): an issue opened from another of my accounts is not a New issue.
     private var ownLogins: Set<String> = []
+    /// The accounts that are polled (`pollAll`).
+    private var enabledAccounts: Set<UUID> = []
     private var paused = false
     private var loop: Task<Void, Never>?
     private let monitor = NWPathMonitor()
@@ -62,16 +65,19 @@ public actor Poller {
 
     /// `refreshToken` / `saveTokens`: the Sign in with GitHub refresh token and where a refreshed pair goes (the keychain in the app);
     /// `saveTokens` returns false when the pair was not saved (keychain write failed, account removed meanwhile).
+    /// `hooks`: the items that agent hooks follow: CI is waited for there also on a list-only pull request.
     public init(transport: GraphQLTransport, tokenProvider: @escaping @Sendable (Account) -> String?,
                 refreshToken: @escaping @Sendable (Account) -> String? = { _ in nil },
                 saveTokens: @escaping @Sendable (Account, OAuthTokens) async -> Bool = { _, _ in true }, state: StateStore,
-                settings: @escaping @Sendable () -> AppSettings, now: @escaping @Sendable () -> Date = { Date() }) {
+                settings: @escaping @Sendable () -> AppSettings, hooks: @escaping @Sendable () -> [PRRef] = { [] },
+                now: @escaping @Sendable () -> Date = { Date() }) {
         self.transport = transport
         self.tokenProvider = tokenProvider
         self.refreshToken = refreshToken
         self.saveTokens = saveTokens
         self.store = state
         self.settings = settings
+        self.hooks = hooks
         self.now = now
     }
 
@@ -119,6 +125,7 @@ public actor Poller {
         if reason == .timer && isOffline { return report }
         let due = accounts.filter { $0.enabled && (reason != .timer || (notBefore[$0.id] ?? .distantPast) <= start) }
         ownLogins = Set(accounts.map { $0.login.lowercased() })
+        enabledAccounts = Set(accounts.filter(\.enabled).map(\.id))
         await withTaskGroup(of: (UUID, AccountResult?).self) { group in
             for account in due { group.addTask { (account.id, await self.poll(account: account)) } }
             for await (id, result) in group {
@@ -195,11 +202,12 @@ public actor Poller {
             // 1. Discover open PRs (and open issues, mine and in repositories I watch, unless tracking them is off).
             let s = settings(), trackIssues = s.trackIssues
             let found = try await client.discover(issues: trackIssues, watched: trackIssues
-                ? IssueWatch.query(owned: s.watchOwnedIssues, extra: s.watchedIssueRepos, excluded: s.excludedIssueRepos) : nil)
+                ? IssueWatch.query(owned: s.watchOwnedIssues, extra: s.watchedIssueRepos, excluded: s.excludedIssueRepos) : nil, pulls: s.trackPullRequests
+                ? IssueWatch.query(owned: false, extra: s.watchedIssueRepos, excluded: s.excludedIssueRepos, pulls: true) : nil)
             let patterns = trackIssues ? IssueWatch.patterns(login: found.login, owned: s.watchOwnedIssues, extra: s.watchedIssueRepos) : []
             stats.login = found.login
-            (stats.involved, stats.requested, stats.reviewed, stats.issues, stats.watched, stats.pages)
-                = (found.involved, found.requested, found.reviewed, found.issues, found.watched, found.pages)
+            (stats.involved, stats.requested, stats.reviewed, stats.issues, stats.watched, stats.watchedPulls, stats.pages)
+                = (found.involved, found.requested, found.reviewed, found.issues, found.watched, found.watchedPulls, found.pages)
             stats.discoverCost = client.cost
             let before = store.state
             let since = before.watchedSince?[account.id] ?? [:]
@@ -219,25 +227,46 @@ public actor Poller {
             for stamp in extra { stamps[stamp.id] = stamp }
             stats.dropped = dropped.count
 
+            // A pull request this account knows only from the watch list.
+            func viaList(_ id: String) -> Bool { stamps[id].map { $0.onlyWatched || (!$0.inPulls && before.prs[id]?.isListOnly == true) } ?? false }
+            // Another account that is on and was read about as lately as this one.
+            let enabled = enabledAccounts, slack = Double(3 * s.pollIntervalMinutes * 60)
+            func polled(_ other: UUID, _ state: TrackedState) -> Bool {
+                enabled.contains(other) && (state.lastPollAt[other] ?? .distantPast) >= (state.lastPollAt[account.id] ?? .distantPast).addingTimeInterval(-slack)
+            }
+            // It stays with the account that has it: one with a part in it, or one that reads it anyway.
+            func held(_ old: TrackedPR, _ state: TrackedState) -> Bool {
+                old.isPullRequest && old.accountID != account.id && viaList(old.id) && (!old.isListOnly || polled(old.accountID, state))
+            }
+            // Another account had it from the list alone: it starts over here, or a request for my review would count as old.
+            func takesOver(_ old: TrackedPR, _ state: TrackedState) -> Bool { old.isListOnly && old.accountID != account.id && !held(old, state) }
+            // CI is not waited for on a list-only PR, unless a hook follows it: in a busy repository that would read dozens on every poll.
+            let followed = before.prs.values.contains { $0.isListOnly && $0.ci == .pending } ? hooks() : []
+            func waitsForCI(_ old: TrackedPR) -> Bool { !old.isListOnly || followed.contains { $0.matches(old) } }
+
             // 3. Changed = new, updated, state changed, or CI still pending (CI completion does not bump updatedAt),
             // or the requested search disagrees with the team-request role (the search index lags the PR),
             // or my PR's merge state is still UNKNOWN (computed lazily after a push; resolving it doesn't bump updatedAt either),
+            // or a list-only PR that one of my searches finds now, or that this account takes over,
             // or an open PR last refreshed before 0.7.0 (no `autoMerge`): refreshed once to fill `myReview` / `autoMerge`.
             // shortcut: a PR seen by two accounts is one entry, owned by whichever account refreshed it last.
             let changed = stamps.values.filter { stamp in
                 guard let old = before.prs[stamp.id] else { return true }
-                return old.updatedAt != stamp.updatedAt || old.state != stamp.state || (old.state == .open && old.ci == .pending)
+                if held(old, before) { return false }
+                return old.updatedAt != stamp.updatedAt || old.state != stamp.state || (old.state == .open && old.ci == .pending && waitsForCI(old))
+                    || (old.isListOnly && stamp.inPulls) || takesOver(old, before)
                     || (stamp.inRequested != old.roles.contains(.teamReviewRequested) && !old.roles.contains(.reviewRequested))
                     || (old.state == .open && old.roles.contains(.author) && old.mergeState == "UNKNOWN")
                     || (old.state == .open && !old.isIssue && (old.autoMerge == nil || old.baseRef == nil))
             }.map(\.id).sorted()
-            var fresh = changed.filter { before.prs[$0] == nil }
-            // New watched issues I am not part of: the newest 100 per poll (a first sync can find 500, and one failed batch
-            // throws the whole poll away). The rest follow on the next polls, silent: they were open before this one.
-            let backlog = Set(fresh.filter { stamps[$0]?.watchedRank != nil && stamps[$0]?.inIssues == false }
-                .sorted { stamps[$0]!.watchedRank! < stamps[$1]!.watchedRank! }.dropFirst(Self.maxFreshWatched))
+            var fresh = changed.filter { before.prs[$0].map { takesOver($0, before) } ?? true }
+            // New watched issues and pull requests I am not part of: the newest 100 of both per poll (a first sync can find 500 of
+            // each, and one failed batch throws the whole poll away). The rest follow on the next polls, silent: they were open
+            // before this one.
+            let backlog = Set(fresh.filter { stamps[$0]?.onlyWatched == true }
+                .sorted { (stamps[$0]!.watchedRank!, $0) < (stamps[$1]!.watchedRank!, $1) }.dropFirst(Self.maxFreshWatched))
             fresh.removeAll { backlog.contains($0) }
-            let known = changed.filter { before.prs[$0] != nil }
+            let known = changed.filter { before.prs[$0].map { !takesOver($0, before) } ?? false }
             stats.changed = changed.count
             stats.new = fresh.count
             stats.rateLimit = client.rateLimit
@@ -267,13 +296,22 @@ public actor Poller {
             stats.baseline = store.update { state -> Bool in
                 for id in dropped { state.prs[id] = nil }
                 for snapshot in snapshots where !state.ignoredIDs.contains(snapshot.id) {
-                    let stamp = stamps[snapshot.id], isNew = state.prs[snapshot.id] == nil
-                    let (pr, new) = EventEngine.diff(old: state.prs[snapshot.id], snapshot: snapshot, me: found.login, accountID: account.id,
+                    let stamp = stamps[snapshot.id], entry = state.prs[snapshot.id], isNew = entry == nil
+                    // Checked again: another account's poll may have stored it meanwhile.
+                    if let entry, held(entry, state) { continue }
+                    let previous = entry.flatMap { takesOver($0, state) ? $0 : nil }, list = viaList(snapshot.id)
+                    let pullsSince = isNew && list ? IssueWatch.since(snapshot.repo, patterns: s.watchedIssueRepos, since: before.pullsSince?[account.id] ?? [:],
+                                                                     excluded: s.excludedIssueRepos, now: t) : nil
+                    var (pr, new) = EventEngine.diff(old: previous == nil ? entry : nil, snapshot: snapshot, me: found.login, accountID: account.id,
                                                      inRequestedSearch: stamp?.inRequested ?? false, inReviewedSearch: stamp?.inReviewed ?? false,
-                                                     watchedSince: snapshot.isIssue ? IssueWatch.since(snapshot.repo, patterns: watchPatterns, since: watchSince,
-                                                                                                       excluded: s.excludedIssueRepos, now: t)
-                                                        .map { max($0, lastPoll) } : nil,
-                                                     ownLogins: ownLogins, ignoreBots: s.ignoreBots, now: t)
+                                                     watchedSince: (snapshot.isIssue ? IssueWatch.since(snapshot.repo, patterns: watchPatterns, since: watchSince,
+                                                                                                       excluded: s.excludedIssueRepos, now: t) : pullsSince)
+                                                        .map { max($0, lastPoll) },
+                                                     ownLogins: ownLogins, ignoreBots: s.ignoreBots, foundByList: list, now: t)
+                    if let previous {
+                        pr.keepChoices(of: previous)
+                        if pr.hidden, new.contains(where: { Attention.bringsBack($0, pr) }) { pr.hidden = false }  // as in `diff`
+                    }
                     state.prs[snapshot.id] = pr
                     // A muted repository's new item starts muted; its events still go out (the App logs them "not shown: muted").
                     if isNew { RepoMute.apply(&state.prs[snapshot.id]!, muted: state.mutedRepos) }
@@ -285,6 +323,19 @@ public actor Poller {
                     if pr.watched && !watched && pr.state == .open && stamps[id]?.inIssues != true { state.prs[id] = nil; continue }
                     state.prs[id]?.watched = watched
                 }
+                // Off the watch list, or Track Pull Requests is off: the pull requests I have no part in go. One its search still finds
+                // stays, whatever its repository is called by now; another account's search says that for its own.
+                let current = state
+                state.prs = state.prs.filter { id, pr in
+                    !pr.isListOnly || (s.trackPullRequests && (stamps[id]?.watchedRank != nil
+                        || IssueWatch.matches(pr.repo, s.watchedIssueRepos, excluded: s.excludedIssueRepos)
+                        || (pr.accountID != account.id && polled(pr.accountID, current))))
+                }
+                if s.trackPullRequests {
+                    let dates = state.pullsSince?[account.id] ?? [:]
+                    state.pullsSince = (state.pullsSince ?? [:]).merging([account.id: Dictionary(s.watchedIssueRepos.map { ($0, dates[$0] ?? t) },
+                                                                                                uniquingKeysWith: { a, _ in a })]) { $1 }
+                } else { state.pullsSince = nil }
                 var all = state.watchedSince ?? [:]
                 all[account.id] = trackIssues ? Dictionary(patterns.map { ($0, since[$0] ?? t) }, uniquingKeysWith: { a, _ in a }) : nil
                 state.watchedSince = all

@@ -22,6 +22,7 @@ extension Store {
             "phoneSelfHosted": String(!s.ntfyTopic.isEmpty && s.ntfyServer != "https://ntfy.sh"),
             "trackIssues": String(s.trackIssues),
             "watchOwnedIssues": String(s.watchOwnedIssues),
+            "trackPullRequests": String(s.trackPullRequests),
             "watchedRepos": UsageData.bucket(s.watchedIssueRepos.count),
             "excludedRepos": UsageData.bucket(s.excludedIssueRepos.count),
             "ignoreBots": String(s.ignoreBots),

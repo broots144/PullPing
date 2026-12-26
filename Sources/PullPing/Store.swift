@@ -351,7 +351,8 @@ final class Store {
         let poller = Poller(transport: URLSessionTransport(), tokenProvider: { Keychain.get($0.tokenService) },
                             refreshToken: { Keychain.get($0.refreshService) },
                             saveTokens: { await self.saveTokens($0, $1) },
-                            state: state, settings: { AppSettings.load() })
+                            state: state, settings: { AppSettings.load() },
+                            hooks: { [automationStore] in automationStore.load().automations.filter(\.enabled).compactMap(\.pr) })
         self.poller = poller
         syncing = !accounts.filter(\.enabled).isEmpty
         Task { await poller.start(accounts: { await self.accounts }, onReport: { await self.handle($0) }) }
@@ -1087,7 +1088,8 @@ final class Store {
         // What the Settings window does besides, when one of these changes there.
         if before.activityDays != settings.activityDays { compactActivity() }
         if before.countBotIssues != settings.countBotIssues { applyBotIssues() }
-        if (before.trackIssues, before.watchOwnedIssues, before.trackDiscussions) != (settings.trackIssues, settings.watchOwnedIssues, settings.trackDiscussions)
+        if (before.trackIssues, before.watchOwnedIssues, before.trackPullRequests, before.trackDiscussions)
+            != (settings.trackIssues, settings.watchOwnedIssues, settings.trackPullRequests, settings.trackDiscussions)
             || before.watchedIssueRepos != settings.watchedIssueRepos || before.excludedIssueRepos != settings.excludedIssueRepos { refresh() }
     }
 
@@ -2051,6 +2053,7 @@ final class Store {
             state.lastPollAt[id] = nil
             state.watchedSince?[id] = nil  // its patterns no longer mark other accounts' issues watched
             state.discussionsSince?[id] = nil
+            state.pullsSince?[id] = nil
         }
     }
 

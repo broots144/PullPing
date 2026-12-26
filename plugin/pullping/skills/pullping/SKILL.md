@@ -77,6 +77,6 @@ pullping settings import new.json --dry-run
 ```
 
 - Read the key first (`settings describe <key>`), change only what was asked, and tell the user old and new. A refused value changes nothing; the error names the allowed ones.
-- Updates (merged, closed, new discussions…): `updateKinds` is the checklist for every repository; a repository or `owner/*` in `updateKindsByRepo` uses its own list instead (`owner/name` wins, `[]` = none; `--remove owner/name` goes back). Comments and reviews there are for watched repositories; `trackDiscussions` tracks GitHub Discussions in them.
+- Updates (merged, closed, new discussions…): `updateKinds` is the checklist for every repository; a repository or `owner/*` in `updateKindsByRepo` uses its own list instead (`owner/name` wins, `[]` = none; `--remove owner/name` goes back). Comments and reviews there are for watched repositories; `trackDiscussions` tracks GitHub Discussions in them, and `trackPullRequests` every open pull request in `watchedIssueRepos` (`pullOpened` announces a new one; no rule starts from one the user has no part in).
 - `import` applies the whole file or nothing; show the user the `--dry-run` and wait for a yes, also before `reset --all`. Ask before turning on rules that run on their own, `background.enabled`, `handler.findSessions` or `app.usageData`.
 - Tokens, sign-in and the phone token are not reachable from here: the user sets them in the app.

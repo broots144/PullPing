@@ -105,6 +105,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var watchedIssueRepos: [String] = []
     /// With `trackIssues`: repositories left out of the watched search (`IssueWatch.parse(_, wildcards: false)`).
     public var excludedIssueRepos: [String] = []
+    /// Open pull requests in `watchedIssueRepos` without `excludedIssueRepos`, whether or not issues are on (`TrackedPR.isListOnly`).
+    public var trackPullRequests = false
     /// Discussions in the watched repositories (`DiscussionWatch`): the same list as the watched issues, whether or not those are on.
     public var trackDiscussions = false
     /// An issue in my own repositories that a bot opened and no person answered waits for my reply (`LastWord.botOnly`).
@@ -166,6 +168,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         watchOwnedIssues = try value(.watchOwnedIssues, watchOwnedIssues)
         watchedIssueRepos = try value(.watchedIssueRepos, watchedIssueRepos)
         excludedIssueRepos = try value(.excludedIssueRepos, excludedIssueRepos)
+        trackPullRequests = try value(.trackPullRequests, trackPullRequests)
         trackDiscussions = try value(.trackDiscussions, trackDiscussions)
         countBotIssues = try value(.countBotIssues, countBotIssues)
         // A kind this build doesn't know (a newer one's) is left out instead of failing every setting.
@@ -201,6 +204,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         // Saved before 0.15.0: items waiting for my reply start counted. `update` never counts.
         if !c.contains(.updateKinds) { badgeReasons.insert(.waitingReply) }
         badgeReasons.remove(.update)
+        // Saved before Track Pull Requests: the new kind starts ticked.
+        if !c.contains(.trackPullRequests) { updateKinds.insert(.pullOpened) }
         // Not a setting: a reminder I set always counts (also fixes files saved by 0.7.0 dev builds).
         badgeReasons.insert(.reminder)
     }
@@ -239,12 +244,12 @@ public struct AppSettings: Codable, Sendable, Equatable {
     }
 
     /// One push per opted-in event, whatever its panel style (Off included). `reviewReminder` follows `reviewRequested`.
-    /// A discussion I only watch: only what also has a reason on the Mac, or a busy one would ring for every comment.
+    /// A discussion or pull request I only watch: only what also has a reason on the Mac, or a busy one would ring for every comment.
     public func pushesToPhone(_ event: PREvent, pr: TrackedPR, now: Date) -> Bool {
         let kind = event.kind == .reviewReminder ? .reviewRequested : event.kind
         return !ntfyTopic.isEmpty && !event.isOwn && allowsNotifications(for: pr, now: now)
             && (pr.roles.contains(.author) ? phoneMine : phoneOthers).contains(kind)
-            && (!pr.isDiscussion || !pr.roles.isEmpty || Notify.reason(event, pr: pr, updates: updates) != nil)
+            && ((!pr.isListOnly && (!pr.isDiscussion || !pr.roles.isEmpty)) || Notify.reason(event, pr: pr, updates: updates) != nil)
     }
 
     /// The 0.6.x per-kind style, kept for a downgrade; `reviewReminder` follows `reviewRequested`. Panels and phone priority

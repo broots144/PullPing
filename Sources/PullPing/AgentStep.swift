@@ -30,7 +30,7 @@ struct AgentStep {
 }
 
 extension Store {
-    /// nil: an agent can't handle it (Handle with Agent is off, or not for this kind of item) and none runs on it.
+    /// nil: an agent can't handle it (Handle with Agent is off, or not for this kind of item, or it is only on the watch list) and none runs on it.
     func agentStep(_ pr: TrackedPR) -> AgentStep? {
         let id = pr.id
         var menu: (@MainActor () -> NSMenu)?
@@ -71,9 +71,10 @@ extension Store {
         return offer
     }
 
-    /// What a click would start.
+    /// What a click would start; a pull request that is only on the watch list offers nothing until
+    /// the user started a run on it from its menu.
     private func agentOffer(_ pr: TrackedPR, menu: (@MainActor () -> NSMenu)?) -> AgentStep? {
-        guard handlerShown(for: pr) else { return nil }
+        guard handlerShown(for: pr), !pr.isListOnly || clickedRuns[pr.id] != nil else { return nil }
         let id = pr.id
         let place = automationFile.defaultTarget.name, noun = pr.isPullRequest ? "pull request" : pr.noun
         if let link = link(for: pr) {

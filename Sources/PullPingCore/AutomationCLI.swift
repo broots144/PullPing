@@ -38,8 +38,9 @@ public struct RunRequest: Sendable {
 }
 
 public enum AutomationCLI {
-    /// `reviewReminder` and `reminder` are PullPing's own (a repeat, Remind Me), never a poll event.
-    static let kinds = EventKind.allCases.filter { $0 != .reviewReminder && $0 != .reminder }
+    /// `reviewReminder` and `reminder` are PullPing's own (a repeat, Remind Me), never a poll event. `pullOpened` comes only on pull
+    /// requests no rule runs on (`TrackedPR.isListOnly`).
+    public static let kinds = EventKind.allCases.filter { ![.reviewReminder, .reminder, .pullOpened].contains($0) }
 
     /// Keep `pullping session set` in it as one unbroken literal (no interpolation): ~/Scripts/pullping-link-pr greps the binary for it.
     public static let help = """

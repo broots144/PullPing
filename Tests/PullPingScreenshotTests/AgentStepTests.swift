@@ -58,6 +58,27 @@ final class AgentStepTests: XCTestCase {
         XCTAssertTrue(off.tracked.prs.values.allSatisfy { off.agentStep($0) == nil }, "Handle with Agent off: everything as before")
     }
 
+    /// A pull request that is only on the watch list: no button on its card or notification, its menu still starts one.
+    func test_aListOnlyPullRequestOffersNothing() throws {
+        let store = Fixtures.agentStore()
+        var pr = try XCTUnwrap(store.tracked.prs["PR_3"])
+        (pr.foundByList, pr.roles, pr.myReview) = (true, [], nil)
+        XCTAssertTrue(pr.isListOnly)
+        XCTAssertNil(store.agentStep(pr))
+        XCTAssertNil(store.handler.handlerEvent(in: pr.events, on: pr))
+        XCTAssertTrue(store.agentMenuShown(for: pr))
+        pr.roles = [.reviewRequested]
+        XCTAssertEqual(store.agentStep(pr)?.title, "Handle with Agent")
+    }
+
+    /// The pill says it already, as for a new issue.
+    func test_aNewPullRequestIsSaidOnce() throws {
+        var pr = try XCTUnwrap(Fixtures.agentStore().tracked.prs["PR_3"])
+        pr.events = [PREvent(id: "opened:PR_3", prID: "PR_3", kind: .pullOpened, actor: "carol", at: Date(), summary: "", url: pr.url, isOwn: false)]
+        XCTAssertNil(pr.news([Chip(text: "New pull request by @carol", symbol: "", tint: .blue)]))
+        XCTAssertNotNil(pr.news([]))
+    }
+
     func test_shorterStatus() {
         XCTAssertEqual(TrackedPR.shorter("Re-review requested by @carol"), ["Re-review requested", "Re-review"])
         XCTAssertEqual(TrackedPR.shorter("New issue by @dave"), ["New issue"])

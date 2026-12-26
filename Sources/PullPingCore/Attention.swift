@@ -117,7 +117,7 @@ public enum Attention {
     public static func markUnread(_ pr: inout TrackedPR) {
         pr.markedUnread = true
         let others = pr.events.filter { !$0.isOwn }
-        let reasons = Set<EventKind>([.mentioned, .assigned, .reminder, .issueOpened, .discussionOpened]).union(mine(pr) ? talk : [])
+        let reasons = Set<EventKind>([.mentioned, .assigned, .reminder, .issueOpened, .discussionOpened, .pullOpened]).union(mine(pr) ? talk : [])
         guard let newest = others.filter({ reasons.contains($0.kind) }).map(\.at).max() ?? others.map(\.at).max(),
               let read = pr.lastReadAt, read >= newest else { return }
         // Whole seconds: the state file stores ISO-8601 dates without fractions.
@@ -200,8 +200,8 @@ public enum Attention {
         public var text: String, symbol: String, tone: Tone
     }
 
-    /// The status chip of an item's bucket; nil for open issues (except a new one in a repository I watch) and Watching (their
-    /// other chips say enough).
+    /// The status chip of an item's bucket; nil for open issues and Watching (their other chips say enough), except a new one
+    /// in a repository I watch.
     public static func lead(_ pr: TrackedPR) -> Lead? {
         let requester = pr.events.last { $0.kind == .reviewRequested && !$0.summary.hasPrefix("via team") }?.actor ?? pr.authorLogin
         switch bucket(pr) {
@@ -252,6 +252,8 @@ public enum Attention {
             return Lead(text: "New issue by @\(pr.authorLogin)", symbol: "plus.circle", tone: .needsYou)
         case .discussionWatched where unreadEvent(pr, .discussionOpened):
             return Lead(text: "New discussion by @\(pr.authorLogin)", symbol: "plus.circle", tone: .neutral)
+        case .watching where unreadEvent(pr, .pullOpened):
+            return Lead(text: "New pull request by @\(pr.authorLogin)", symbol: "plus.circle", tone: .neutral)
         case .issueAssigned, .issueMine, .issueWatched, .issueMentioned, .discussionMine, .discussionPart, .discussionWatched, .watching: return nil
         }
     }

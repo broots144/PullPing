@@ -393,9 +393,10 @@ private struct Catalog {
         app("trackIssues", .flag, "Track open issues you opened, are assigned to, are mentioned in or comment on.")
         app("watchOwnedIssues", .flag, "With trackIssues: every open issue in repositories your accounts own.")
         app("watchedIssueRepos", .list("owner/name or owner/*, at most \(IssueWatch.maxRepos)", max: IssueWatch.maxRepos, ordered: false, Self.repo(wildcards: true)),
-            "With trackIssues: more repositories whose issues are tracked.")
+            "More repositories whose issues are tracked (with trackIssues), and whose pull requests are (with trackPullRequests).")
         app("excludedIssueRepos", .list("owner/name, at most \(IssueWatch.maxRepos)", max: IssueWatch.maxRepos, ordered: false, Self.repo(wildcards: false)),
             "Repositories left out of the watched ones.")
+        app("trackPullRequests", .flag, "Track every open pull request in watchedIssueRepos, not only those that involve you, also with trackIssues off. Rules and Handle with Agent leave the ones you have no part in alone.")
         app("trackDiscussions", .flag, "Track GitHub Discussions in the same repositories as the watched issues, also with trackIssues off.")
         app("countBotIssues", .flag, "Waiting for My Reply also lists issues in your own repositories that a bot opened and nobody answered.")
     }

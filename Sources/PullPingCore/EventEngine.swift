@@ -5,12 +5,13 @@ public enum EventEngine {
     static let seenCap = 300
     static let eventCap = 50
 
-    /// `watchedSince`: when watching the issue's repository began (`IssueWatch.since`), or the last poll if later; nil = not watched.
+    /// `watchedSince`: when watching the item's repository began (`IssueWatch.since`), or the last poll if later; nil = not watched.
     /// `ownLogins`: every PullPing account's login, lowercased: an issue I opened from another account is not new to me.
+    /// `foundByList`: only the watch list found this pull request (`TrackedPR.foundByList`).
     /// `ignoreBots` (`AppSettings.ignoreBots`): events by a bot or CI's result are silent like my own (`PREvent.bot`).
     public static func diff(old: TrackedPR?, snapshot s: PRSnapshot, me: String, accountID: UUID,
                             inRequestedSearch: Bool, inReviewedSearch: Bool, watchedSince: Date? = nil, ownLogins: Set<String> = [],
-                            ignoreBots: Bool = false, now: Date) -> (pr: TrackedPR, events: [PREvent]) {
+                            ignoreBots: Bool = false, foundByList: Bool = false, now: Date) -> (pr: TrackedPR, events: [PREvent]) {
         let isNew = old == nil
         let meLower = me.lowercased()
         func mine(_ login: String?) -> Bool { login?.lowercased() == meLower }
@@ -36,8 +37,9 @@ public enum EventEngine {
         }
 
         // A new issue or discussion in a repository I watch, opened by someone else after watching began (`IssueWatch.since`).
-        if isNew, s.isIssue || s.isDiscussion, let since = watchedSince, !mine(s.authorLogin), !ownLogins.contains(s.authorLogin.lowercased()),
-           let created = s.createdAt, created >= since {
+        let opened = isNew && !mine(s.authorLogin) && !ownLogins.contains(s.authorLogin.lowercased())
+            ? watchedSince.flatMap { since in s.createdAt.flatMap { $0 >= since ? $0 : nil } } : nil
+        if s.isIssue || s.isDiscussion, let created = opened {
             add("opened:\(s.id)", s.isDiscussion ? .discussionOpened : .issueOpened, s.authorLogin, created, firstLine(s.body), s.url,
                 silent: false, bot: s.authorIsBot, text: s.body)
         }
@@ -142,6 +144,13 @@ public enum EventEngine {
         if s.isDiscussion {
             let texts = [(s.authorLogin, s.authorIsBot, s.body)] + s.timeline.map { ($0.actor, $0.actorIsBot, $0.body) }
             if texts.contains(where: { !mine($0.0) && !(ignoreBots && $0.1) && mentions($0.2, meLower) }) { pr.roles.insert(.mentioned) }
+        }
+
+        // The same for a pull request, unless it asks something of me: that has an event of its own. First in the list, as above.
+        pr.foundByList = foundByList && !s.isIssue && !s.isDiscussion
+        if pr.foundByList, pr.roles.isEmpty, s.myReview == nil, let created = opened {
+            add("opened:\(s.id)", .pullOpened, s.authorLogin, created, firstLine(s.body), s.url, silent: false, bot: s.authorIsBot, text: s.body)
+            events.insert(events.removeLast(), at: 0)
         }
 
         pr.accountID = accountID

@@ -408,7 +408,7 @@ struct NotificationsTab: View {
             Text("Updates")
         } footer: {
             Text((off ? "Off: turn notifications on and set Updates under Notify Me When to Banner or Alert to choose. " : "")
-                 + "These events alert as Updates on your own pull requests, issues and discussions; New discussions is about watched repositories. For a list of its own in one repository, use the command pullping settings.").formFooter()
+                 + "These events alert as Updates on your own pull requests, issues and discussions; New pull requests and New discussions are about repositories you watch. For a list of its own in one repository, use the command pullping settings.").formFooter()
         }
         .disabled(off)
     }
@@ -617,9 +617,9 @@ struct ShortcutsTab: View {
 
 // MARK: Repositories
 
-/// Every repository-level setting on one pane: which repositories' issues are tracked, and the muted repositories.
+/// Every repository-level setting on one pane: which repositories' issues and pull requests are tracked, and the muted repositories.
 struct RepositoriesTab: View {
-    static let height: CGFloat = 470  // one muted repository and the footer (render); more scroll
+    static let height: CGFloat = 540  // one muted repository and the footer (render); more scroll
     @Bindable var store: Store
     /// Other Repositories and Excluded Repositories as typed; parsed and saved on Return, when the field loses focus (SET-4)
     /// and when Settings closes.
@@ -644,8 +644,10 @@ struct RepositoriesTab: View {
                 Toggle("Track Issues in My Repositories", isOn: $store.settings.watchOwnedIssues).controlSize(.mini)
                     .disabled(!store.settings.trackIssues)
                     .onChange(of: store.settings.watchOwnedIssues) { store.refresh() }
+                Toggle("Track Pull Requests", isOn: $store.settings.trackPullRequests).controlSize(.mini)
+                    .onChange(of: store.settings.trackPullRequests) { store.refresh() }
                 TextField("Other Repositories", text: $repos, prompt: Text(verbatim: "owner/name, owner/*"))  // a format, not repositories already watched
-                    .disabled(!store.settings.trackIssues)
+                    .disabled(!store.settings.trackIssues && !store.settings.trackPullRequests)
                     .focused($reposFocused)
                     .onSubmit(commitRepos)
                     .onChange(of: reposFocused) { if !reposFocused { commitRepos() } }
@@ -658,7 +660,7 @@ struct RepositoriesTab: View {
                         .font(.subheadline).foregroundStyle(Theme.bad)
                 }
                 TextField("Excluded Repositories", text: $excluded, prompt: Text(verbatim: "owner/name"))
-                    .disabled(!store.settings.trackIssues)
+                    .disabled(!store.settings.trackIssues && !store.settings.trackPullRequests)
                     .focused($excludedFocused)
                     .onSubmit(commitExcluded)
                     .onChange(of: excludedFocused) { if !excludedFocused { commitExcluded() } }
@@ -667,9 +669,9 @@ struct RepositoriesTab: View {
                         .font(.subheadline).foregroundStyle(Theme.bad)
                 }
             } header: {
-                Text("Issues")
+                Text("Issues and Pull Requests")
             } footer: {
-                Text("Track Issues adds open issues you opened, are assigned to, are mentioned in or comment on. Track Issues in My Repositories adds every open issue in repositories your accounts own, and tells you when someone opens a new one; Other Repositories adds more. Excluded Repositories leaves repositories out of both. To watch only some of your own, exclude the rest, or turn Track Issues in My Repositories off and list them under Other Repositories. All three need Track Issues. Issues you are part of stay tracked.").formFooter()
+                Text("Track Issues adds open issues you opened, are assigned to, are mentioned in or comment on. Track Issues in My Repositories adds every open issue in repositories your accounts own, and tells you when someone opens a new one; Other Repositories adds more. Excluded Repositories leaves repositories out of both. To watch only some of your own, exclude the rest, or turn Track Issues in My Repositories off and list them under Other Repositories. Track Pull Requests adds every open pull request in Other Repositories, with one notification when someone opens a new one; to include your own, add yourlogin/*. The ones you have no part in never need you, and rules and Handle with Agent leave them alone. What you are part of stays tracked.").formFooter()
             }
             Section {
                 let muted = store.mutedRepos
@@ -1271,7 +1273,7 @@ struct RuleEditorSheet: View {
     /// Save found the file changed underneath (`pullping` meanwhile): Reload or Save Anyway.
     @State private var conflict = false
     @Environment(\.dismiss) private var dismiss
-    private static let kinds = EventKind.allCases.filter { $0 != .reviewReminder && $0 != .reminder }
+    private static let kinds = AutomationCLI.kinds
 
     init(store: Store, rule: Automation, handler: Bool = false) {
         self.store = store

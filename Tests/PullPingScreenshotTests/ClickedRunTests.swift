@@ -34,6 +34,26 @@ final class ClickedRunTests: StoreQACase {
         }
     }
 
+    /// A pull request that is only on the watch list has no button, but the run I started from its menu ends on the card as any other.
+    func test_myRunOnAListOnlyPullRequestEndsOnTheCard() async throws {
+        let store = linked(), t = Date()
+        store.mutate { ($0.prs[Self.prID]!.foundByList, $0.prs[Self.prID]!.roles, $0.prs[Self.prID]!.myReview) = (true, [], nil) }
+        XCTAssertTrue(pr(store).isListOnly)
+        XCTAssertNil(store.agentStep(pr(store)))
+        store.runHandler(prID: Self.prID, mode: .resume, event: nil)
+        XCTAssertEqual(words(store), "Starting…")
+        await settle(store, 3)
+        try open()
+        await settle(store)
+        await store.lookAtClicked(now: t.addingTimeInterval(25))
+        try FileManager.default.removeItem(at: live)
+        await store.lookAtClicked(now: t.addingTimeInterval(54))
+        await store.lookAtClicked(now: t.addingTimeInterval(59))
+        let step = try XCTUnwrap(store.agentStep(pr(store)))
+        XCTAssertTrue(step.words?.hasPrefix("Agent finished") ?? false, step.words ?? "nil")
+        XCTAssertEqual(step.title, "Resume Session")
+    }
+
     func test_aClosedSessionStartsRunsAndEndsOnTheCardAndMoreClicksStartNothing() async throws {
         let store = linked(), t = Date()
         XCTAssertEqual(store.agentStep(pr(store))?.title, "Resume Session")
