@@ -112,7 +112,7 @@ public enum RuleDelay {
 
     /// `delayed` split for this check: `waiting` stay, `due` go on like any queued run (with this check's newest event), `dropped`
     /// may not start any more. `refreshed`: accounts this check read; an older state starts nothing. The runs of one stack that
-    /// come due within `Stacks.limit` go on together.
+    /// come due within their rule's `Limit.stackMaxMinutes` go on together.
     static func sort(_ delayed: [QueuedRun], events: [PREvent], prs: [String: TrackedPR], automations: [Automation], runs: [RunRecord],
                      accounts: [Account], sessions: [SessionLink], now: Date, refreshed: (UUID) -> Bool)
                      -> (waiting: [QueuedRun], due: [QueuedRun], dropped: [(AutomationMatcher.Match, String)]) {
@@ -127,11 +127,11 @@ public enum RuleDelay {
         for (run, a, at, stack) in all {
             var q = run
             let pr = prs[q.event.prID], account = accounts.first { $0.id == pr?.accountID }
-            let joins = stack != nil && all.contains { $0.stack == stack && $0.at > now && $0.at <= at.addingTimeInterval(Stacks.limit) }
+            let joins = stack != nil && all.contains { $0.stack == stack && $0.at > now && $0.at <= at.addingTimeInterval(a.seconds(.stackMaxMinutes)) }
             if at > now || joins || (account?.enabled == true && !refreshed(account!.id)) { waiting.append(q); continue }
             if let pr, let account {
                 // In the cooldown an event of my own may be the last run's work: it does not take the place of the one that waits.
-                let cooling = AutomationMatcher.blocked(AutomationMatcher.unlimited(a), prID: pr.id, eventID: "", runs: runs, now: now) == AutomationMatcher.cooldownReason
+                let cooling = AutomationMatcher.blocked(AutomationMatcher.unlimited(a), prID: pr.id, eventID: "", runs: runs, now: now) == AutomationMatcher.cooldownReason(a)
                 let new = events.filter { e in
                     e.prID == pr.id && e.at > q.event.at && AutomationMatcher.matches(a, pr: pr, event: e, me: account.login, sessions: sessions)
                         && !(cooling && AutomationMatcher.notHeld(a, pr: pr, event: e, runs: runs, mine: mine) != nil)

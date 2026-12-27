@@ -3,10 +3,6 @@ import Foundation
 /// A push to a stack of pull requests moves all of them at once: their automatic review runs are held until the pushes go quiet,
 /// then become one run. A stack is read from branches alone: one pull request's base is another's head.
 public enum Stacks {
-    /// How long after the stack's newest event its run starts, and the longest a busy stack can put it off.
-    public static let quiet: TimeInterval = 3 * 60
-    public static let limit: TimeInterval = 15 * 60
-
     /// Pull request id → its stack, for open pull requests of one repository and author chained by base = head branch (two or
     /// more), without those tracked only because of the watch list. The default branch chains nothing: a release pull request from it would otherwise join everything based on it.
     public static func keys(_ prs: [String: TrackedPR]) -> [String: String] {
@@ -50,7 +46,7 @@ public enum Stacks {
         return seen.count - 1
     }
 
-    /// Held runs whose stack went quiet (or waited `limit`): one match per stack, the others in `Match.also`, bottom first. Its
+    /// Held runs whose stack went quiet (or waited as long as it may; the longest time among its rules counts): one match per stack, the others in `Match.also`, bottom first. Its
     /// rule is that of the lowest pull request on the session most of them are linked to (a tie: the newest link), else of the
     /// lowest one. At most `count` stacks start now.
     public static func release(held: [WaitingRun], prs: [String: TrackedPR], automations: [Automation],
@@ -61,7 +57,7 @@ public enum Stacks {
         var keep: [WaitingRun] = [], dropped: [(WaitingRun, String)] = [], start: [AutomationMatcher.Match] = []
         var live: [(run: WaitingRun, match: AutomationMatcher.Match)] = []
         for w in held {
-            guard now.timeIntervalSince(w.since) < AutomationMatcher.waitLimit else { dropped.append((w, "its session was not free for a day")); continue }
+            if let why = AutomationMatcher.overdue(w, automations, now: now) { dropped.append((w, why)); continue }
             guard let pr = prs[w.event.prID], let account = accounts.first(where: { $0.id == pr.accountID }), account.enabled,
                   !pr.muted, !pr.hidden, (pr.snoozedUntil ?? .distantPast) <= now,
                   let a = AutomationMatcher.current(w.automationID, in: automations, now: now),
@@ -69,8 +65,8 @@ public enum Stacks {
                 dropped.append((w, "no longer matches or may not run (rule off, pull request muted or gone)")); continue
             }
             if let why = AutomationMatcher.blocked(a, prID: pr.id, eventID: w.event.id, runs: runs, now: now, manual: true) { dropped.append((w, why)); continue }
-            if AutomationMatcher.exhausted(runs.filter { $0.automationID == a.id && $0.prID == pr.id }, head: pr.headOID) {
-                dropped.append((w, AutomationMatcher.failureReason)); continue
+            if AutomationMatcher.exhausted(runs.filter { $0.automationID == a.id && $0.prID == pr.id }, of: a, head: pr.headOID) {
+                dropped.append((w, AutomationMatcher.failureReason(a))); continue
             }
             live.append((w, AutomationMatcher.Match(automation: a, pr: pr, event: w.event)))
         }
@@ -78,10 +74,11 @@ public enum Stacks {
         let groups = Dictionary(grouping: live) { stacks[$0.match.pr.id] ?? $0.match.pr.id }
         for (_, group) in groups.sorted(by: { $0.key < $1.key }) {
             let pushed = group.map(\.match.event.at).max()!, since = group.map(\.run.since).min()!
-            let settled = now.timeIntervalSince(pushed) >= quiet || now.timeIntervalSince(since) >= limit
+            func longest(_ l: Limit) -> TimeInterval { group.map { $0.match.automation.seconds(l) }.max()! }
+            let settled = now.timeIntervalSince(pushed) >= longest(.stackQuietMinutes) || now.timeIntervalSince(since) >= longest(.stackMaxMinutes)
             // The last run on one of them was minutes ago: this push waits its turn, it is not lost.
             let cooling = group.contains { item in
-                runs.contains { $0.automationID == item.run.automationID && $0.prID == item.match.pr.id && now.timeIntervalSince($0.at) < AutomationMatcher.cooldown }
+                runs.contains { $0.automationID == item.run.automationID && $0.prID == item.match.pr.id && now.timeIntervalSince($0.at) < item.match.automation.seconds(.minutesBetweenRuns) }
             }
             guard settled, !cooling, start.count < max(1, count) else {
                 let why: WaitReason = cooling ? .cooldown : .stack

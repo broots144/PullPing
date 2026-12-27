@@ -247,7 +247,7 @@ extension Store {
         rule.sessionID = nil
         let kind = r.notice ?? .noConnection
         let reason = kind == .notResumed ? Delivery.reason(r.failure) : kind == .noConnection ? "it is open but has no live connection to PullPing"
-            : kind == .notPickedUp ? "it was told and did not read the event" : "the event was not delivered in 24 hours"
+            : kind == .notPickedUp ? "it was told and did not read the event" : "the event was not delivered in \(r.hoursWords)"
         let transcript = SessionFinder.transcript(agent: r.agent, sessionID: r.conversation, env: liveEnvironment)
         automationStore.mutate { file in
             if let i = file.deliveries.firstIndex(where: { $0.key == r.key }) { (file.deliveries[i].tookOverAt, file.deliveries[i].notice) = (now, nil) }

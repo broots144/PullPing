@@ -167,7 +167,7 @@ final class RuleDelayStoreTests: StoreQACase {
         let id = queue(store)[0].delay!.id
         store.mutateAutomationFile { $0.runs = [RunRecord(automationID: a.id, prID: Self.prID, eventID: "old", at: Date(timeIntervalSinceNow: -60), ok: true, detail: "")] }
         store.runDelayed(id)
-        XCTAssertEqual(failures, ["Review didn't run: Already ran 1 time on this pull request"])
+        XCTAssertEqual(failures, ["Review didn't run: Already ran 1 time on this pull request (Runs per pull request: this rule)"])
         XCTAssertEqual(queue(store).count, 1)
         store.mutateAutomationFile { $0.automations[0].maxRunsPerPR = 3 }
         let plans = await capture(store) { store.runDelayed(id) }

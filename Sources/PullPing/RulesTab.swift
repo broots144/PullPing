@@ -38,7 +38,7 @@ struct RuleDraft: Equatable {
         let rule = edited
         func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         return (rule.id == Automation.handlerID || !blank(rule.name)) && !rule.kinds.isEmpty && !blank(rule.prompt) && !blank(rule.workingDirectory)
-            && (rule.background == nil || BackgroundPlanner.unsupported(rule.agent) == nil)
+            && Limit.own.allSatisfy(rule.fits) && (rule.background == nil || BackgroundPlanner.unsupported(rule.agent) == nil)
     }
 
     mutating func setDelay(_ count: Int, unit: Int) {
@@ -63,6 +63,8 @@ struct RuleDraft: Equatable {
 @MainActor @Observable
 final class RuleEditing {
     var selected: UUID?
+    /// The limit notice's button: the page that opens goes to its Limits, once.
+    var toLimits = false
     /// Only what differs from the stored rule, and new rules.
     private(set) var drafts: [UUID: RuleDraft] = [:]
 
@@ -208,7 +210,7 @@ struct RuleEditor: View {
         if let draft = editing.draft(id, in: store) {
             let edited = draft.edited
             VStack(spacing: 0) {
-                PDPane { form(Binding(get: { editing.draft(id, in: store) ?? draft }, set: { editing.edit($0); saved = false }), edited) }
+                PDPane { form(Binding(get: { editing.draft(id, in: store) ?? draft }, set: { editing.edit($0); saved = false }), edited) }.goesToLimits(editing)
                 bar(draft, edited)
             }
             .onAppear { nameFocused = draft.original == nil && draft.rule.name.isEmpty }
@@ -296,6 +298,7 @@ struct RuleEditor: View {
             mode(draft, edited)
         }
         agent(draft)
+        limits(draft)
         prompt(draft)
     }
 
@@ -390,6 +393,15 @@ struct RuleEditor: View {
         }
     }
 
+    private func limits(_ draft: Binding<RuleDraft>) -> some View {
+        let words = "The defaults are under Automations › Limits: a change there also changes \(handler ? "this" : "every rule that uses them")."
+        return PDGroup("Limits", caption: handler ? "A click has no runs limit unless you set one. " + words : words) {
+            ForEach(draft.wrappedValue.rule.shownLimits, id: \.self) { l in
+                OwnLimitRow(limit: l, rule: draft.rule, fallback: store.automationFile.limit(l))
+            }
+        }
+    }
+
     private func prompt(_ draft: Binding<RuleDraft>) -> some View {
         let rule = draft.wrappedValue.rule
         return PDGroup("Prompt", caption: "`{task}` is replaced by the prompt of the scenario (Settings › Automations › Prompts). Placeholders: {pr_url} {pr_number} {repo} {repo_owner} {repo_name} {repo_dir} {repo_root} {main_dir} {worktree_dir} {is_issue} {item} {head_sha} {event} {event_label} {account} {cwd} {automation} {scenario} {scenario_label} {resume_note} {event_url} {reviewed_sha}. Text written by others on GitHub: {title} {author} {actor} {summary} {branch}. PullPing starts the agent exactly as you would in a terminal; permission prompts are the agent's own.") {
@@ -407,7 +419,6 @@ struct RuleEditor: View {
                     }
                 }
             }
-            if !handler { PDStepper("Runs per \(rule.itemNoun)", "\(rule.maxRunsPerPR)", value: draft.rule.maxRunsPerPR, in: Automation.runsPerPRRange) }
         }
     }
 }

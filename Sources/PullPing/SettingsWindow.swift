@@ -21,6 +21,12 @@ final class SettingsWindow {
         if let window { AccessoryWindows.shared.show(window) }
     }
 
+    /// Automations › Limits, the defaults.
+    func showLimits() {
+        editing.toLimits = true
+        show(tab: "Automations")
+    }
+
     /// Where `automation` is changed: the Rules page for a rule, Automations for an agent's hook.
     func show(_ automation: Automation) {
         if !automation.isHook { editing.selected = automation.id }

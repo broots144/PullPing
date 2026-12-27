@@ -130,7 +130,7 @@ final class FirstReviewTests: XCTestCase {
         func end(_ change: @escaping (inout TrackedPR) -> Void, at now: Date) -> Poll { poll([], [pr("c3", change)], runs: [started()], at: now, queue: queue) }
         for (result, why) in [(end({ $0.isDraft = true }, at: minutes(25)), "the pull request is a draft"),
                               (end({ $0.state = .merged }, at: minutes(25)), "the pull request was closed or merged"),
-                              (end({ _ in }, at: t0.addingTimeInterval(AutomationMatcher.waitLimit)), "the first review did not end within a day")] {
+                              (end({ _ in }, at: t0.addingTimeInterval(24 * 3600)), "the first review did not end within 24 hours")] {
             XCTAssertTrue(result.auto.isEmpty && result.queued.isEmpty)
             XCTAssertEqual(result.skipped, [why])
         }

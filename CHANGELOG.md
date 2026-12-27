@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Limits: every number that decides how often an agent runs is now a setting.** Settings → Automations → Limits has the defaults: runs per pull request, time between runs, failed starts, how long a run waits for its session, a stack or a first review, when a missed review is caught up, runs started per check, and for background runs how long, how many at once, how many waiting and how many a day. Any whole number in the range works.
+- **A rule can have its own numbers** (Settings → Rules → Limits), or **Use the default**: then a change of the default changes that rule too. Agent hooks and Handle with Agent can have theirs as well.
+- **No limit** for runs per pull request, as the default or for one rule. Every matching event then starts an agent, which uses your agent plan.
+- On the command line: `pullping settings set limits.<name> <n>`, and for `rule`, `hook` and `handler` `--repeat <n>|none|default`, `--minutes-between-runs`, `--failed-starts`, `--hours-waiting`, `--stack-quiet-minutes`, `--stack-max-minutes`, `--first-review-minutes` and `--background-minutes`. Export and import carry them.
+
+### Changed
+- **Runs per pull request is 10 by default** (was 3) for new rules. Your rules keep the number they have, and a new hook still runs once.
+- The notice at the limit says the number and whether it is the rule's own or the default, and its button goes there. Activity says it too.
+
 ## [0.17.0] - 2026-12-27
 
 ### Changed

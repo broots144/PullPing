@@ -55,12 +55,8 @@ public enum BackgroundStatus: String, Codable, Sendable, CaseIterable {
 
 /// Settings → Automations → Background Runs (`pullping background on|off|set`). Off until the user turns it on.
 public struct BackgroundSettings: Codable, Sendable, Equatable {
-    public static let maxRunning = 2
-    public static let maxWaiting = 10
     public static let defaultDailyCap = 20
-    public static let dailyCapRange = 1...100
-    /// A run is stopped after this ("timed out").
-    public static let timeout: TimeInterval = 600
+    public static let dailyCapRange = 1...1000
 
     public var enabled = false
     /// Background runs per 24 hours, automatic and manual together.
@@ -486,14 +482,14 @@ public enum BackgroundQueue {
     /// Why a new run may not start now, or nil: Background Runs off, the daily cap (24 hours, every run counts), the waiting
     /// line full, the same action already queued or running on this pull request; `auto` (a rule): a review of this head commit,
     /// a triage of this issue.
-    public static func admit(_ action: BackgroundAction, pr: TrackedPR, settings: BackgroundSettings, runs: [RunRecord], now: Date, auto: Bool) -> String? {
+    public static func admit(_ action: BackgroundAction, pr: TrackedPR, settings: BackgroundSettings, waiting: Int = Limit.backgroundWaiting.builtIn, runs: [RunRecord], now: Date, auto: Bool) -> String? {
         guard settings.enabled else { return "Background Runs are off (Settings → Automations, or pullping background on)" }
         let background = runs.filter { $0.background != nil }
         if background.filter({ now.timeIntervalSince($0.at) < 86_400 }).count >= settings.dailyCap {
             return "\(settings.dailyCap) background runs in the last 24 hours, the daily cap"
         }
-        if background.filter({ $0.status == .queued }).count >= BackgroundSettings.maxWaiting {
-            return "\(BackgroundSettings.maxWaiting) background runs are already waiting"
+        if background.filter({ $0.status == .queued }).count >= waiting {
+            return "\(waiting) background runs are already waiting"
         }
         if background.contains(where: { $0.background == action && $0.prID == pr.id && $0.status?.isActive == true }) {
             return "\(action.title(discussion: pr.isDiscussion)) is already running on this \(pr.noun)"
@@ -504,19 +500,19 @@ public enum BackgroundQueue {
         return nil
     }
 
-    /// Queued runs to start now, oldest first, into the free slots of `maxRunning`.
-    public static func next(_ runs: [RunRecord], running: Int) -> [String] {
-        Array(runs.filter { $0.status == .queued }.sorted { $0.at < $1.at }.compactMap(\.runID).prefix(max(0, BackgroundSettings.maxRunning - running)))
+    /// Queued runs to start now, oldest first, into the free ones of `atOnce` slots.
+    public static func next(_ runs: [RunRecord], running: Int, atOnce: Int) -> [String] {
+        Array(runs.filter { $0.status == .queued }.sorted { $0.at < $1.at }.compactMap(\.runID).prefix(max(0, atOnce - running)))
     }
 
-    /// At launch: runs that were running when PullPing quit are interrupted (never restarted); queued ones older than 10
-    /// minutes (from the command line while PullPing was not running) fail.
-    public static func recover(_ runs: inout [RunRecord], now: Date) {
+    /// At launch: runs that were running when PullPing quit are interrupted (never restarted); queued ones older than
+    /// `minutes` (from the command line while PullPing was not running) fail.
+    public static func recover(_ runs: inout [RunRecord], minutes: Int, now: Date) {
         for i in runs.indices {
             if runs[i].status == .running {
                 (runs[i].status, runs[i].ok, runs[i].detail) = (.interrupted, false, "Interrupted: PullPing quit")
-            } else if runs[i].status == .queued, now.timeIntervalSince(runs[i].at) > 600 {
-                (runs[i].status, runs[i].ok, runs[i].detail) = (.failed, false, "Not started within 10 minutes: PullPing was not running")
+            } else if runs[i].status == .queued, now.timeIntervalSince(runs[i].at) > Double(minutes) * 60 {
+                (runs[i].status, runs[i].ok, runs[i].detail) = (.failed, false, "Not started within \(Limit.backgroundStartMinutes.words(minutes)): PullPing was not running")
             }
         }
     }

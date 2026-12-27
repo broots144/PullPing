@@ -305,10 +305,10 @@ your version; it never turns on automatic runs or the search through your agent 
   which pull requests (Any, Mine, Others, optionally only some repositories `owner/name` or `owner/*`, `!owner/name` or
   `!owner/*` to leave some out, only events by some logins, and **My review**: only while your own review is none,
   changes requested, approved (also for a push after your review was dismissed: GitHub keeps no verdict of a dismissed one), commented, or changes requested or commented), a prompt, a working directory (default `{repo_dir}`, below), the agent and where it opens (the
-  default under Open With, below, or another one). A rule runs at most 3 times per pull request unless you change it
-  (1 to 50). When that limit stops an automatic run, a notification says so once per pull request and rule, with
-  **Run Anyway** (one more run); every stopped run has a line in Activity. Raise the limit in the rule's settings or with
-  `pullping rule edit <id> --repeat <n>`.
+  default under Open With, below, or another one). A rule runs at most 10 times per pull request unless you change it
+  (**Limits**, below). When that limit stops an automatic run, a notification says so once per pull request and rule, and
+  whether the number is the rule's own or the default, with **Run Anyway** (one more run) and a button that goes to the
+  number; every stopped run has a line in Activity.
   A push while your first review of a pull request still runs waits for it (a connected session is told at once): when
   the review is posted, or 30 minutes after the review started or after that last notice, one re-review runs on the newest
   commit by the rule whose **My review** fits, unless the review covers it. If nothing was posted, the first review's rule
@@ -321,7 +321,7 @@ your version; it never turns on automatic runs or the search through your agent 
   **Try with Latest Pull Request** runs it right away so you can check the prompt.
 - **Agent hooks**, added from the command line for one pull request or issue, usually by the agent that opened it:
   "resume this session when the pull request is approved or commented on". A hook runs once and is then removed;
-  an unused one expires after 14 days.
+  an unused one expires after 14 days (both can be changed).
 
 <img src="docs/screenshots/settings-automations.png" alt="Settings, the Automations page: the Copy Setup Prompt note, Run Automations on, Automatic runs set to Open Without Showing, Handle with Agent on, Open With with Terminal (the default) and Ghostex, and Background Runs off" width="560">
 &nbsp;
@@ -344,7 +344,7 @@ label changes), the agent, an optional wrapper command and the working directory
 has a linked session (below), the button becomes **Resume Session** and **New Session**. The buttons open with the
 default under Open With; the chevron next to them, the pull request's **Handle with Agent ▸** menu (right-click a row,
 the detail toolbar, or the **Pull Request** menu) list every place and **Resume Without Prompt**, which continues the
-linked session without sending it anything. It never runs on its own and has no run limit. On its card in the panel, a
+linked session without sending it anything. It never runs on its own and has no run limit unless you give it one. On its card in the panel, a
 click changes the button to "Starting…" at once (reopening a closed session takes up to 20 seconds) and then to "Agent
 running"; the same click again starts nothing meanwhile. After that the card of a Claude Code session says "Agent idle"
 while the session is open, or "Agent finished" and when, for 15 minutes, with the button beside it. Codex does not tell
@@ -377,6 +377,32 @@ on their own follow **Settings → Automations → Automatic runs** (Open Withou
 session (`session set --focus`, or its menu under Linked Sessions) can choose its own, and a linked session's choice wins
 when a run resumes it. Ghostex keeps the new session off-screen; Terminal and iTerm2 open with `open -g`, Ghostty without `activate` (the app does not come forward, but if it is already in front, its new window takes the keyboard); a custom command opens as
 its line says.
+
+**Limits.** Every number that decides how often an agent runs is a setting, in **Settings → Automations → Limits** or as
+`pullping settings set limits.<name> <n>`. A new rule uses these defaults, so a change there changes every rule that uses
+them. A rule can have its own number instead (**Settings → Rules → Limits**, or the option), and so can a hook or Handle
+with Agent. Rules from an older version keep the number of runs they had until you choose **Use the default**.
+
+| Setting | Default | Allowed | A rule's own |
+|---|---|---|---|
+| Runs per pull request (`limits.maxRunsPerPR`) | 10 | 1 to 1000, or `none` | `--repeat <n>`, `none` or `default` |
+| Time between runs (`limits.minutesBetweenRuns`) | 10 minutes | 1 to 10080 | `--minutes-between-runs` |
+| Failed starts before it stops (`limits.failedStarts`) | 3 | 1 to 100 | `--failed-starts` |
+| Longest wait for a session (`limits.hoursWaiting`) | 24 hours | 1 to 168 | `--hours-waiting` |
+| Quiet time before a stack's run (`limits.stackQuietMinutes`) | 3 minutes | 1 to 1440 | `--stack-quiet-minutes` |
+| Longest wait for a quiet stack (`limits.stackMaxMinutes`) | 15 minutes | 1 to 1440 | `--stack-max-minutes` |
+| Time for a first review (`limits.firstReviewMinutes`) | 30 minutes | 1 to 1440 | `--first-review-minutes` |
+| Time per background run (`limits.backgroundMinutes`) | 10 minutes | 1 to 240 | `--background-minutes` |
+| Runs started per check (`autoRunsPerPoll`) | 3 | 1 to 100 | shared by all rules |
+| Catch up a missed review after (`limits.catchUpMinutes`) | 30 minutes | 1 to 1440 | checked before a rule is picked |
+| An unused hook expires after (`limits.hookDays`) | 14 days | 1 to 365 | a hook's `--expires` |
+| Background runs a day (`background.dailyCap`) | 20 | 1 to 1000 | shared by rules and clicks |
+| Background runs at once (`limits.backgroundAtOnce`) | 2 | 1 to 10 | shared |
+| Background runs waiting (`limits.backgroundWaiting`) | 10 | 1 to 100 | shared |
+| A waiting run expires after, while PullPing is closed (`limits.backgroundStartMinutes`) | 10 minutes | 1 to 1440 | shared |
+
+A new hook has 1 run of its own, and a click on Handle with Agent has no limit until you set one. With no limit, every
+matching event starts an agent, and each run uses your agent plan. The numbers elsewhere on this page are the defaults.
 
 **Stacked pull requests.** When pull requests are stacked (one's base branch is another's head branch, same repository and author), a push moves all of them. Automatic runs of rules on new commits or review requests are then held until the pushes have been quiet for 3 minutes, or 15 minutes after the first, and start as **one** run that lists every pull request that moved, bottom first. It uses the rule of the lowest pull request on the session most of them are linked to, and links them all to the session that does the work. Another rule's run on one of those pull requests is part of it, not a second run. A branch that is the repository's default does not chain pull requests. Buttons you click are not grouped.
 
@@ -541,8 +567,8 @@ in the rule editor); it triages each issue once.
 replies, and **Post Comment** posts your edited reply as one new comment there. A rule does it only when its
 **Applies to** has Discussions.
 
-Limits: at most 2 runs at once and 10 waiting, 20 runs a day (Settings; automatic and manual together), 10 minutes
-per run (then it stops: "timed out"). Cancel Background Review in the same menu stops one; quitting PullPing
+Limits: at most 2 runs at once and 10 waiting, 20 runs a day (automatic and manual together), 10 minutes
+per run (then it stops: "timed out"); all of them are settings. Cancel Background Review in the same menu stops one; quitting PullPing
 interrupts running runs, and they are not restarted. A run uses Handle with Agent's agent and command, or the rule's.
 
 ### From the command line
@@ -683,8 +709,8 @@ An automation lets an event on GitHub start a process on your Mac, so PullPing k
   automatically again on the same pull request within 10 minutes (what happens there in that time starts one run on the
   first check after it, unless a run already covered that commit) or after 3 failed starts there until a new commit (one notification says so, with
   the last error), at most its number of
-  successful runs per pull request, and at most 3 automatic starts per check (setting `autoRunsPerPoll`); the rest
-  queue and start on the next checks.
+  successful runs per pull request, and at most 3 automatic starts per check; the rest
+  queue and start on the next checks. These numbers are settings (**Limits**, above).
 - **New kinds of item stay out until you say so.** A rule and Handle with Agent act on pull requests and issues. Discussions, and
   pull requests you only watch, are off for each of them until you tick them under **Applies to** (`--applies-to involved,watched,issues,discussions`); a hook
   follows the one item it was made for.

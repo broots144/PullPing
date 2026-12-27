@@ -12,13 +12,12 @@ public struct SeenHead: Codable, Sendable, Equatable {
 /// Runs an automatic review rule missed. A rule starts on an event, and an event comes once; this looks at the state instead: a rule
 /// that fits the pull request as it is now, and a commit nobody reviewed. Pure.
 public enum CatchUp {
-    public static let after: TimeInterval = 30 * 60
-
     /// Updates `heads` and returns the runs to queue, at most one per pull request and commit. The first call marks every commit as
     /// done, and so does a pull request's first check without an event (an account that was added or turned on): only later ones are
-    /// caught up. A commit no rule fits after `after` is done too: a rule turned on later starts no backlog. `busy`: pull requests with a run waiting, or started on this check; `events`: this check's.
+    /// caught up. A commit no rule fits after those minutes is done too: a rule turned on later starts no backlog. `busy`: pull requests with a run waiting, or started on this check; `events`: this check's.
     public static func missed(heads: inout [String: SeenHead]?, prs: [String: TrackedPR], automations: [Automation], runs: [RunRecord], busy: Set<String>,
-                              events: [PREvent], accounts: [Account], sessions: [SessionLink], now: Date, paused: Bool = false) -> [QueuedRun] {
+                              events: [PREvent], accounts: [Account], sessions: [SessionLink], now: Date, paused: Bool = false,
+                              after minutes: Int = Limit.catchUpMinutes.builtIn) -> [QueuedRun] {
         let known = heads
         let reviews = Set(automations.filter(Stacks.reviews).map(\.id)).union([Automation.handlerID])
         // A push that starts nothing (mine, my agent's, a quiet bot's) is no missed one.
@@ -35,10 +34,12 @@ public enum CatchUp {
                 head.done = true
                 continue
             }
-            // A first review that started moments ago is still at it (`FirstReview.patience`).
-            let reviewing = FirstReview.run(on: pr, automations: automations, runs: runs, now: now).map { now.timeIntervalSince($0.at) < FirstReview.patience } ?? false
+            // A first review that started moments ago is still at it (`Limit.firstReviewMinutes` of its rule).
+            let reviewing = FirstReview.run(on: pr, automations: automations, runs: runs, now: now).map { run in
+                now.timeIntervalSince(run.at) < (automations.first { $0.id == run.automationID }?.seconds(.firstReviewMinutes) ?? 0)
+            } ?? false
             if busy.contains(pr.id) || reviewing { head.since = now; continue }
-            guard !paused, now.timeIntervalSince(head.since) >= after else { continue }  // paused: noted, decided after the pause
+            guard !paused, now.timeIntervalSince(head.since) >= Double(minutes) * 60 else { continue }  // paused: noted, decided after the pause
             head.done = true
             guard !pr.isDraft, !pr.muted, !pr.hidden, (pr.snoozedUntil ?? .distantPast) <= now,
                   let account = accounts.first(where: { $0.id == pr.accountID }), account.enabled else { continue }

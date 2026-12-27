@@ -48,10 +48,15 @@ public struct PendingDelivery: Codable, Sendable, Equatable, Identifiable {
     public var repeated: Bool?
     /// The last resume's run id: its exit file tells whether that window still holds the agent.
     public var runID: String?
+    /// Its rule's `Limit.hoursWaiting` when the event came: given up after that. nil: saved by 0.17, 24.
+    public var hours: Int?
+    var giveUpAt: Date { createdAt + Double(hours ?? Limit.hoursWaiting.builtIn) * 3600 }
+    public var hoursWords: String { Limit.hoursWaiting.words(hours ?? Limit.hoursWaiting.builtIn) }
 
     public init(ruleID: UUID, ruleName: String, prID: String, url: String, repo: String, number: Int, eventID: String, label: String, actor: String,
                 head: String, conversation: String, agent: AgentKind, cwd: String, prompt: String, createdAt: Date, name: String? = nil,
-                agentCommand: String? = nil, target: String? = nil, focus: OpenFocus? = nil, event: PREvent? = nil) {
+                agentCommand: String? = nil, target: String? = nil, focus: OpenFocus? = nil, event: PREvent? = nil, hours: Int? = nil) {
+        self.hours = hours
         let createdAt = Delivery.wholeSecond(createdAt)
         (self.ruleID, self.ruleName, self.prID, self.url, self.repo, self.number) = (ruleID, ruleName, prID, url, repo, number)
         (self.eventID, self.label, self.actor, self.head, self.conversation, self.agent) = (eventID, label, actor, head, conversation, agent)
@@ -108,7 +113,7 @@ public enum Route: Sendable, Equatable {
 
 /// Where the events for a linked conversation go. Pure: the caller reads the facts, saves the list and executes the actions.
 public enum Delivery {
-    static let startLimit: TimeInterval = 90, secondLook: TimeInterval = 10, takeOverLimit: TimeInterval = 15 * 60, giveUpAfter: TimeInterval = 24 * 3600
+    static let startLimit: TimeInterval = 90, secondLook: TimeInterval = 10, takeOverLimit: TimeInterval = 15 * 60
 
     public enum Notice: String, Codable, Sendable { case question, noConnection, notResumed, notPickedUp, gaveUp }
     public enum Failure: Codable, Sendable, Equatable { case command(String), endedAtOnce(code: Int32), noSign }
@@ -223,7 +228,7 @@ public enum Delivery {
         }
 
         private func waiting(_ r: inout PendingDelivery, _ since: Date) -> [Action] {
-            if now >= r.createdAt + giveUpAfter { return giveUp(&r) }
+            if now >= r.giveUpAt { return giveUp(&r) }
             if let link = f.link, linkMoved(r) {  // the facts are about the old one: look again for the new one
                 (r.conversation, r.agent, r.cwd, r.name) = (link.sessionID, link.agent, link.cwd, nil)
                 (r.failure, r.notRunningSince, r.state) = (nil, nil, .waiting(since: now))
@@ -266,7 +271,7 @@ public enum Delivery {
             case .inbox:
                 // A new session takes over this pull request: its other events are not for this one either.
                 let tookOver = others.contains { $0.conversation == r.conversation && $0.prID == r.prID && ($0.tookOverAt.map { now < $0 + takeOverLimit } ?? false) }
-                if receiver == nil || tookOver || linkMoved(r) || now >= r.createdAt + giveUpAfter { return [.withdraw(pid: pid)] }
+                if receiver == nil || tookOver || linkMoved(r) || now >= r.giveUpAt { return [.withdraw(pid: pid)] }
                 if now >= at + 60 { return show(.noConnection, &r) }
                 return f.connected && now < at + 15 ? [] : [.wait(.noConnection, until: at + 60)]
             case .taken(_, let last):
@@ -276,7 +281,7 @@ public enum Delivery {
                 guard let receiver else { return actions + again(&r) }
                 if receiver.asking { return actions + show(.question, &r) }
                 if r.notice == .noConnection || r.notice == .notResumed { actions += clear(&r) }
-                if now >= r.createdAt + giveUpAfter { return actions + [.log("not read by its session in 24 hours"), .giveUp] }
+                if now >= r.giveUpAt { return actions + [.log("not read by its session in \(r.hoursWords)"), .giveUp] }
                 if f.busy || now < last + 300 { return actions }
                 if !f.repeated, r.repeated != true { return actions + [Self.ring(&r, receiver, now)] }
                 return now < first + 600 ? actions : actions + show(.notPickedUp, &r)
@@ -377,7 +382,7 @@ extension Delivery {
         case .notPickedUp:
             (text, buttons) = ("Delivered, but the session has not read it. It may be at a usage limit or stopped on an error.", [.retry, .showSession, .anotherSession])
         case .gaveUp:
-            (text, buttons) = ("Not delivered in 24 hours. PullPing stopped trying.", [.resumeSession, .copyResumeCommand, .anotherSession, .dismiss])
+            (text, buttons) = ("Not delivered in \(r.hoursWords). PullPing stopped trying.", [.resumeSession, .copyResumeCommand, .anotherSession, .dismiss])
         }
         return NoticeText(title: "\(r.repo) \(PRRef.kindWord(r.url))#\(r.number): \(what(r.label, r.actor))", session: session, text: text,
                           buttons: buttons.filter { canShow || $0 != .showSession })

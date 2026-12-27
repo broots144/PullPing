@@ -261,7 +261,7 @@ final class Store {
     /// Earlier-session searches run one at a time, after the previous one.
     @ObservationIgnored private var search: Task<Void, Never>?
     @ObservationIgnored private var finding: Set<String> = []
-    /// Background runs whose process runs now, by run id (at most `BackgroundSettings.maxRunning`).
+    /// Background runs whose process runs now, by run id (at most `Limit.backgroundAtOnce`).
     @ObservationIgnored private var backgroundJobs: [String: BackgroundJob] = [:]
     /// Everything PullPing saw and did (`activity.jsonl`); memory only when `!persist`.
     @ObservationIgnored let activityLog: ActivityLog
@@ -374,7 +374,7 @@ final class Store {
         applyRequests()  // queued while PullPing was not running
         // Runs that were running when PullPing quit stay interrupted; the queue goes on.
         automationStore.mutate {
-            BackgroundQueue.recover(&$0.runs, now: Date())
+            BackgroundQueue.recover(&$0.runs, minutes: $0.limit(.backgroundStartMinutes), now: Date())
             // The notices went with the last PullPing: the first look shows what still waits.
             for i in $0.deliveries.indices { $0.deliveries[i].notice = nil }
         }
@@ -551,14 +551,14 @@ final class Store {
         record(plan.limited.map { m in
             var entry = ActivityEntry(run: m.automation, pr: m.pr, account: account(m.pr.accountID)?.login ?? "", event: m.event.kind, error: nil, at: Date())
             entry.ok = nil
-            entry.error = "not started: \(limitWords(m)) (Runs per \(m.automation.itemNoun))"
+            entry.error = "not started: \(limitWords(m)) (\(Limit.maxRunsPerPR.title(m.automation.itemNoun)): \(m.automation.source(.maxRunsPerPR)))"
             return entry
         })
         noticeLimit(plan.limited)
         record(plan.failed.map { m in
             var entry = ActivityEntry(run: m.automation, pr: m.pr, account: account(m.pr.accountID)?.login ?? "", event: m.event.kind, error: nil, at: Date())
             entry.ok = nil
-            entry.error = "not started: \(AutomationMatcher.failureCap) starts failed here, the last with: \(lastError(m)). A new commit gets new tries"
+            entry.error = "not started: \(m.automation.limit(.failedStarts)) starts failed here, the last with: \(lastError(m)). A new commit gets new tries"
             return entry
         })
         noticeFailed(plan.failed)
@@ -592,7 +592,8 @@ final class Store {
         let busy = automationFile.queuedRuns.map(\.event.prID) + automationFile.deliveries.map(\.prID) + (automationFile.waitingRuns + automationFile.stackRuns).map(\.event.prID) + started.map(\.pr.id)
         var heads = automationFile.heads
         let missed = CatchUp.missed(heads: &heads, prs: tracked.prs, automations: automationFile.automations, runs: automationFile.runs, busy: Set(busy),
-                                    events: events, accounts: accounts, sessions: automationFile.sessions, now: now, paused: isPaused)
+                                    events: events, accounts: accounts, sessions: automationFile.sessions, now: now, paused: isPaused,
+                                    after: automationFile.limit(.catchUpMinutes))
         if heads != automationFile.heads {
             automationStore.mutate { $0.heads = heads }
             automationFile.heads = heads
@@ -601,7 +602,7 @@ final class Store {
     }
 
     private func limitWords(_ m: AutomationMatcher.Match) -> String {
-        let n = m.automation.maxRunsPerPR
+        let n = m.automation.limit(.maxRunsPerPR)
         return "it already ran \(n) \(n == 1 ? "time" : "times") on this \(m.automation.itemNoun)"
     }
 
@@ -612,9 +613,10 @@ final class Store {
         let new = automationStore.mutate { file in stopped.filter { file.noteLimit($0.automation, prID: $0.pr.id) } }
         automationFile.limitNotices = automationStore.load().limitNotices
         for m in new {
-            let a = m.automation
+            let a = m.automation, own = a.own(.maxRunsPerPR) != nil
             notice(m, title: "\(a.name) reached its limit",
-                   text: "\(m.pr.ref.words): \(limitWords(m)). Raise Runs per \(a.itemNoun) in Settings → Automations.", pastLimit: true)
+                   text: "\(m.pr.ref.words): \(limitWords(m)), \(own ? "the limit of \(a.source(.maxRunsPerPR))" : "the default for all rules"). Change \(Limit.maxRunsPerPR.title(a.itemNoun)) in Settings › \(own ? RulesTab.label : "Automations").",
+                   pastLimit: true, limit: own ? nil : .maxRunsPerPR)
         }
     }
 
@@ -631,18 +633,21 @@ final class Store {
         automationFile.failureNotices = automationStore.load().failureNotices
         for m in new {
             notice(m, title: "\(m.automation.name) can't start",
-                   text: "\(m.pr.ref.words): \(AutomationMatcher.failureCap) starts failed, the last with: \(lastError(m)). It tries again after the next commit. The same error on other pull requests is only listed in Activity.",
+                   text: "\(m.pr.ref.words): \(m.automation.limit(.failedStarts)) starts failed, the last with: \(lastError(m)). It tries again after the next commit. The same error on other pull requests is only listed in Activity.",
                    pastLimit: false)
         }
     }
 
-    private func notice(_ m: AutomationMatcher.Match, title: String, text: String, pastLimit: Bool) {
+    private func notice(_ m: AutomationMatcher.Match, title: String, text: String, pastLimit: Bool, limit: Limit? = nil) {
         let a = m.automation
         let actions = [
             PanelAction(id: a.id, title: "Run Anyway", run: { [weak self] in
                 self?.run(a, prID: m.pr.id, event: m.event, pastLimit: pastLimit)
             }, symbol: "play.fill"),
-            PanelAction(id: Automation.backgroundID, title: "Open Settings", run: { SettingsWindow.shared.show(a) }),
+            PanelAction(id: Automation.backgroundID, title: "Open Settings", run: {
+                if limit == nil && pastLimit { SettingsWindow.shared.editing.toLimits = true }
+                if limit == nil { SettingsWindow.shared.show(a) } else { SettingsWindow.shared.showLimits() }
+            }),
         ]
         if let limitSink { limitSink(title, text, actions) } else { NotificationPanels.shared.show(note: text, title: title, id: UUID(), actions: actions) }
     }
@@ -743,8 +748,9 @@ final class Store {
             let at = RuleDelay.due(q, a, pr: tracked.prs[q.event.prID])
             return at > now ? "\(RuleDelay.words(startsAt: at, now: now)): this rule waits \(RuleDelay.words(a.delayMinutes)) before it starts" : nil
         }
+        func rule(_ q: QueuedRun) -> Automation? { automationFile.automations.first { $0.id == q.automationID } }
         let new = queue.filter { q in !old.contains { same($0, q) && ($0.until == nil) == (q.until == nil) && ($0.firstReview == nil) == (q.firstReview == nil) } }
-        let joined = new.map { q in (q, delayWords(q) ?? (q.firstReview != nil ? "waits for the first review here to end, a day at most" : q.until.map { "waits until \($0.formatted(date: .omitted, time: .shortened)): this rule ran here less than \(Int(AutomationMatcher.cooldown / 60)) minutes ago" }
+        let joined = new.map { q in (q, delayWords(q) ?? (q.firstReview != nil ? "waits for the first review here to end, \(rule(q)?.longestWaitWords ?? Limit.hoursWaiting.words(Limit.hoursWaiting.builtIn)) at most" : q.until.map { "waits until \($0.formatted(date: .omitted, time: .shortened)): this rule ran here less than \(Limit.minutesBetweenRuns.words(rule(q)?.limit(.minutesBetweenRuns) ?? Limit.minutesBetweenRuns.builtIn)) ago" }
             ?? "queued: over \(max(1, settings.autoRunsPerPoll)) automatic runs this poll (setting autoRunsPerPoll); starts on a later poll")) }
         // A delayed run may have started with a newer event.
         func told(_ q: QueuedRun) -> Bool { q.delay == nil ? ran.contains(key(q)) : taken.contains(q) || logged.contains { $0.automation.id == q.automationID && $0.pr.id == q.event.prID } }
@@ -1388,6 +1394,8 @@ final class Store {
     func runBlocked(_ automation: Automation, _ pr: TrackedPR) -> String? {
         if let reason = automation.refusal(on: pr) { return reason }
         if automation.usesLinkedSession && !automation.startsNewWithoutLink && link(for: pr) == nil { return "No linked session" }
+        var automation = automation
+        automation.defaults = automationFile.limits ?? [:]  // the editor's copy may be new, or from before the default changed
         return AutomationMatcher.blocked(automation, prID: pr.id, eventID: "manual:", runs: automationFile.runs, now: now, manual: true)
     }
 
@@ -1613,7 +1621,7 @@ final class Store {
     enum HandlerMode { case handle, resume, new }
 
     /// A click on Handle with Agent, Resume Session or New Session (`edited`: the editor's Try, unsaved). Needs Run Automations
-    /// and the handler on; no caps but a double-click guard. `target`: an Open With choice (nil: the default); `prompt` false:
+    /// and the handler on; no caps but a double-click guard and its own runs per pull request, if it was given one. `target`: an Open With choice (nil: the default); `prompt` false:
     /// Resume Without Prompt; `scenario` nil: from `event` and the pull request.
     func runHandler(prID: String, mode: HandlerMode, event: PREvent?, edited: Automation? = nil, target: String? = nil, prompt: Bool = true,
                     scenario: Scenario? = nil, focus: OpenFocus = .show) {
@@ -1628,6 +1636,9 @@ final class Store {
         if edited == nil, alreadyClicked(prID, event: event, new: mode == .new, show: focus == .show) { return }
         var handler = edited ?? file.handler
         if let reason = handler.refusal(on: pr) { return runFailed("Handle with Agent didn't run", reason, id: Automation.handlerID, prID: prID) }
+        if let reason = AutomationMatcher.blocked(handler, prID: prID, eventID: "manual:", runs: file.runs, now: t, manual: true) {
+            return runFailed("Handle with Agent didn't run", reason, id: Automation.handlerID, prID: prID)
+        }
         let resume = mode == .resume || (mode == .handle && file.link(for: pr.ref) != nil)
         handler.sessionID = resume ? Automation.linkedSession : nil
         if mode == .new { handler.prompt = Automation.promptForNewSession(handler.prompt) }
@@ -1658,6 +1669,7 @@ final class Store {
         let file = automationStore.load()
         guard file.enabled else { return }
         var automation = automation
+        automation.defaults = file.limits ?? [:]  // the editor's Try may be a rule that was never saved
         if event != nil {
             guard let current = AutomationMatcher.current(automation.id, in: file.automations, now: t) else {
                 AgentLauncher.log.info("run skipped: the automation was turned off, removed or expired")
@@ -1775,7 +1787,7 @@ final class Store {
                                                    eventID: eventID, label: event?.kind.label ?? "Manual run", actor: event?.actor ?? login, head: pr.headOID,
                                                    conversation: session, agent: a.agent, cwd: plan.cwd, prompt: plan.promptText, createdAt: t,
                                                    name: file.link(for: pr.ref).flatMap { $0.sessionID == session ? $0.name : nil },
-                                                   agentCommand: a.agentCommand.isEmpty ? nil : a.agentCommand, target: opens.id, focus: plan.focus, event: event)
+                                                   agentCommand: a.agentCommand.isEmpty ? nil : a.agentCommand, target: opens.id, focus: plan.focus, event: event, hours: a.limit(.hoursWaiting))
                     return record(a, nil, link, note, delivery)
                 }
                 // Resume Without Prompt has nothing to deliver: an open session is only shown.
@@ -1834,7 +1846,7 @@ final class Store {
         let refusal = automationStore.mutate { file -> String? in
             guard file.enabled else { return "Run Automations is off" }
             if let reason = BackgroundPlanner.unsupported((rule ?? file.handler).agent) ?? BackgroundQueue.eligible(action, pr: pr)
-                ?? BackgroundQueue.admit(action, pr: pr, settings: file.background, runs: file.runs, now: t, auto: auto) { return reason }
+                ?? BackgroundQueue.admit(action, pr: pr, settings: file.background, waiting: file.limit(.backgroundWaiting), runs: file.runs, now: t, auto: auto) { return reason }
             file.runs.append(.background(action, pr: pr, rule: rule, eventID: event?.id ?? "manual:\(t.ISO8601Format())", runID: runID, at: t))
             return nil
         }
@@ -1855,11 +1867,11 @@ final class Store {
     func pumpBackground() {
         guard persist else { return }
         for (id, job) in backgroundJobs where automationFile.runs.last(where: { $0.runID == id })?.status == .cancelled { job.stop(.cancelled) }
-        for runID in BackgroundQueue.next(automationFile.runs, running: backgroundJobs.count) { begin(runID) }
+        for runID in BackgroundQueue.next(automationFile.runs, running: backgroundJobs.count, atOnce: automationFile.limit(.backgroundAtOnce)) { begin(runID) }
     }
 
     private func begin(_ runID: String) {
-        guard backgroundJobs[runID] == nil, backgroundJobs.count < BackgroundSettings.maxRunning,
+        guard backgroundJobs[runID] == nil, backgroundJobs.count < automationFile.limit(.backgroundAtOnce),
               let run = automationFile.runs.last(where: { $0.runID == runID }), run.status == .queued, let action = run.background else { return }
         let job = BackgroundJob(runID: runID)
         backgroundJobs[runID] = job

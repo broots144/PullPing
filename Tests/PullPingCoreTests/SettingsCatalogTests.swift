@@ -49,7 +49,9 @@ class SettingsCase: XCTestCase {
          "targets": #"[{"id":"mine","name":"Mine","launcher":"custom","customCommand":"open {script}"},{"id":"terminal","launcher":"terminal"}]"#,
          "prompts": #"{"review":"Be brief."}"#, "handler.enabled": "true", "handler.kinds": "ciFailed,comment", "handler.appliesTo": "discussions,issues", "handler.agent": "codex", "handler.command": "my-codex",
          "handler.cwd": "{main_dir}", "handler.prompt": "Look at {pr_url}.\n{task}", "handler.findSessions": "true", "sessionCleanup": "false",
-         "sessionCleanupDays": "30", "background.enabled": "true", "background.dailyCap": "7"]
+         "sessionCleanupDays": "30", "background.enabled": "true", "background.dailyCap": "7",
+         "handler.limits.maxRunsPerPR": "6", "handler.limits.hoursWaiting": "5", "handler.limits.backgroundMinutes": "4"]
+            .merging(Limit.allCases.map { ("limits.\($0.rawValue)", $0 == .maxRunsPerPR ? "none" : "7") }) { $1 }
     }
 
     /// Every setting on its sample, as the app would have it once it did Open at Login.
@@ -117,7 +119,7 @@ final class SettingsCatalogTests: SettingsCase {
         XCTAssertTrue(all.values.allSatisfy { Set($0.keys) == ["value", "default", "allowed", "type", "help"] && !($0["help"] as! String).isEmpty })
         XCTAssertEqual(all["updateKinds"]?["allowed"] as? [String], UpdateRules.choices.map(\.rawValue))
         XCTAssertEqual(all["reminderMinutes"]?["allowed"] as? [Int], AppSettings.reminderOptions)
-        XCTAssertEqual((all["background.dailyCap"]?["allowed"] as? [String: Int]), ["min": 1, "max": 100])
+        XCTAssertEqual((all["background.dailyCap"]?["allowed"] as? [String: Int]), ["min": 1, "max": 1000])
         XCTAssertEqual(run("describe", "ignoreBots").output, "  ignoreBots = false\n      \(Setting.byKey["ignoreBots"]!.help)\n      allowed: true or false")
         for s in Setting.all { XCTAssertLessThan(s.help.count, 260, s.key) }
     }
@@ -130,7 +132,7 @@ final class SettingsCatalogTests: SettingsCase {
         refused("set", "ignoreBots", "1", says: "ignoreBots: must be true or false, got 1; nothing changed")
         refused("set", "pollIntervalMinutes", "true", says: "expected a number")
         refused("set", "pollIntervalMinutes", "4", says: "must be one of 1, 2, 3, 5, 10, 15")
-        refused("set", "background.dailyCap", "101", says: "must be 1 to 100, got 101")
+        refused("set", "background.dailyCap", "1001", says: "must be 1 to 1000, got 1001")
         refused("set", "badgeMode", "some", says: "must be one of needsMe, allUnread, off")
         refused("set", "updateKinds", "merged,mentioned", says: "unknown value mentioned; allowed: discussionOpened, pullOpened, comment")
         refused("set", "updateKinds", "[1]", says: "expected a list of text")
@@ -388,7 +390,7 @@ final class SettingsCatalogTests: SettingsCase {
         "Automation.scope": "the handler's button is on every item", "Automation.repos": "the handler's button is on every item",
         "Automation.actors": "the handler's button is on every item", "Automation.myReview": "rules only", "Automation.mode": "the handler never runs by itself",
         "Automation.target": "the handler opens with the default target", "Automation.launcher": "mirrors the target", "Automation.customCommand": "mirrors the target",
-        "Automation.pr": "hooks only", "Automation.sessionID": "a click picks the session", "Automation.maxRunsPerPR": "a click has no cap",
+        "Automation.pr": "hooks only", "Automation.sessionID": "a click picks the session", "Automation.maxRunsPerPR": "rules and hooks only: a click's own is in handler.limits.*", "Automation.defaults": "a copy of AutomationFile.limits in memory",
         "Automation.expiresAt": "hooks only", "Automation.source": "provenance", "Automation.by": "provenance", "Automation.autoNoticeAt": "state",
         "Automation.background": "rules only", "Automation.delayMinutes": "rules only: a click starts at once", "Automation.focus": "a click picks it on the button",
         "BackgroundSettings.turnedOnBy": "the app's notice",

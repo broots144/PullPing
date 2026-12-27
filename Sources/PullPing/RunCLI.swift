@@ -60,7 +60,7 @@ enum RunCLI {
         let r = PendingDelivery(ruleID: a.id, ruleName: a.name, prID: pr.id, url: pr.url.absoluteString, repo: pr.repo, number: pr.number, eventID: request.eventID,
                                 label: request.event?.kind.label ?? "Hand-off", actor: request.event?.actor ?? login(pr.accountID), head: pr.headOID, conversation: session, agent: a.agent, cwd: plan.cwd,
                                 prompt: plan.promptText, createdAt: now, name: desk.store.load().link(for: pr.ref)?.name,
-                                agentCommand: a.agentCommand.isEmpty ? nil : a.agentCommand, target: request.target?.id, focus: plan.focus, event: request.event)
+                                agentCommand: a.agentCommand.isEmpty ? nil : a.agentCommand, target: request.target?.id, focus: plan.focus, event: request.event, hours: a.limit(.hoursWaiting))
         guard desk.store.mutate({ Delivery.add(r, to: &$0.deliveries) }) else { return "this run is under way already" }
         switch await reach(r, desk: desk, retry: false, confirm: false) {
         case .delivered: request.delivered = true

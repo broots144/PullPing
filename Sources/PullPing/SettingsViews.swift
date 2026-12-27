@@ -755,6 +755,7 @@ struct AutomationsTab: View {
                 .disabled(!on)
                 LiveConnectionRow(live: store.automationStore.runsDirectory != nil)
             }
+            limits
             PDGroup("Handle with Agent", caption: "Adds Handle with Agent to the menu-bar panel's cards, the notifications you pick in Edit… and the pull request's menu. With a linked session (`pullping session set`, or one PullPing started) it becomes Resume Session and New Session. It opens with the default under Open With; the menu and the notification's chevron offer the others.\n\nLook for earlier sessions: with nothing linked, PullPing searches your Claude Code and Codex transcripts (`~/.claude/projects`, `~/.codex/sessions`) for one that worked on the item: it was asked to, ran a command on it, or was on its branch. One that only mentions it is a second choice, by name. Nothing leaves your Mac.") {
                 Group {
                     PDLine("Handle with Agent", caption: "\(AutomationCLI.agentWord(store.handler)) in \(store.automationFile.defaultTarget.name) · \(store.handler.workingDirectory)" + (store.handler.source == "cli" ? " · CLI" : ""), strong: true) {
@@ -902,6 +903,7 @@ struct AutomationsTab: View {
                 .disabled(!on)
             }
         }
+        .goesToLimits(editing)
         .sheet(item: $editingTarget) { TargetEditorSheet(store: store, target: $0).frame(width: 460) }
         .sheet(item: $editingScenario) { ScenarioPromptSheet(store: store, scenario: $0).frame(width: 560, height: 600) }
         .sheet(item: $editingNote) { ScenarioPromptSheet(store: store, note: $0).frame(width: 560, height: 600) }
@@ -989,16 +991,35 @@ struct AutomationsTab: View {
         .padding(.leading, 14)
     }
 
-    /// Settings → Automations → Background Runs: off by default; the daily cap.
+    /// Settings → Automations → Limits: the defaults, and what all rules share.
+    private var limits: some View {
+        PDGroup("Limits", caption: "The defaults for every rule. A rule can have its own numbers (Rules › Limits), and a hook runs once unless it says otherwise. The time between runs and failed starts are for automatic runs.") {
+            Group {
+                ForEach([Limit.maxRunsPerPR, .minutesBetweenRuns, .failedStarts, .hoursWaiting], id: \.self) { DefaultLimitRow(store: store, limit: $0) }
+                PDLine("Runs started per check", caption: "The rest start at the next checks") {
+                    NumberField("Runs started per check", value: $store.settings.autoRunsPerPoll, in: AppSettings.autoRunsPerPollRange, unit: "")
+                }
+                ForEach([Limit.firstReviewMinutes, .catchUpMinutes, .stackQuietMinutes, .stackMaxMinutes, .hookDays], id: \.self) { DefaultLimitRow(store: store, limit: $0) }
+            }
+            .disabled(!store.automationsEnabled)
+        }
+    }
+
+    /// Settings → Automations → Background Runs: off by default; its limits.
     private var backgroundRuns: some View {
-        PDGroup("Background Runs", caption: "Claude Code runs without a terminal and can only read the repository folder and the pull request's diff and discussion; the result is a draft, and PullPing posts nothing until you click Post. Start one from a pull request's Handle with Agent menu or from a rule. At most 2 at once, 10 minutes each. Codex can't run in the background yet.") {
-            let cap = store.automationFile.background.dailyCap
+        PDGroup("Background Runs", caption: "Claude Code runs without a terminal and can only read the repository folder and the pull request's diff and discussion; the result is a draft, and PullPing posts nothing until you click Post. Start one from a pull request's Handle with Agent menu or from a rule. Codex can't run in the background yet.") {
+            let on = store.automationFile.background.enabled
             Group {
                 PDToggle("Background Runs", isOn: Binding(get: { store.automationFile.background.enabled },
                                                           set: { on in store.mutateAutomationFile { $0.background.enabled = on } }))
-                PDStepper("At most", "\(cap) runs a day", value: Binding(get: { cap }, set: { cap in store.mutateAutomationFile { $0.background.dailyCap = cap } }),
-                          in: BackgroundSettings.dailyCapRange)
-                    .disabled(!store.automationFile.background.enabled)
+                Group {
+                    PDLine("Background runs a day", caption: "Rules and clicks together") {
+                        NumberField("Background runs a day", value: Binding(get: { store.automationFile.background.dailyCap }, set: { cap in store.mutateAutomationFile { $0.background.dailyCap = cap } }),
+                                    in: BackgroundSettings.dailyCapRange, unit: "")
+                    }
+                    ForEach([Limit.backgroundMinutes, .backgroundAtOnce, .backgroundWaiting, .backgroundStartMinutes], id: \.self) { DefaultLimitRow(store: store, limit: $0) }
+                }
+                .disabled(!on)
             }
             .disabled(!store.automationsEnabled)
         }

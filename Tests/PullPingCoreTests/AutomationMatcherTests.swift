@@ -128,7 +128,9 @@ final class AutomationMatcherTests: XCTestCase {
     }
 
     func testDuplicateCooldownAndMaxRuns() {
-        let a = rule(mode: .auto), now = t0.addingTimeInterval(3600)
+        var a = rule(mode: .auto)
+        a.maxRunsPerPR = 3
+        let now = t0.addingTimeInterval(3600)
         func record(_ eventID: String, minutesAgo: Double, ok: Bool = true) -> RunRecord {
             RunRecord(automationID: a.id, prID: "PR_1", eventID: eventID, at: now.addingTimeInterval(-minutesAgo * 60), ok: ok, detail: "")
         }
@@ -143,14 +145,16 @@ final class AutomationMatcherTests: XCTestCase {
         XCTAssertNotNil(AutomationMatcher.blocked(a, prID: "PR_1", eventID: "d", runs: three, now: now, manual: true))
         let failed = three.map { var r = $0; r.ok = false; return r }  // only successful runs count toward maxRuns
         XCTAssertNil(AutomationMatcher.blocked(a, prID: "PR_1", eventID: "d", runs: Array(failed.prefix(2)), now: now))
-        XCTAssertEqual(AutomationMatcher.blocked(a, prID: "PR_1", eventID: "d", runs: failed, now: now), "Failed 3 times on this pull request")
+        XCTAssertEqual(AutomationMatcher.blocked(a, prID: "PR_1", eventID: "d", runs: failed, now: now), "Failed 3 times on this pull request (Failed starts before it stops: the default)")
         XCTAssertNil(AutomationMatcher.blocked(a, prID: "PR_1", eventID: "d", runs: failed, now: now, manual: true))  // Run still works
         XCTAssertEqual(AutomationMatcher.blocked(a, prID: "PR_1", eventID: "e2", runs: [record("e", minutesAgo: 5)], now: now), "Ran less than 10 minutes ago")
     }
 
     /// `limited`: only what the runs per pull request alone stopped, never what would not have started anyway.
     func testLimitedListsOnlyWhatTheLimitAloneStopped() {
-        let a = rule(mode: .auto), now = t0.addingTimeInterval(86_400)
+        var a = rule(mode: .auto)
+        a.maxRunsPerPR = 3
+        let now = t0.addingTimeInterval(86_400)
         func ran(_ minutesAgo: [Double], _ a: Automation, ok: Bool = true) -> [RunRecord] {
             minutesAgo.map { RunRecord(automationID: a.id, prID: "PR_1", eventID: "old\($0)", at: now.addingTimeInterval(-$0 * 60), ok: ok, detail: "") }
         }
@@ -452,7 +456,7 @@ final class AutomationMatcherTests: XCTestCase {
         func run(_ line: [String]) -> Int32 { AutomationCLI.run(line, store: AutomationStore(url: nil), env: [:], now: t0, prefs: prefs).status }
         XCTAssertEqual(AppSettings().autoRunsPerPoll, AutomationMatcher.autoBudget)
         XCTAssertEqual(run(["settings", "set", "autoRunsPerPoll", "0"]), 1, "0 would stall every automatic run")
-        XCTAssertEqual(run(["settings", "set", "autoRunsPerPoll", "4"]), 1, "only the listed choices")
+        XCTAssertEqual(run(["settings", "set", "autoRunsPerPoll", "101"]), 1, "1 to 100")
         XCTAssertEqual(run(["settings", "set", "autoRunsPerPoll", "5"]), 0)
         let saved = prefs.data(DefaultsKey.settings).flatMap { try? JSONDecoder().decode(AppSettings.self, from: $0) }
         XCTAssertEqual(saved?.autoRunsPerPoll, 5)
@@ -551,7 +555,7 @@ final class AutomationMatcherTests: XCTestCase {
         let same = RunRecord(automationID: a.id, prID: "PR_1", eventID: "IC_1", at: t0, ok: true, detail: "")
         XCTAssertEqual(resume([w], automations: [a], runs: [same]).dropped.count, 1)
         // A day of waiting is enough.
-        XCTAssertEqual(resume([w], automations: [a], now: w.since.addingTimeInterval(AutomationMatcher.waitLimit)).dropped.count, 1)
+        XCTAssertEqual(resume([w], automations: [a], now: w.since.addingTimeInterval(24 * 3600)).dropped.count, 1)
         // The rule was turned off.
         var off = a
         off.enabled = false
@@ -562,7 +566,7 @@ final class AutomationMatcherTests: XCTestCase {
         let a = rule(mode: .auto)
         let w = WaitingRun(automationID: a.id, event: event(), sessionID: "sess-1", since: t0.addingTimeInterval(120))
         let earlier = RunRecord(automationID: a.id, prID: "PR_1", eventID: "IC_0", at: t0.addingTimeInterval(100), ok: true, detail: "")
-        let now = earlier.at.addingTimeInterval(AutomationMatcher.cooldown - 1)
+        let now = earlier.at.addingTimeInterval(600 - 1)
         XCTAssertEqual(resume([w], automations: [a], runs: [earlier], now: now).keep.map(\.why), ["cooldown"])
         XCTAssertEqual(resume([w], automations: [a], runs: [earlier], now: now.addingTimeInterval(2)).start.count, 1)
     }

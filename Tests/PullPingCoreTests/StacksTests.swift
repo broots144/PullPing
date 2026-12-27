@@ -113,7 +113,7 @@ final class StacksTests: XCTestCase {
             held = poll(push(prs, at: now), prs, held: held, runs: [], sessions: sessions, at: now).held
             if !release(held, prs, sessions: sessions, at: now.addingTimeInterval(60)).start.isEmpty { started = minute * 60 + 60 }
         }
-        XCTAssertEqual(started, Stacks.limit)
+        XCTAssertEqual(started, 15 * 60)
     }
 
     /// Six pushes to one stack, spaced as on a busy night, one of them 4 minutes after another: six runs, none lost.

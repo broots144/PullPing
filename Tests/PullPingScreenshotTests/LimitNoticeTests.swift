@@ -27,6 +27,7 @@ final class LimitNoticeTests: StoreQACase {
         XCTAssertEqual(notices.map(\.title), ["Review reached its limit"])
         XCTAssertTrue(notices[0].text.contains("already ran 1 time on this pull request"), notices[0].text)
         XCTAssertEqual(notices[0].actions.map(\.title), ["Run Anyway", "Open Settings"])
+        XCTAssertTrue(notices[0].text.contains("the limit of this rule. Change Runs per pull request in Settings › Rules."), notices[0].text)
         XCTAssertEqual(captured.plans.count, 0)
 
         let plans = await capture(store) { notices[0].actions[0].run() }
@@ -37,6 +38,74 @@ final class LimitNoticeTests: StoreQACase {
         assertNoFailures()
         await store.handle(report(store, "rr3"))
         XCTAssertEqual(notices.count, 1, "no second notice after Run Anyway")
+    }
+
+    /// The rule follows the default: the notice and the Activity line say so, and its button goes to Automations › Limits.
+    func testTheNoticeSaysWhenTheDefaultStoppedIt() async {
+        let a = rule("Review")
+        let store = makeStore { file in
+            file.automations = [a]
+            file.setLimit(.maxRunsPerPR, 2)
+            file.runs = [1, 2].map { RunRecord(automationID: a.id, prID: Self.prID, eventID: "old\($0)", at: Date(timeIntervalSinceNow: -3600), ok: true, detail: "") }
+        }
+        var notices: [String] = []
+        store.limitSink = { _, text, _ in notices.append(text) }
+        store.settings.needStyles[.toReview] = .off
+        await store.handle(report(store, "rr1"))
+        XCTAssertEqual(notices.count, 1)
+        XCTAssertTrue(notices[0].contains("already ran 2 times on this pull request, the default for all rules. Change Runs per pull request in Settings › Automations."), notices.first ?? "")
+        store.activityLog.flush()
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(store.activity.compactMap(\.error).filter { $0.contains("not started") }, ["not started: it already ran 2 times on this pull request (Runs per pull request: the default)"])
+        XCTAssertEqual(captured.plans.count, 0)
+        // A higher default lets the next one start; no rule was touched.
+        store.mutateAutomationFile { $0.setLimit(.maxRunsPerPR, 5) }
+        let plans = await capture(store) { Task { await store.handle(self.report(store, "rr2")) } }
+        XCTAssertEqual(plans.count, 1)
+        XCTAssertNil(store.automationStore.load().automations[0].maxRunsPerPR)
+    }
+
+    /// Clicks have no limit until Handle with Agent gets one; then the click says so and starts nothing.
+    func testHandleWithAgentsOwnLimit() async {
+        let store = makeStore { file in
+            file.handler.enabled = true
+            file.setLimit(.maxRunsPerPR, 1)
+            file.runs = [1, 2].map { RunRecord(automationID: Automation.handlerID, prID: Self.prID, eventID: "manual:\($0)", at: Date(timeIntervalSinceNow: -3600), ok: true, detail: "") }
+        }
+        let plans = await capture(store) { store.runHandler(prID: Self.prID, mode: .new, event: nil) }
+        XCTAssertEqual(plans.count, 1)
+        store.clickedRuns = [:]
+        store.mutateAutomationFile { $0.handler.setOwn(.maxRunsPerPR, 2) }
+        var failures: [String] = []
+        store.failureSink = { failures.append("\($0): \($1)") }
+        store.runHandler(prID: Self.prID, mode: .new, event: nil)
+        XCTAssertEqual(failures, ["Handle with Agent didn't run: Already ran 2 times on this pull request (Runs per pull request: Handle with Agent)"])
+        XCTAssertEqual(captured.plans.count, 1)
+    }
+
+    /// The editor: a new rule follows the default, a changed default is no conflict, and a number out of range is not saved.
+    func testTheRuleEditorFollowsTheDefaultOrKeepsItsOwn() throws {
+        let store = makeStore { _ in }, editing = RuleEditing()
+        editing.add()
+        let id = try XCTUnwrap(editing.selected)
+        var draft = try XCTUnwrap(editing.draft(id, in: store))
+        (draft.rule.name, draft.rule.kinds) = ("New", [.comment])
+        editing.edit(draft)
+        XCTAssertTrue(editing.save(id, in: store))
+        XCTAssertNil(store.rules[0].maxRunsPerPR)
+        XCTAssertEqual(store.rules[0].limit(.maxRunsPerPR), 10)
+
+        draft = try XCTUnwrap(editing.draft(id, in: store))
+        draft.rule.setOwn(.minutesBetweenRuns, 0)
+        XCTAssertFalse(draft.valid)
+        draft.rule.setOwn(.minutesBetweenRuns, 7)
+        XCTAssertTrue(draft.valid)
+        editing.edit(draft)
+        store.mutateAutomationFile { $0.setLimit(.maxRunsPerPR, 4) }
+        XCTAssertTrue(editing.save(id, in: store), "the default changed, the rule did not")
+        XCTAssertEqual([store.rules[0].limit(.maxRunsPerPR), store.rules[0].limit(.minutesBetweenRuns)], [4, 7])
+        XCTAssertEqual(store.rules[0].shownLimits, [.maxRunsPerPR, .minutesBetweenRuns, .hoursWaiting])
+        XCTAssertEqual(store.handler.shownLimits, [.maxRunsPerPR, .hoursWaiting, .backgroundMinutes])
     }
 
     /// A push minutes after a run: one Activity line that says until when it waits, then one run, once.
@@ -57,7 +126,7 @@ final class LimitNoticeTests: StoreQACase {
         await store.handle(report(store, "rr1"))
         await store.handle(report(store, "rr2"))
         await store.handle(nothing)
-        let until = ran.addingTimeInterval(AutomationMatcher.cooldown).formatted(date: .omitted, time: .shortened)
+        let until = ran.addingTimeInterval(600).formatted(date: .omitted, time: .shortened)
         let line = "waits until \(until): this rule ran here less than 10 minutes ago"
         let held = await lines()
         XCTAssertEqual(held, [line, line], "one per event, none dropped")
@@ -140,7 +209,7 @@ final class LimitNoticeTests: StoreQACase {
         store.activityLog.flush()
         try? await Task.sleep(for: .milliseconds(50))
         let lines = store.activity.compactMap(\.error).filter { $0.contains("waits") || $0.contains("dropped") || $0.contains("not started") }
-        XCTAssertEqual(lines, ["waits for the first review here to end, a day at most"])
+        XCTAssertEqual(lines, ["waits for the first review here to end, 24 hours at most"])
         assertNoFailures()
     }
 

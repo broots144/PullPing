@@ -179,7 +179,8 @@ final class AutomationStoreTests: XCTestCase {
         XCTAssertEqual(a.mode, .ask)
         XCTAssertEqual(a.agent, .claude)
         XCTAssertEqual(a.launcher, .terminal)
-        XCTAssertEqual(a.maxRunsPerPR, 3)
+        XCTAssertNil(a.maxRunsPerPR)
+        XCTAssertEqual(a.limit(.maxRunsPerPR), 10)
         XCTAssertEqual([a.repos, a.actors], [[], []])
         XCTAssertNil(a.sessionID)
         XCTAssertNil(a.expiresAt)
@@ -400,7 +401,7 @@ final class AutomationStoreTests: XCTestCase {
         }
         XCTAssertEqual(file.runs.count, 30 + AutomationFile.runCap)
         XCTAssertEqual(AutomationMatcher.blocked(rule, prID: "open", eventID: "new", runs: file.runs, now: t0.addingTimeInterval(86_400)),
-                       "Already ran 30 times on this pull request")
+                       "Already ran 30 times on this pull request (Runs per pull request: this rule)")
         XCTAssertFalse(file.runs.contains { $0.prID == "merged" })
         AutomationStore.prune(&file, now: t0, open: [])  // closed since
         XCTAssertEqual(file.runs.count, AutomationFile.runCap)

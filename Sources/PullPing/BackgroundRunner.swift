@@ -113,9 +113,10 @@ enum BackgroundRunner {
             return failed("Couldn't plan the run: \(error.localizedDescription)", head: context.head)
         }
         // 3. The agent, headless.
-        let exit = await execute(dir.appendingPathComponent("command").path, cwd: plan.cwd, log: dir.appendingPathComponent("shell.log").path, job: job)
+        let minutes = (input.rule ?? input.file.handler).limit(.backgroundMinutes)
+        let exit = await execute(dir.appendingPathComponent("command").path, cwd: plan.cwd, log: dir.appendingPathComponent("shell.log").path, minutes: minutes, job: job)
         if let stop = job.stopped {
-            return Outcome(status: stop, error: stop == .timedOut ? "Timed out after \(Int(BackgroundSettings.timeout / 60)) minutes" : stop.word.capitalized,
+            return Outcome(status: stop, error: stop == .timedOut ? "Timed out after \(Limit.backgroundMinutes.words(minutes))" : stop.word.capitalized,
                            sessionID: plan.sessionID, head: context.head)
         }
         let agent = (input.rule ?? input.file.handler).agent
@@ -147,8 +148,8 @@ enum BackgroundRunner {
     }
 
     /// `/bin/zsh -il <command>` in `cwd` (the user's PATH and wrapper functions apply), stdin closed, the shell's own output to
-    /// `log`; stopped after `BackgroundSettings.timeout`. The exit status, nil when it didn't start.
-    private static func execute(_ script: String, cwd: String, log: String, job: BackgroundJob) async -> Int32? {
+    /// `log`; stopped after `minutes` (`Limit.backgroundMinutes`). The exit status, nil when it didn't start.
+    private static func execute(_ script: String, cwd: String, log: String, minutes: Int, job: BackgroundJob) async -> Int32? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 guard FileManager.default.createFile(atPath: log, contents: nil, attributes: [.posixPermissions: 0o600]),
@@ -166,7 +167,7 @@ enum BackgroundRunner {
                 process.terminationHandler = { _ in done.signal() }
                 do { try process.run() } catch { return continuation.resume(returning: nil) }
                 job.started(process.processIdentifier)
-                if done.wait(timeout: .now() + BackgroundSettings.timeout) == .timedOut {
+                if done.wait(timeout: .now() + Double(minutes) * 60) == .timedOut {
                     job.stop(.timedOut)
                     done.wait()
                 }

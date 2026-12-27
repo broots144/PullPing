@@ -90,7 +90,7 @@ final class AutomationCLITests: XCTestCase {
             base + ["--launcher", "custom"],
             base + ["--cwd", "missing"],
             base + ["--repeat", "0"],
-            base + ["--repeat", "51"],
+            base + ["--repeat", "1001"],
             base + ["--expires", "zero"],
             base + ["--bogus", "1"],
             base + ["stray"],
@@ -239,10 +239,10 @@ final class AutomationCLITests: XCTestCase {
         XCTAssertEqual(result.status, 0, result.error)
         XCTAssertEqual(result.error, "")
         let rule = try XCTUnwrap(hooks.first)
-        XCTAssertEqual(result.output, "Added rule \(short(rule)): Fix failing CI — ciFailed on any → claude in Terminal, ask, 3 runs per pull request.")
+        XCTAssertEqual(result.output, "Added rule \(short(rule)): Fix failing CI — ciFailed on any → claude in Terminal, ask, 10 runs (the default) per pull request.")
         var expected = Automation(id: rule.id, name: "Fix failing CI", kinds: [.ciFailed], workingDirectory: "~/Code/{repo_name}", createdAt: t0)
         expected.source = "cli"
-        XCTAssertEqual(rule, expected)  // the rule editor's defaults: any, ask, claude, Terminal, 3 runs, default prompt, no expiry
+        XCTAssertEqual(rule, expected)  // the rule editor's defaults: any, ask, claude, Terminal, the default limits and prompt, no expiry
     }
 
     /// New issues in my repositories: a rule on `issueOpened`, the example in the help, the New issue prompt.
@@ -250,7 +250,7 @@ final class AutomationCLITests: XCTestCase {
         let added = run(["rule", "add", "--name", "Triage new issues", "--on", "issueOpened", "--repos", "octo-org/*"])
         XCTAssertEqual(added.status, 0, added.error)
         XCTAssertEqual(hooks.first?.kinds, [.issueOpened])
-        XCTAssertTrue(added.output.contains("Triage new issues — issueOpened on any (octo-org/*) → claude in Terminal, ask, 3 runs per issue."), added.output)
+        XCTAssertTrue(added.output.contains("Triage new issues — issueOpened on any (octo-org/*) → claude in Terminal, ask, 10 runs (the default) per issue."), added.output)
         XCTAssertTrue(AutomationCLI.ruleHelp.contains(#"pullping rule add --name "Triage new issues" --on issueOpened --repos 'octo-org/*'"#))
         let shown = run(["prompts", "show", "issueTriage"])
         XCTAssertEqual(shown.status, 0, shown.error)
@@ -304,7 +304,7 @@ final class AutomationCLITests: XCTestCase {
             base + ["--enable", "--disable"],
             base + ["--prompt", ""],
             base + ["--launcher", "custom"],
-            base + ["--repeat", "51"],
+            base + ["--repeat", "1001"],
             base + ["--all"],
         ]
         for args in bad {
@@ -369,7 +369,7 @@ final class AutomationCLITests: XCTestCase {
     func testEnableDisable() throws {
         addRule()
         let id = short(last)
-        XCTAssertTrue(run(["rule", "disable", id]).output.hasSuffix("3 runs per pull request, off."))
+        XCTAssertTrue(run(["rule", "disable", id]).output.hasSuffix("10 runs (the default) per pull request, off."))
         XCTAssertFalse(last.enabled)
         XCTAssertTrue(try StateStore.decoder.decode(Automation.self, from: Data(run(["rule", "enable", id, "--json"]).output.utf8)).enabled)
         XCTAssertTrue(last.enabled)
@@ -413,7 +413,7 @@ final class AutomationCLITests: XCTestCase {
             "myReview": { ["--my-review", $0.myReview?.rawValue ?? "any"] },
             "agent": { ["--agent", $0.agent.rawValue] }, "agentCommand": { ["--command", $0.agentCommand] },
             "target": { ["--target", $0.target ?? "default"] },
-            "maxRunsPerPR": { ["--repeat", "\($0.maxRunsPerPR)"] }, "enabled": { [$0.enabled ? "--enable" : "--disable"] },
+            "maxRunsPerPR": { ["--repeat", "\($0.maxRunsPerPR ?? 0)"] }, "enabled": { [$0.enabled ? "--enable" : "--disable"] },
             "by": { ["--by", $0.by] },
         ]
         let hookFlags = ["pr", "sessionID", "expiresAt"]  // --pr, --session, --expires
@@ -459,8 +459,8 @@ final class AutomationCLITests: XCTestCase {
         add()
         let rules = hooks.filter { !$0.isHook }, hook = hooks.last!
         let lines = run(["rule", "list"]).output.split(separator: "\n").map(String.init)
-        XCTAssertEqual(lines, ["\(short(rules[0]))  Fix failing CI  comment,ciFailed  mine  octo-org/*  ask  claude  new session  Terminal  3/pr  on  cli",
-                               "\(short(rules[1]))  Fix failing CI  ciFailed  any  all  ask  claude  new session  Terminal  3/pr  off  cli"])
+        XCTAssertEqual(lines, ["\(short(rules[0]))  Fix failing CI  comment,ciFailed  mine  octo-org/*  ask  claude  new session  Terminal  10/pr (default)  on  cli",
+                               "\(short(rules[1]))  Fix failing CI  ciFailed  any  all  ask  claude  new session  Terminal  10/pr (default)  off  cli"])
         XCTAssertEqual(try StateStore.decoder.decode([Automation].self, from: Data(run(["rule", "list", "--json"]).output.utf8)), rules)
         XCTAssertEqual(run(["rule", "list", "--pr", "octo-org/widgets#12"]).status, 2)
         let wrong = run(["rule", "rm", short(hook)])
@@ -631,7 +631,7 @@ final class AutomationCLITests: XCTestCase {
         store.mutate { $0.runs = [] }
         for i in 0..<3 { record("e\(i)", ok: true, at: t0.addingTimeInterval(-86_400)) }
         XCTAssertEqual(refusal([id]).status, 1)
-        XCTAssertEqual(refusal([id]).error, "pullping: Already ran 3 times on this pull request")
+        XCTAssertEqual(refusal([id]).error, "pullping: Already ran 3 times on this pull request (Runs per pull request: this hook)")
     }
 
     func testFinishRunRecordsLikeTheMenu() throws {
@@ -860,7 +860,7 @@ final class AutomationCLITests: XCTestCase {
         XCTAssertEqual(run(["handler", "set", "--launcher", "terminal", "--custom-command", "", "--command", ""]).status, 0)  // "" clears
         XCTAssertEqual([store.load().handler.agentCommand, store.load().handler.customCommand], ["", ""])
         for bad in [["set"], ["set", "--cwd", "~/missing"], ["set", "--prompt", ""], ["set", "--name", "X"], ["set", "--on", ""],
-                    ["set", "--auto"], ["set", "--session", "linked"], ["set", "--repeat", "2"], ["set", "--pr", "o/r#1"], ["off", "--prompt", "x"], ["bogus"]] {
+                    ["set", "--auto"], ["set", "--session", "linked"], ["set", "--minutes-between-runs", "2"], ["set", "--pr", "o/r#1"], ["off", "--prompt", "x"], ["bogus"]] {
             XCTAssertEqual(run(["handler"] + bad).status, 2, "\(bad)")
         }
         XCTAssertEqual(run(["handler", "set", "--cwd", "~/Code/{repo_name}"]).status, 0)  // placeholders stored as typed

@@ -53,7 +53,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public static let markReadOptions = [0, 1, 2, 5, -1]
     /// Days after merge or close a linked session is dropped (`sessionCleanupDays`).
     public static let sessionCleanupOptions = [3, 7, 14, 30, 60]
-    public static let autoRunsPerPollOptions = [1, 2, 3, 5, 10]
+    public static let autoRunsPerPollRange = 1...100
 
     public static let defaultStyles: [EventKind: NotificationStyle] = Dictionary(uniqueKeysWithValues: EventKind.allCases.map {
         ($0, [.reviewChangesRequested, .ciFailed, .merged].contains($0) ? .alert : .banner)

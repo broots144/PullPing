@@ -76,7 +76,7 @@ final class SettingsImportTests: SettingsCase {
 
         // The app showed its notice; a later change of something else shows no second one, turning it off and on does.
         store.mutate { f in f.automations[f.automations.firstIndex { $0.id == rule.id }!].autoNoticeAt = t0 }
-        XCTAssertEqual(try load(#""rules":[{"id":"\#(id.lowercased())","maxRunsPerPR":5}]"#).output, "rule 11111111 Fix CI, maxRunsPerPR: 3 → 5")
+        XCTAssertEqual(try load(#""rules":[{"id":"\#(id.lowercased())","maxRunsPerPR":5}]"#).output, "rule 11111111 Fix CI, maxRunsPerPR: null → 5")
         rule = store.load().automations.first { $0.name == "Fix CI" }!
         XCTAssertEqual(rule.autoNoticeAt, t0)
         XCTAssertEqual(rule.kinds, [.ciFailed], "what the file leaves out stays")
@@ -98,7 +98,7 @@ final class SettingsImportTests: SettingsCase {
         (rule.enabled, rule.scope, rule.repos, rule.actors) = (false, .others, ["octo-org/*", "!octo-org/legacy"], ["bob"])
         (rule.myReview, rule.mode, rule.agentCommand, rule.target) = (.notApproved, .auto, "my-claude", "terminal")
         (rule.sessionID, rule.maxRunsPerPR, rule.background, rule.focus) = (Automation.linkedSession, 9, .review, .show)
-        (rule.appliesTo, rule.delayMinutes) = ([.discussions], 30)
+        (rule.appliesTo, rule.delayMinutes, rule.limits) = ([.discussions], 30, ["failedStarts": 7])
         store.mutate { $0.automations = [rule] }
         let content = run("export").output
         let exported = try XCTUnwrap((JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any])?["rules"] as? [[String: Any]])[0]
@@ -136,7 +136,7 @@ final class SettingsImportTests: SettingsCase {
             (#"{"id":"\#(other)","name":"R","kinds":["merged"],"mode":"always"}"#, #"mode: PullPing would keep "ask" instead of "always""#),
             (#"{"id":"\#(other)","name":"R","kinds":["merged"],"agent":"gpt"}"#, #"agent: unknown value "gpt""#),
             (#"{"id":"\#(other)","name":"R","kinds":["merged"],"repos":["octo-org"]}"#, "repos: expected owner/name"),
-            (#"{"id":"\#(other)","name":"R","kinds":["merged"],"maxRunsPerPR":99}"#, "repeat must be 1 to 50"),
+            (#"{"id":"\#(other)","name":"R","kinds":["merged"],"maxRunsPerPR":1001}"#, "repeat must be 1 to 1000, none or default"),
             (#"{"id":"\#(other)","name":"R","kinds":["merged"],"target":"gone"}"#, "no such target"),
             (#"{"id":"\#(other)","name":"R","kinds":["merged"],"workingDirectory":"/nowhere/at/all"}"#, "not an existing directory"),
             (#"{"id":"\#(other)","name":"R","kinds":["merged"],"sessionID":"abc"}"#, "sessionID: PullPing would keep null"),

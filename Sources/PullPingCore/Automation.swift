@@ -362,9 +362,13 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
     /// Hook-only (set by `pullping hook add`): the pull request, and the agent session to resume (nil = new session).
     public var pr: PRRef?
     public var sessionID: String?
-    /// Successful launches allowed per pull request; rules default 3, hooks default 1 (one-shot).
-    public var maxRunsPerPR = 3
-    public static let runsPerPRRange = 1...50
+    /// Successful launches allowed per pull request (`Limit.none` = no limit); nil = the default (`limit(_:)`). Hooks are made with 1
+    /// (one-shot). 0.17 reads a missing one as 3.
+    public var maxRunsPerPR: Int?
+    /// Its own numbers for the other limits (`Limit` raw values); one that is not here is the default.
+    public var limits: [String: Int]?
+    /// The app-wide defaults, put here with every load and save of the file (`AutomationFile.mirrorTargets`).
+    @NotStored public var defaults: [String: Int] = [:]
     /// Hooks only; the app deletes the hook after this. Rules: nil.
     public var expiresAt: Date?
     public var createdAt: Date
@@ -439,6 +443,7 @@ public struct Automation: Identifiable, Codable, Sendable, Equatable {
         pr = value(.pr, pr)
         sessionID = value(.sessionID, sessionID)
         maxRunsPerPR = value(.maxRunsPerPR, maxRunsPerPR)
+        limits = value(.limits, limits)
         expiresAt = value(.expiresAt, expiresAt)
         source = value(.source, source)
         by = value(.by, by)
@@ -640,6 +645,8 @@ public struct AutomationFile: Codable, Sendable, Equatable {
     /// Settings → Automations → Automatic Runs Open (`pullping automations focus`): whether a run that starts on its own shows
     /// its session, for rules and hooks without their own choice. Keep by default: a run nobody clicked shouldn't take the front.
     public var autoFocus = OpenFocus.keep
+    /// Settings → Automations → Limits (`pullping settings set limits.<name>`): `Limit` raw values; only what differs from the built-in.
+    public var limits: [String: Int]?
     /// "rule id|pull request id" → the runs per pull request the user was told it reached (`noteLimit`).
     public var limitNotices: [String: Int] = [:]
     /// "rule id|pull request id" and "reason|error" → when the user was told that starts fail there (`noteFailure`).
@@ -651,7 +658,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
 
     /// Whether to tell the user that `a` reached its runs on this pull request: once, and again only after the limit changed.
     public mutating func noteLimit(_ a: Automation, prID: String) -> Bool {
-        limitNotices.updateValue(a.maxRunsPerPR, forKey: "\(a.id)|\(prID)") != a.maxRunsPerPR
+        limitNotices.updateValue(a.limit(.maxRunsPerPR), forKey: "\(a.id)|\(prID)") != a.limit(.maxRunsPerPR)
     }
 
     /// Whether to tell the user that `a` no longer starts on this pull request: once there, and once for the same error wherever
@@ -683,6 +690,7 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         _stackRuns = value(.stackRuns, _stackRuns)
         _deliveries = value(.deliveries, _deliveries)
         autoFocus = value(.autoFocus, autoFocus)
+        limits = value(.limits, limits)
         limitNotices = value(.limitNotices, limitNotices)
         failureNotices = value(.failureNotices, failureNotices)
         heads = value(.heads, heads)
@@ -727,13 +735,14 @@ public struct AutomationFile: Codable, Sendable, Equatable {
         }
     }
 
-    /// Sets every automation's and the handler's `launcher` / `customCommand` to its target's (see `Automation.launcher`).
+    /// Sets every automation's and the handler's `launcher` / `customCommand` to its target's (see `Automation.launcher`), and the default limits.
     public mutating func mirrorTargets() {
         let file = self
         func apply(_ a: inout Automation) {
             let t = file.target(for: a).target
             a.launcher = t.launcher
             a.customCommand = t.customCommand
+            a.defaults = file.limits ?? [:]
         }
         apply(&handler)
         for i in automations.indices { apply(&automations[i]) }
@@ -925,7 +934,7 @@ public final class AutomationStore: @unchecked Sendable {
         let runs = file.runs
         file.automations.removeAll { a in
             a.isHook && ((a.expiresAt.map { $0 <= now } ?? false)
-                || runs.filter { $0.automationID == a.id && $0.ok }.count >= a.maxRunsPerPR)
+                || runs.filter { $0.automationID == a.id && $0.ok }.count >= a.limit(.maxRunsPerPR))
         }
         let old = file.runs.count - AutomationFile.runCap
         if old > 0 { file.runs = file.runs.enumerated().filter { $0.offset >= old || ($0.element.ok && open.contains($0.element.prID)) }.map(\.element) }

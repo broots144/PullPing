@@ -106,7 +106,7 @@ final class CatchUpTests: XCTestCase {
             (0..<n).map { RunRecord(automationID: after.id, prID: "PR_1", eventID: "e\($0)", at: minutes(at), ok: ok, detail: "", head: ok ? "a1" : "b2") }
         }
         XCTAssertTrue(plan([]) == (1, 0, 0, 0))
-        XCTAssertTrue(plan(runs(3)) == (0, 1, 0, 0), "runs per pull request")
+        XCTAssertTrue(plan(runs(10)) == (0, 1, 0, 0), "runs per pull request")
         XCTAssertTrue(plan(runs(3, ok: false)) == (0, 0, 0, 1), "failed starts")
         XCTAssertTrue(plan(runs(1, at: 25)) == (0, 0, 1, 0), "the cooldown")
     }

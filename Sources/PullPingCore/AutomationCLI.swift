@@ -88,6 +88,12 @@ public enum AutomationCLI {
         Exit status: 0 ok, 1 not found, ambiguous, blocked or failed, 2 usage error.
         """
 
+    /// The limits a rule or hook may have for itself, but `--repeat`.
+    private static let limitOptions = Limit.own.dropFirst().map { l in
+        "  " + "--\(l.option) <n>".padding(toLength: 36, withPad: " ", startingAt: 0)
+            + "\(l.title()): \(l.unit(2).isEmpty ? "" : l.unit(2) + ", ")\(l.allowed)" + (Limit.ofHook.contains(l) ? "" : "; rules only")
+    }.joined(separator: "\n")
+
     /// Shared by `rule --help` and `hook --help`.
     static let options = """
         Options for add and edit (edit changes only the ones given; "" clears a list or text):
@@ -125,7 +131,12 @@ public enum AutomationCLI {
                                               there is room (custom: with --custom-command, the target with that exact
                                               line; placeholders {script} {cwd} {title} {prompt_file} {agent_command})
           --custom-command <line>
-          --repeat <n>                        successful runs per pull request, 1 to 50; rules default 3, hooks 1
+          --repeat <n> | none | default       successful runs per pull request, 1 to 1000. none: no limit, every matching event
+                                              starts an agent, which uses your agent plan. default (a new rule): what
+                                              limits.maxRunsPerPR says, 10 unless you change it. A new hook: 1
+          Its own numbers for the other limits, each <n> or default (settings describe limits.<name>, for example
+          pullping settings set limits.minutesBetweenRuns 5):
+        \(limitOptions)
           --pr <url | owner/repo#n>           hooks only; required on add. A discussion only by its URL: owner/repo#n is
                                               the pull request or issue of that number
           --session <id> | linked             hooks: resume this session (Claude Code: $CLAUDE_CODE_SESSION_ID; Codex: the
@@ -133,7 +144,7 @@ public enum AutomationCLI {
                                               request's linked session (pullping session), skipped where there is none
                                               (a rule with --my-review other than none starts a new session there).
                                               Without it a new session starts; edit: "" = new session
-          --expires <days>                    hooks only, 1 to 365; default 14
+          --expires <days>                    hooks only, 1 to 365; default limits.hookDays, 14 unless you change it
           --enable | --disable                default enabled
           --by <text>                         who wrote it, shown in Settings; default $CLAUDE_CODE_SESSION_ID
           --background review|summarize|triage|off
@@ -198,7 +209,7 @@ public enum AutomationCLI {
         Attach a follow-up to one pull request, issue or discussion: when one of the chosen events arrives, PullPing opens a
         terminal running your agent (Claude Code or Codex) with the prompt. By default it asks first (a Run button
         on the notification and in the pull request's menu); --auto starts it at once. One run, then the hook is
-        removed (--repeat for more); an unused hook expires after 14 days.
+        removed (--repeat for more); an unused hook expires after 14 days (limits.hookDays).
 
         Commands:
           add      --pr <url | owner/repo#n> --on <kind,…> (--prompt <text> | --prompt-file <path | ->) [options]
@@ -395,6 +406,10 @@ public enum AutomationCLI {
           --prompt <text> | --prompt-file <path | ->
           --find-sessions on|off              with no linked session, look for an earlier one (pullping session find)
                                               for a notification or the pull request's details; default off
+          --repeat <n> | none                 clicks on one pull request that may start or resume an agent, 1 to 1000;
+                                              default none
+          --hours-waiting <n> | default       hours a click's event waits for its session, 1 to 168
+          --background-minutes <n> | default  minutes a background run from the menu may take, 1 to 240
           --by <text>                         who wrote it, shown in Settings; default $CLAUDE_CODE_SESSION_ID
 
         The default prompt ({task}: the scenario's task text, pullping prompts):
@@ -480,11 +495,12 @@ public enum AutomationCLI {
         review: others' open pull requests that are not drafts, with the Review requested task (Re-review when you
         reviewed an older commit; pullping prompts). summarize: any pull request. triage: an open issue or
         discussion; ends in a draft reply (the New issue task, on a discussion the Discussion activity one: pullping
-        prompts show issueTriage, discussion). At most 2 runs at once and 10 waiting,
-        at most --daily-cap runs (default 20) in 24 hours, automatic and manual together; a run stops after 10 minutes.
+        prompts show issueTriage, discussion). At most 2 runs at once (limits.backgroundAtOnce) and 10 waiting
+        (limits.backgroundWaiting), at most --daily-cap runs (default 20) in 24 hours, automatic and manual together; a run
+        stops after 10 minutes (limits.backgroundMinutes). Change them with pullping settings set.
         Runs use Handle with Agent's agent and command (pullping handler set); a rule with --background uses its own.
 
-        on, off, status: the switch. set --daily-cap: 1 to 100.
+        on, off, status: the switch. set --daily-cap: 1 to 1000.
         run: queues the run; PullPing (it must be running) starts it within 30 seconds. --dry-run prints the working
         directory, the run folder, the agent's command line and the whole prompt, and writes and starts nothing.
         list: background runs, newest first. cancel: a queued run at once, a running one within 30 seconds.
@@ -520,9 +536,9 @@ public enum AutomationCLI {
         return !first.hasPrefix("-") || ["--help", "-h", "--version"].contains(first)
     }
 
-    private static let writeOptions: Set<String> = ["name", "on", "prompt", "prompt-file", "cwd", "scope", "repos", "actors", "my-review", "agent", "command",
+    private static let writeOptions = Set(["name", "on", "prompt", "prompt-file", "cwd", "scope", "repos", "actors", "my-review", "agent", "command",
                                                     "launcher", "custom-command", "repeat", "pr", "session", "expires", "by", "target", "background", "applies-to",
-                                                    "focus", "delay"]
+                                                    "focus", "delay"] + Limit.own.map(\.option))
     private static let writeFlags: Set<String> = ["ask", "auto", "enable", "disable", "json"]
 
     /// `args` without the program name: `["rule", "add", …]`, `["runs"]` or `["--help"]`. `run` is `prepareRun` (the app launches).
@@ -664,11 +680,12 @@ public enum AutomationCLI {
             let saved: Automation
             if command == "add" {
                 try noArguments(positional)
-                var a = try defaults(values, hook: hook, env: env, now: now)
+                var a = try defaults(values, hook: hook, hookDays: store.load().limit(.hookDays), env: env, now: now)
                 try apply(values, flags, to: &a, hook: hook, env: env, now: now, installed: installed)
                 saved = try store.mutate { file in
                     Result {
                         try selectTarget(values, for: &a, in: &file)
+                        a.defaults = file.limits ?? [:]  // for the line it prints
                         file.automations.append(a)
                         if let link = sessionLink(a, values, env: env, now: now) { file.setLink(link) }
                         return a
@@ -780,7 +797,7 @@ public enum AutomationCLI {
     }
 
     /// What `add` starts from (the rule editor's new rule, or a hook's defaults), after checking what add requires.
-    private static func defaults(_ values: [String: String], hook: Bool, env: [String: String], now: Date) throws -> Automation {
+    private static func defaults(_ values: [String: String], hook: Bool, hookDays: Int, env: [String: String], now: Date) throws -> Automation {
         for key in hook ? ["pr", "on", "prompt"] : ["name", "on"] where values[key] == nil {
             throw Usage(message: key == "prompt" ? "--prompt or --prompt-file is required" : key == "on" ? "--on is required (see pullping kinds)" : "--\(key) is required")
         }
@@ -791,7 +808,7 @@ public enum AutomationCLI {
         }
         a.name = "\(pr.words) hook"
         a.maxRunsPerPR = 1
-        a.expiresAt = now.addingTimeInterval(14 * 86_400)
+        a.expiresAt = now.addingTimeInterval(Double(hookDays) * 86_400)
         // Resuming needs the session's folder (`apply` looks it up; else here); a new session runs in the repository's folder.
         if values["cwd"] == nil, let session = values["session"], session != Automation.linkedSession {
             a.workingDirectory = try directory(env["PWD"] ?? FileManager.default.currentDirectoryPath, hook: true, env: env)
@@ -855,9 +872,11 @@ public enum AutomationCLI {
             guard installed(a.launcher) else { throw Usage(message: "--launcher \(launcher): \(a.launcher.title) is not installed (see pullping launchers)") }
         }
         if let custom = values["custom-command"] { a.customCommand = custom }
-        if let raw = values["repeat"] {
-            guard let repeats = Int(raw), Automation.runsPerPRRange.contains(repeats) else { throw Usage(message: "--repeat must be 1 to 50") }
-            a.maxRunsPerPR = repeats
+        for l in Limit.own {
+            guard let raw = values[l.option] else { continue }
+            if hook && !Limit.ofHook.contains(l) { throw Usage(message: "--\(l.option) is for rules only: a hook \(l == .backgroundMinutes ? "always opens a session" : "is never a first review")") }
+            guard raw == "default" || l.parse(raw) != nil else { throw Usage(message: "--\(l.option) must be \(l.allowed) or default") }
+            a.setOwn(l, l.parse(raw))
         }
         if let pr = try ref(values["pr"]) { a.pr = pr }
         if let session = values["session"] {
@@ -985,7 +1004,7 @@ public enum AutomationCLI {
                      a.expiresAt.map { "expires \($0.formatted(.iso8601.year().month().day()))" } ?? ""] + tail).joined(separator: "  ")
         }
         return ([shortID(a), a.name, kindNames(a).joined(separator: ","), a.scope.rawValue + (a.appliesTo == Automation.defaultTargets ? "" : " " + targetNames(a)), a.repos.isEmpty ? "all" : a.repos.joined(separator: ","),
-                 a.mode.rawValue, agentWord(a), sessionWord(a), a.background.map { "background \($0.rawValue)" } ?? a.launcher.title, "\(a.maxRunsPerPR)/pr"]
+                 a.mode.rawValue, agentWord(a), sessionWord(a), a.background.map { "background \($0.rawValue)" } ?? a.launcher.title, a.limit(.maxRunsPerPR) >= Limit.none ? "no limit" : "\(a.limit(.maxRunsPerPR))/pr" + (a.own(.maxRunsPerPR) == nil ? " (default)" : "")]
                  + (a.delayMinutes > 0 ? ["delay \(RuleDelay.short(a.delayMinutes))"] : []) + tail).joined(separator: "  ")
     }
 
@@ -996,16 +1015,24 @@ public enum AutomationCLI {
             ("id", a.id.uuidString.lowercased()), ("name", a.name), ("enabled", a.enabled ? "on" : "off"), ("kinds", a.kinds.isEmpty && a.id == Automation.handlerID ? "all" : kindNames(a).joined(separator: ",")),
             ("scope", a.scope.rawValue), ("applies to", a.isHook ? "" : targetNames(a)), ("repos", a.repos.joined(separator: ",")), ("actors", a.actors.joined(separator: ",")),
             ("my review", a.myReview?.rawValue ?? "any"), ("mode", a.mode.rawValue), ("agent", a.agent.rawValue), ("command", a.agentCommand), ("target", a.target ?? "default"),
-            ("launcher", a.launcher.rawValue), ("custom command", a.customCommand), ("cwd", a.workingDirectory), ("runs per PR", "\(a.maxRunsPerPR)"),
-            ("pr", a.pr?.text ?? ""), ("session", a.sessionID ?? ""), ("expires", a.expiresAt?.ISO8601Format() ?? ""),
+            ("launcher", a.launcher.rawValue), ("custom command", a.customCommand), ("cwd", a.workingDirectory),             ("pr", a.pr?.text ?? ""), ("session", a.sessionID ?? ""), ("expires", a.expiresAt?.ISO8601Format() ?? ""),
             ("focus", focus), ("source", a.source), ("by", a.by), ("created", a.createdAt.ISO8601Format()),
         ]
-        let rows = fields + (a.isHook || a.id == Automation.handlerID ? [] : [("delay", RuleDelay.short(a.delayMinutes))]) + (a.background.map { [("background", $0.rawValue)] } ?? []) + extra
+        let limits = (a.id == Automation.handlerID ? Limit.ofHandler : a.isHook ? Limit.ofHook : Limit.own).map { l in
+            ("\(l.rawValue)", l.words(a.limit(l)) + (a.own(l) == nil ? " (default)" : ""))
+        }
+        let rows = fields + limits + (a.isHook || a.id == Automation.handlerID ? [] : [("delay", RuleDelay.short(a.delayMinutes))]) + (a.background.map { [("background", $0.rawValue)] } ?? []) + extra
         return (table(rows) + ["prompt:"] + a.prompt.split(separator: "\n", omittingEmptySubsequences: false).map { "  " + $0 }).joined(separator: "\n")
     }
 
     private static func table(_ rows: [(String, String)]) -> [String] {
-        rows.map { key, value in (key.padding(toLength: 16, withPad: " ", startingAt: 0) + value).trimmingCharacters(in: .whitespaces) }
+        rows.map { key, value in (key.padding(toLength: max(16, key.count + 2), withPad: " ", startingAt: 0) + value).trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// "3 runs", "10 runs (the default)", "no limit on runs".
+    private static func runWords(_ a: Automation) -> String {
+        let n = a.limit(.maxRunsPerPR)
+        return (n >= Limit.none ? "no limit on runs" : "\(n) \(n == 1 ? "run" : "runs")") + (a.own(.maxRunsPerPR) == nil ? " (the default)" : "")
     }
 
     /// "Added rule 1a2b3c4d: Fix failing CI — ciFailed on mine (octo-org/*) → claude in Terminal, ask, 3 runs per pull request."
@@ -1022,7 +1049,7 @@ public enum AutomationCLI {
         let items = a.appliesTo == Automation.defaultTargets ? "" : ", only \(targetNames(a))"
         let runs = a.background.map { "\(agentWord(a)) \($0 == .review ? "reviews" : $0 == .triage ? "triages" : "summarizes") in the background (a draft)" }
             ?? "\(agentWord(a))\(a.usesLinkedSession ? " (linked session)" : "") in \(a.launcher.title)"
-        return "\(verb) rule \(shortID(a)): \(a.name) — \(names.joined(separator: ", ")) on \(a.scope.rawValue)\(repos)\(items) → \(runs), \(a.mode.rawValue)\(a.delay > 0 ? " after \(RuleDelay.words(a.delayMinutes))" : ""), \(a.maxRunsPerPR) \(a.maxRunsPerPR == 1 ? "run" : "runs") per \(a.itemNoun)" + end
+        return "\(verb) rule \(shortID(a)): \(a.name) — \(names.joined(separator: ", ")) on \(a.scope.rawValue)\(repos)\(items) → \(runs), \(a.mode.rawValue)\(a.delay > 0 ? " after \(RuleDelay.words(a.delayMinutes))" : ""), \(runWords(a)) per \(a.itemNoun)" + end
     }
 
     private static func kindList(_ args: [String]) throws -> String {
@@ -1106,7 +1133,7 @@ public enum AutomationCLI {
             ?? BackgroundPlanner.unsupported(rule.agent) ?? BackgroundQueue.eligible(action, pr: pr) { throw Failure(message: reason) }
         let runID = UUID().uuidString.lowercased()
         let refusal = store.mutate { file -> String? in
-            if let reason = BackgroundQueue.admit(action, pr: pr, settings: file.background, runs: file.runs, now: now, auto: false) { return reason }
+            if let reason = BackgroundQueue.admit(action, pr: pr, settings: file.background, waiting: file.limit(.backgroundWaiting), runs: file.runs, now: now, auto: false) { return reason }
             guard RuleDelay.take(id, from: &file) != nil else { return alreadyTaken }
             file.runs.append(.background(action, pr: pr, rule: rule, eventID: q.event.id, runID: runID, at: now))
             return nil
@@ -1179,6 +1206,7 @@ public enum AutomationCLI {
            now.timeIntervalSince(last.at) < 60 {
             throw Failure(message: "Handed off \(max(0, Int(now.timeIntervalSince(last.at)))) s ago")
         }
+        if let reason = AutomationMatcher.blocked(file.handler, prID: pr.id, eventID: "manual:", runs: file.runs, now: now, manual: true) { throw Failure(message: reason) }
         let focus = try values["focus"].flatMap { try focusChoice($0, allowDefault: false) } ?? link.focus ?? file.autoFocus
         var handler = file.handler
         handler.sessionID = Automation.linkedSession
@@ -1211,6 +1239,7 @@ public enum AutomationCLI {
         guard file.enabled else { throw Failure(message: "Automations are off (pullping automations on)") }
         guard file.handler.enabled else { throw Failure(message: "Handle with Agent is off (pullping handler on)") }
         if let reason = file.handler.refusal(on: pr) { throw Failure(message: reason + " (pullping handler set --applies-to)") }
+        if let reason = AutomationMatcher.blocked(file.handler, prID: pr.id, eventID: "manual:", runs: file.runs, now: now, manual: true) { throw Failure(message: reason) }
         let link = file.link(for: pr.ref)
         let resume = flags.contains("resume") || (!flags.contains("new") && link != nil)
         if flags.contains("no-prompt") && !resume { throw Failure(message: "No session linked to \(pr.ref.words): --no-prompt resumes one") }
@@ -1837,7 +1866,7 @@ public enum AutomationCLI {
     /// `set` takes the handler editor's options only (a usage error for the others) and checks them like a rule's.
     private static func handler(_ command: String, _ args: [String], store: AutomationStore, env: [String: String], now: Date,
                                 installed: (Launcher) -> Bool) throws -> String {
-        let options: Set<String> = command == "set" ? ["on", "applies-to", "agent", "command", "launcher", "custom-command", "cwd", "prompt", "prompt-file", "find-sessions", "by"]
+        let options: Set<String> = command == "set" ? Set(["on", "applies-to", "agent", "command", "launcher", "custom-command", "cwd", "prompt", "prompt-file", "find-sessions", "by"] + Limit.ofHandler.map(\.option))
             : ["on", "off"].contains(command) ? ["by"] : []
         let parsed = try parse(args, options: options, flags: ["json"])
         var values = parsed.values
@@ -1921,7 +1950,7 @@ extension AutomationCLI {
         case "set":
             try noArguments(positional)
             guard let raw = values["daily-cap"] else { throw Usage(message: "set needs --daily-cap <n>") }
-            guard let cap = Int(raw), BackgroundSettings.dailyCapRange.contains(cap) else { throw Usage(message: "--daily-cap must be 1 to 100") }
+            guard let cap = Int(raw), BackgroundSettings.dailyCapRange.contains(cap) else { throw Usage(message: "--daily-cap must be \(BackgroundSettings.dailyCapRange.lowerBound) to \(BackgroundSettings.dailyCapRange.upperBound)") }
             return status(store.mutate { $0.background.dailyCap = cap; return $0 })
         case "run":
             guard positional.count == 1, let action = BackgroundAction(rawValue: positional[0]) else { throw Usage(message: "run takes review, summarize or triage") }
@@ -1947,7 +1976,7 @@ extension AutomationCLI {
             }
             let record = try store.mutate { file in
                 Result {
-                    if let reason = BackgroundQueue.admit(action, pr: pr, settings: file.background, runs: file.runs, now: now, auto: false) {
+                    if let reason = BackgroundQueue.admit(action, pr: pr, settings: file.background, waiting: file.limit(.backgroundWaiting), runs: file.runs, now: now, auto: false) {
                         throw Failure(message: reason)
                     }
                     let record = RunRecord.background(action, pr: pr, rule: nil, eventID: "manual:\(now.ISO8601Format())", runID: runID, at: now)

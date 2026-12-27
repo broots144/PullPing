@@ -230,7 +230,7 @@ final class StoreFocusQATests: StoreQACase {
         let shown = store.agentButtons(pr(store), events: [reminder], offers: [], now: Date())
         XCTAssertEqual(shown.actions.map(\.title), ["Run Resume rule"])
         XCTAssertEqual(shown.actions.map(\.keepsOpen), [false])
-        XCTAssertEqual(shown.waiting, "Waiting to run Resume rule: it ran on this pull request a few minutes ago")
+        XCTAssertEqual(shown.waiting, "Waiting to run Resume rule: it ran on this pull request a short time ago")
         XCTAssertTrue(store.agentButtons(pr(store), events: [event], offers: [], now: Date()).actions.isEmpty)
     }
 

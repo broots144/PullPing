@@ -66,6 +66,8 @@ enum SettingType {
     /// One of a fixed list, as the Settings window offers it.
     case number([Int])
     case range(ClosedRange<Int>)
+    /// A number in the range, or the word ("none", "default").
+    case limit(ClosedRange<Int>, or: String)
     case choice([String])
     /// ISO 8601, or null.
     case date
@@ -88,7 +90,7 @@ enum SettingType {
     var word: String {
         switch self {
         case .flag: "switch"
-        case .number, .range: "number"
+        case .number, .range, .limit: "number"
         case .choice: "choice"
         case .date: "date"
         case .text: "text"
@@ -103,6 +105,7 @@ enum SettingType {
         case .flag: "true or false"
         case .number(let options): options.map(String.init).joined(separator: ", ")
         case .range(let r): "\(r.lowerBound) to \(r.upperBound)"
+        case .limit(let r, let word): "\(r.lowerBound) to \(r.upperBound), or \(word)"
         case .choice(let options): options.joined(separator: ", ")
         case .date: "an ISO 8601 date such as 2026-12-11T18:00:00Z, or null"
         case .text(let what, _): what
@@ -120,6 +123,7 @@ enum SettingType {
         case .flag: [true, false]
         case .number(let options): options
         case .range(let r): ["min": r.lowerBound, "max": r.upperBound]
+        case .limit(let r, let word): ["min": r.lowerBound, "max": r.upperBound, "or": word] as [String: Any]
         case .choice(let options), .names(let options): options
         default: allowed
         }
@@ -159,6 +163,12 @@ enum SettingType {
             guard options.contains(n) else { throw refuse("must be one of \(allowed), got \(n)") }
             return n
         case .range(let range):
+            let n = try integer()
+            guard range.contains(n) else { throw refuse("must be \(allowed), got \(n)") }
+            return n
+        case .limit(let range, let word):
+            if value as? String == word { return word }
+            guard !(value is String) else { throw refuse("must be \(allowed), got \(got)") }
             let n = try integer()
             guard range.contains(n) else { throw refuse("must be \(allowed), got \(n)") }
             return n
@@ -469,7 +479,6 @@ private struct Catalog {
         file("automations.focus", "AutomationFile.autoFocus", .choice(OpenFocus.allCases.map(\.rawValue)),
              "Whether a run that starts on its own comes to the front (show) or opens behind (keep).", read: { $0.autoFocus.rawValue },
              write: { file, value, _ in file.autoFocus = (value as? String).flatMap(OpenFocus.init) ?? file.autoFocus })
-        app("autoRunsPerPoll", .number(AppSettings.autoRunsPerPollOptions), "Automatic runs started per check at most; the rest wait for the next ones.")
         file("automations.folders", "RepoFolders.roots", .list("existing folders, searched in this order", max: .max, ordered: true, { try $1.folder($0) }),
              "Where your clones are ({repo_dir}).", read: { $0.repoFolders.roots }, write: { file, value, _ in file.repoFolders.roots = value as? [String] ?? [] })
         file("automations.fallback", "RepoFolders.fallback", .text("an existing folder") { try $1.folder($0) }, "The folder for a repository that is not cloned.",
@@ -484,6 +493,14 @@ private struct Catalog {
              .map("scenario (\(prompts.joined(separator: ", ")))", key: Self.oneOf(prompts), value: .text("text, at most \(Scenario.maxTaskLength) characters", Self.notBlank(max: Scenario.maxTaskLength))),
              "Your own task texts; one not listed is the built-in (pullping prompts show <scenario>).", read: { $0.scenarioPrompts },
              write: { file, value, _ in file.scenarioPrompts = value as? [String: String] ?? [:] })
+        section("Limits")
+        for l in Limit.allCases {
+            file("limits.\(l.rawValue)", "AutomationFile.limits", l == .maxRunsPerPR ? .limit(l.range, or: "none") : .range(l.range),
+                 l.help + (l.isShared ? "" : " The default: rule edit \(Limit.ofHook.contains(l) ? "and hook edit " : "")--\(l.option) gives one its own number."),
+                 read: { let n = $0.limit(l); return n >= Limit.none ? "none" : n },
+                 write: { file, value, _ in file.setLimit(l, value as? String == "none" ? Limit.none : value as? Int) })
+        }
+        app("autoRunsPerPoll", .range(AppSettings.autoRunsPerPollRange), "Automatic runs started per check at most; the rest wait for the next ones. For all rules: they share one check.")
         section("Handle with Agent")
         handler("enabled", "enabled", .flag, "The Handle with Agent button on notifications.", read: { $0.enabled }, write: { $0.enabled = $1 as? Bool ?? $0.enabled })
         let kinds = AutomationCLI.kinds.map(\.rawValue)
@@ -502,6 +519,12 @@ private struct Catalog {
                 read: { $0.workingDirectory }, write: { $0.workingDirectory = $1 as? String ?? $0.workingDirectory })
         handler("prompt", "prompt", .text("text; {task} is the scenario's task", Self.notBlank()), "The whole prompt (placeholders: pullping rule --help).",
                 read: { $0.prompt }, write: { $0.prompt = $1 as? String ?? $0.prompt })
+        for l in Limit.ofHandler {
+            let word = l == .maxRunsPerPR ? "none" : "default"
+            handler("limits.\(l.rawValue)", "limits", .limit(l.range, or: word),
+                    l == .maxRunsPerPR ? "Clicks on one pull request that may start or resume an agent; none = no limit." : l.help + " default = limits.\(l.rawValue).",
+                    read: { $0.own(l).map { $0 >= Limit.none ? word : $0 as Any } ?? word }, write: { $0.setOwn(l, $1 as? Int) })
+        }
         file("handler.findSessions", "AutomationFile.findSessions", .flag, "With no linked session, look through the agent transcripts on this Mac for an earlier one. Ask the user first.",
              read: { $0.findSessions }, write: { file, value, _ in file.findSessions = value as? Bool ?? file.findSessions })
         section("Linked Sessions")

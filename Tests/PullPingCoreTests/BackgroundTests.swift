@@ -295,11 +295,11 @@ final class BackgroundTests: XCTestCase {
     func testNextAndRecover() {
         let a = record(status: .queued, at: t0 + 2, runID: "aaaaaaaa"), b = record(status: .queued, at: t0 + 1, runID: "bbbbbbbb"),
             c = record(status: .queued, at: t0 + 3, runID: "cccccccc"), d = record(status: .running, runID: "dddddddd")
-        XCTAssertEqual(BackgroundQueue.next([a, b, c, d], running: 0), ["bbbbbbbb", "aaaaaaaa"])
-        XCTAssertEqual(BackgroundQueue.next([a, b, c, d], running: 1), ["bbbbbbbb"])
-        XCTAssertEqual(BackgroundQueue.next([a, b, c, d], running: 2), [])
+        XCTAssertEqual(BackgroundQueue.next([a, b, c, d], running: 0, atOnce: 2), ["bbbbbbbb", "aaaaaaaa"])
+        XCTAssertEqual(BackgroundQueue.next([a, b, c, d], running: 1, atOnce: 2), ["bbbbbbbb"])
+        XCTAssertEqual(BackgroundQueue.next([a, b, c, d], running: 2, atOnce: 2), [])
         var runs = [record(status: .running), record(status: .queued, at: t0 - 601), record(status: .queued, at: t0 - 60), record(status: .done)]
-        BackgroundQueue.recover(&runs, now: t0)
+        BackgroundQueue.recover(&runs, minutes: 10, now: t0)
         XCTAssertEqual(runs.map(\.status), [.interrupted, .failed, .queued, .done])
         XCTAssertEqual(runs.map(\.ok), [false, false, true, true])
     }

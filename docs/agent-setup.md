@@ -222,6 +222,11 @@ no)". On a yes, `pullping rule edit <its id> --delay 2h` (30m, 2h, 1d; 7 days at
 PullPing checks the pull request again and starts only if it still asks for it. `pullping runs --waiting` lists what waits,
 `pullping run --help` says how to start or drop one.
 
+A rule runs at most 10 times on one pull request (`pullping settings get limits.maxRunsPerPR`: the default for every rule
+without its own number). `pullping rule edit <its id> --repeat <n>` gives one its own. Set `none` (no limit) at either
+place only when the user asks for it: every matching event then starts an agent on their plan. The other limits:
+`pullping settings list` under Limits.
+
 Check: `pullping rule list`.
 
 ## Step 9: background runs (optional)

@@ -3,9 +3,6 @@ import Foundation
 /// A push while the first review of its pull request still runs starts nothing by itself: a re-review rule needs a review to follow.
 /// It waits in `AutomationFile.queuedRuns` (`QueuedRun.firstReview`) and the rules are checked when the wait ends. Pure.
 enum FirstReview {
-    /// How long after the first review started, or after the last heads-up, it counts as ended without a review.
-    static let patience: TimeInterval = 30 * 60
-
     enum End {
         case wait(QueuedRun)
         case drop(String)
@@ -23,8 +20,11 @@ enum FirstReview {
     static func run(on pr: TrackedPR, automations: [Automation], runs: [RunRecord], now: Date) -> RunRecord? {
         guard !pr.isDiscussion, MyReviewCondition.notReviewed.holds(pr.myReview?.state), !pr.roles.contains(.author) else { return nil }
         // After a dismissed review only a rule for pull requests without my review starts a first review again.
-        let rules = Set(automations.filter { !$0.isHook && Stacks.reviews($0) && ($0.myReview == .notReviewed || $0.myReview == nil && pr.myReview == nil) }.map(\.id))
-        return runs.last { $0.ok && $0.prID == pr.id && rules.contains($0.automationID) && now.timeIntervalSince($0.at) < AutomationMatcher.waitLimit && isMissing(pr, since: $0.at) }
+        let rules = automations.filter { !$0.isHook && Stacks.reviews($0) && ($0.myReview == .notReviewed || $0.myReview == nil && pr.myReview == nil) }
+        return runs.last { run in
+            guard run.ok, run.prID == pr.id, let rule = rules.first(where: { $0.id == run.automationID }) else { return false }
+            return now.timeIntervalSince(run.at) < rule.longestWait && isMissing(pr, since: run.at)
+        }
     }
 
     /// The automatic re-review rules this push would start once I reviewed the pull request, whatever the review says.
@@ -39,7 +39,7 @@ enum FirstReview {
         }
     }
 
-    /// Whether the wait is over: my review landed, or `patience` passed. No review by then: the first review's rule runs again, once.
+    /// Whether the wait is over: my review landed, or its rule's time for a first review passed since it started or was last told something. No review by then: the first review's rule runs again, once.
     static func end(_ q: QueuedRun, pr: TrackedPR, automations: [Automation], runs: [RunRecord], now: Date, me: String,
                     sessions: [SessionLink]) -> End {
         if let why = unfit(pr) { return .drop(why) }
@@ -48,12 +48,16 @@ enum FirstReview {
             let rule = reReviews(automations, pr: pr, push: q.event, me: me, sessions: sessions).first { $0.myReview?.takes(q.event, pr: pr) == true }
             return rule.map { .run(q.event, $0) } ?? .drop("no re-review rule fits the review you posted")
         }
-        guard let began = q.firstReview, now.timeIntervalSince(began) < AutomationMatcher.waitLimit else { return .drop("the first review did not end within a day") }
-        guard now.timeIntervalSince(max(began, q.headsUp ?? began)) >= patience else { return .wait(q) }
+        // Its rule is gone: the built-in times; `current` below drops it.
+        let reviewer = automations.first { $0.id == q.automationID } ?? Automation(name: "", kinds: [], workingDirectory: "")
+        guard let began = q.firstReview, now.timeIntervalSince(began) < reviewer.longestWait else {
+            return .drop("the first review did not end within \(reviewer.longestWaitWords)")
+        }
+        guard now.timeIntervalSince(max(began, q.headsUp ?? began)) >= reviewer.seconds(.firstReviewMinutes) else { return .wait(q) }
         guard let rule = AutomationMatcher.current(q.automationID, in: automations, now: now) else { return .drop("no review was posted, and its rule is off") }
         let mine = runs.filter { $0.automationID == rule.id && $0.prID == pr.id }
         if mine.contains(where: { $0.ok && $0.head == pr.headOID }) { return .drop("a run already covered this commit") }
-        if let last = mine.map(\.at).max(), now.timeIntervalSince(last) < AutomationMatcher.cooldown { return .wait(q) }
+        if let last = mine.map(\.at).max(), now.timeIntervalSince(last) < rule.seconds(.minutesBetweenRuns) { return .wait(q) }
         // Its rule usually runs on review requests, not pushes: this is that request again, for the newest commit.
         var event = q.event
         event.kind = [.newCommits, .reviewRequested, .readyForReview].first(where: rule.kinds.contains) ?? event.kind

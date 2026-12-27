@@ -45,8 +45,8 @@ extension ConfigState {
 struct SettingsFile {
     static let format = "pullping-settings", version = 1
     static let topKeys: Set = ["format", "version", "settings", "rules", "accounts", "leftOut"]
-    /// Of an `Automation`: hooks only, provenance, and the mirror of its target.
-    static let notInRules: Set = ["pr", "expiresAt", "source", "by", "autoNoticeAt", "launcher", "customCommand"]
+    /// Of an `Automation`: hooks only, provenance, and the mirrors of its target and of the default limits.
+    static let notInRules: Set = ["pr", "expiresAt", "source", "by", "autoNoticeAt", "launcher", "customCommand", "defaults"]
     /// Every other stored property, a new one too.
     static let ruleKeys = Set(Mirror(reflecting: Automation(name: "", kinds: [], workingDirectory: "")).children.compactMap(\.label)
         .map { $0.hasPrefix("_") ? String($0.dropFirst()) : $0 }).subtracting(notInRules)
@@ -82,6 +82,7 @@ struct SettingsFile {
         var result = Dictionary(uniqueKeysWithValues: ruleKeys.map { ($0, stored[$0] ?? NSNull()) })
         if !a.usesLinkedSession { result["sessionID"] = NSNull() }
         result["delayMinutes"] = a.delayMinutes  // the stored file leaves a 0 out, and null is not 0
+        if let n = a.maxRunsPerPR, n >= Limit.none { result["maxRunsPerPR"] = "none" }  // null = the default
         // Sets, stored in no order: always the same one here, so two exports can be compared.
         for (key, order) in [("kinds", AutomationCLI.kinds.map(\.rawValue)), ("appliesTo", AutomationTarget.allCases.map(\.rawValue))] {
             let values = (stored[key] as? [String] ?? []).sorted()
@@ -184,22 +185,30 @@ struct SettingsFile {
         let base = rule(old ?? Automation(id: id, name: "", kinds: [], workingDirectory: Automation.defaultDirectory, createdAt: context.now))
         var wanted = base.merging(raw) { $1 }
         wanted["id"] = id.uuidString
+        if (wanted["limits"] as? [String: Any])?.isEmpty == true { wanted["limits"] = NSNull() }
         if let old, sameJSON(base, wanted) { return (old, false) }
+        var stored = wanted
+        if wanted["maxRunsPerPR"] as? String == "none" { stored["maxRunsPerPR"] = Limit.none }
         // As text: the file's own reader keeps kinds it doesn't know, and this must refuse them.
         guard let kinds = wanted["kinds"] as? [String] else { throw refuse("kinds must be a list of text") }
-        guard let decoded = try? StateStore.decoder.decode(Automation.self, from: JSONSerialization.data(withJSONObject: wanted)) else { throw refuse("a value has the wrong type") }
+        guard let decoded = try? StateStore.decoder.decode(Automation.self, from: JSONSerialization.data(withJSONObject: stored)) else { throw refuse("a value has the wrong type") }
         let kept = rule(decoded)
         if let key = ruleKeys.sorted().first(where: { !sameJSON(kept[$0], wanted[$0]) }) {
             throw refuse("\(key): PullPing would keep \(AutomationCLI.short(kept[key] ?? NSNull())) instead of \(AutomationCLI.short(wanted[key] ?? NSNull()))")
         }
         if let key = unknownValue(decoded, besides: "_kinds") { throw refuse("\(key): unknown value \(AutomationCLI.short(wanted[key] ?? NSNull()))") }
         if let target = decoded.target, !file.targets.contains(where: { $0.id == target }) { throw refuse("target \(target): no such target (targets)") }
+        if let key = decoded.limits?.keys.sorted().first(where: { key in !Limit.own.contains { $0.rawValue == key && $0 != .maxRunsPerPR } }) { throw refuse("limits: no limit \(key)") }
         // `apply` decides from the stored mode whether this change makes the rule automatic.
         var a = decoded
         (a.enabled, a.mode) = (old?.enabled ?? true, old?.mode ?? .ask)
         (a.source, a.autoNoticeAt) = (old?.source ?? "", old?.autoNoticeAt)
-        let values = ["name": decoded.name, "on": kinds.joined(separator: ","), "repos": decoded.repos.joined(separator: ","), "cwd": decoded.workingDirectory,
-                      "repeat": "\(decoded.maxRunsPerPR)", "applies-to": decoded.appliesTo.map(\.rawValue).sorted().joined(separator: ","), "session": decoded.sessionID ?? "", "by": context.by]
+        var values = ["name": decoded.name, "on": kinds.joined(separator: ","), "repos": decoded.repos.joined(separator: ","), "cwd": decoded.workingDirectory,
+                      "applies-to": decoded.appliesTo.map(\.rawValue).sorted().joined(separator: ","), "session": decoded.sessionID ?? "", "by": context.by]
+        for l in Limit.own {  // as stored: `own` would pull a number into its range
+            let n = l == .maxRunsPerPR ? decoded.maxRunsPerPR : decoded.limits?[l.rawValue]
+            values[l.option] = n.map { l == .maxRunsPerPR && $0 >= Limit.none ? "none" : "\($0)" } ?? "default"
+        }
         try AutomationCLI.apply(values, [decoded.mode == .auto ? "auto" : "ask", decoded.enabled ? "enable" : "disable"], to: &a, hook: false, env: context.env, now: context.now)
         return (a, true)
     }

@@ -33,12 +33,25 @@ final class SettingsLookTests: XCTestCase {
             editing.selected = Automation.handlerID
             try page("Rules", "page-rules-handler", height: 1250)
             var draft = try XCTUnwrap(editing.draft(store.rules[1].id, in: store))
-            draft.rule.maxRunsPerPR = 5
+            (draft.rule.maxRunsPerPR, draft.rule.mode) = (5, .auto)
             editing.edit(draft)
             editing.selected = store.rules[1].id
             try page("Rules", "page-rules-whole", height: 1900)
             editing.add()
             try page("Rules", "page-rules-new")
+            let set = SettingsLook.store()
+            set.mutateAutomationFile { file in
+                file.setLimit(.maxRunsPerPR, Limit.none)
+                file.setLimit(.minutesBetweenRuns, 25)
+                (file.automations[1].maxRunsPerPR, file.automations[1].mode, file.automations[1].kinds) = (Limit.none, .auto, [.newCommits, .reviewRequested])
+                file.automations[1].setOwn(.minutesBetweenRuns, 7)
+            }
+            let own = RuleEditing()
+            own.selected = set.rules[1].id
+            for p in ["Automations", "Rules"] {
+                own.toLimits = true
+                try save("limits-\(p.lowercased())", SettingsLook.window(p, store: set, editing: own, height: 660))
+            }
             let bare = Fixtures.sampleStore()
             bare.accounts = []
             bare.settings.notificationsEnabled = false
@@ -59,6 +72,22 @@ final class SettingsLookTests: XCTestCase {
             try sheet("sheet-events", 320, RepoEvents(store: store, title: "acme/*", patterns: ["acme/*"]))
             try sheet("window-welcome", 440, WelcomeView(onAddAccount: {}, onDone: {}))
             try sheet("window-about", 380, AboutView())
+        }
+    }
+
+    /// The limit notice's button: the page opens at its Limits, on both pages, once.
+    func testThePageGoesToItsLimits() async throws {
+        for page in ["Automations", "Rules"] {
+            let store = SettingsLook.store(), editing = RuleEditing()
+            editing.selected = store.rules[1].id
+            editing.toLimits = true
+            let window = SettingsLook.window(page, store: store, editing: editing, height: 660)
+            for _ in 0..<40 where editing.toLimits { try await Task.sleep(for: .milliseconds(50)) }
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertFalse(editing.toLimits)
+            func offsets(_ view: NSView) -> [CGFloat] { ((view as? NSScrollView).map { [$0.contentView.bounds.origin.y] } ?? []) + view.subviews.flatMap(offsets) }
+            XCTAssertGreaterThan(offsets(try XCTUnwrap(window.contentView)).max() ?? 0, 100, page)
         }
     }
 
