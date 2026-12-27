@@ -80,6 +80,7 @@ final class PopupTextTests: XCTestCase {
         XCTAssertEqual(say(event(.ciFailed, actor: "CI"), .ciFailed), "5 checks failed: build · lint · e2e · +2")
         XCTAssertEqual(say(event(.reviewRequested, actor: "riley"), .toReview), "riley asked you to review")
         XCTAssertEqual(say(event(.reviewRequested, actor: "riley", summary: "via team core"), .teamToReview), "riley asked team core to review")
+        XCTAssertEqual(say(event(.reviewRequested, actor: "riley", summary: PREvent.unknownTeam), .teamToReview), "riley asked your team to review")
         XCTAssertEqual(say(event(.conflicts, actor: "CI"), .conflicts), "Conflicts with the base branch")
         XCTAssertNil(say(event(.mentioned), .mentioned), "someone's words: the excerpt")
         pr.myReview = MyReview(state: "APPROVED", commitOID: "a", submittedAt: t0)

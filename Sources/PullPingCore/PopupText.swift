@@ -79,6 +79,7 @@ public enum PopupText {
         let reviewed = pr.myReview?.submittedAt.map { " (you reviewed \(age($0, now: now)) ago)" } ?? ""
         switch event.kind {
         case .reviewRequested:
+            if event.summary == PREvent.unknownTeam { return "\(event.actor) asked your team to review" }
             if event.summary.hasPrefix("via team ") { return "\(event.actor) asked team \(event.summary.dropFirst(9)) to review" }
             return reason == .reReview ? "\(event.actor) asked you to review again\(reviewed)" : "\(event.actor) asked you to review"
         case .newCommits where reason == .reReview:

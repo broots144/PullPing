@@ -120,13 +120,21 @@ public enum EventEngine {
         }
         let wasRequested = old?.reviewers.contains { $0.requested && mine($0.login) } ?? false
         let isRequested = s.reviewers.contains { $0.requested && mine($0.login) }
+        // My team was asked, but its name was never known (a stored one goes when its request does).
+        let wasTeam = old?.roles.contains(.teamReviewRequested) == true
+        let lastTeam = old?.events.last { $0.kind == .reviewRequested && $0.summary.hasPrefix("via team") }?.summary
+        let nameless = wasTeam && old?.requestedTeams.isEmpty == true && (lastTeam ?? PREvent.unknownTeam) == PREvent.unknownTeam
+        var teams = s.requestedTeams
         if isRequested && !wasRequested {
             add("rr:\(me):\(stamp)", .reviewRequested, s.authorLogin, now, "", s.url, silent: mine(s.authorLogin))
         } else if !isRequested, inRequestedSearch,
-                  // A new team, or the first poll the (lagging) search confirms a team already on the PR.
-                  let team = s.requestedTeams.first(where: { !(old?.requestedTeams ?? []).contains($0) })
+                  // Its name was not known then, or is not now: told once, if need be without the name ("").
+                  let team = s.teamsUnknown || nameless ? (wasTeam ? nil : "")
+                    // A new team, or the first poll the (lagging) search confirms a team already on the PR.
+                    : s.requestedTeams.first(where: { !(old?.requestedTeams ?? []).contains($0) })
                     ?? (old?.roles.contains(.teamReviewRequested) == false ? s.requestedTeams.first : nil) {
-            add("rr:team/\(team):\(stamp)", .reviewRequested, s.authorLogin, now, "via team \(team)", s.url, silent: mine(s.authorLogin))
+            add("rr:team/\(team):\(stamp)", .reviewRequested, s.authorLogin, now, team.isEmpty ? PREvent.unknownTeam : "via team \(team)", s.url, silent: mine(s.authorLogin))
+            if team.isEmpty { teams = [] }  // `nameless` from now on
         }
         if s.assignees.contains(where: mine) && !(old?.assignees ?? []).contains(where: mine) {
             add("assign:\(me):\(stamp)", .assigned, s.authorLogin, now, "", s.url, silent: mine(s.authorLogin))
@@ -178,7 +186,7 @@ public enum EventEngine {
         pr.baseRef = s.baseRef
         pr.defaultBranch = s.defaultBranch
         pr.reviewers = s.reviewers
-        pr.requestedTeams = s.requestedTeams
+        pr.requestedTeams = teams
         pr.assignees = s.assignees
         pr.myReview = s.myReview
         pr.autoMerge = s.autoMerge

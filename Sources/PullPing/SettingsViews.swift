@@ -201,7 +201,7 @@ struct AddAccountSheet: View {
             .disabled(verifying)
             .onChange(of: readOnly) {  // a code or token of the other app is no use
                 flow?.cancel()
-                if isSignedIn { token = "" }  // a pasted token stays
+                if isSignedIn { token = "" }  // a pasted token stays, to be verified again
                 (deviceCode, signedIn, viewer, error) = (nil, nil, nil, nil)
             }
             if !(isSignedIn && (verifying || viewer != nil)) { signInStep }  // else done: it would hide the next step

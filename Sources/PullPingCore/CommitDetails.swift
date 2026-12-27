@@ -46,6 +46,17 @@ extension GitHubClient {
         return true
     }
 
+    /// Fills the teams asked for a review where GitHub named none. When it can't, the stored ones stay and `teamsUnknown` is set.
+    func fillTeams(_ s: inout PRSnapshot, _ raw: RawPR, old: TrackedPR?) async {
+        guard s.state == .open, s.requestedTeams.isEmpty, raw.reviewRequests?.items.contains(where: { $0.requestedReviewer == nil }) == true, LaunchPlanner.isValidRepo(s.repo) else { return }
+        (s.requestedTeams, s.teamsUnknown) = (old?.requestedTeams ?? [], true)
+        switch await rest("repos/\(s.repo)/pulls/\(s.number)/requested_reviewers") as Answer<RESTRequested> {
+        case .found(let requested): (s.requestedTeams, s.teamsUnknown) = (requested.teams.map(\.slug), false)
+        case .refused: warning = warning ?? .missingPermission("")
+        case .later: break
+        }
+    }
+
     private func reviewID(_ raw: RawPR, at submittedAt: Date?) -> String? {
         let mine = [raw.viewerLatestReview].compactMap { $0 } + (raw.latestOpinionatedReviews?.items ?? []).filter { $0.author?.login == raw.viewerLatestReview?.author?.login }
         return mine.first { $0.submittedAt == submittedAt }?.fullDatabaseId.flatMap { $0.allSatisfy(\.isNumber) ? $0 : nil }
@@ -67,6 +78,10 @@ extension GitHubClient {
     }
     /// `commit_id` null: the commit is gone.
     private struct RESTReview: Decodable { var commit_id: String? }
+    private struct RESTRequested: Decodable {
+        struct Team: Decodable { var slug: String }
+        var teams: [Team]
+    }
     private struct RESTRepo: Decodable { var default_branch: String? }
 
     /// `refused`: also asking again won't help (403, 404…, or not what was expected). `later`: an outage or a rate limit.

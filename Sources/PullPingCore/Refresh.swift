@@ -6,10 +6,11 @@ extension GitHubClient {
 
     /// Full refresh of ≤ 20 PRs or issues (the caller batches); one with more timeline gets follow-up calls alone.
     /// Null nodes are skipped (the next `stamps` call drops them). `known`: what is stored
-    /// (`fillCommitDetails`, which can leave one out until the next poll).
+    /// (`fillCommitDetails`, which can leave one out until the next poll, and `fillTeams`).
     public func refresh(_ ids: [String], since: Date?, known: [String: TrackedPR] = [:]) async throws -> [PRSnapshot] {
         let since: Any = since?.ISO8601Format() ?? NSNull()
         let data: NodesData<RawPR> = try await run(GraphQL.refresh, ["ids": ids, "since": since])
+        let teamsRefused = teamsRefused
         var result: [PRSnapshot] = []
         for raw in data.nodes.compactMap({ $0 }) {
             var snapshot = Self.snapshot(raw)
@@ -17,6 +18,7 @@ extension GitHubClient {
                 held.insert(raw.id)
                 continue
             }
+            if teamsRefused { await fillTeams(&snapshot, raw, old: known[raw.id]) }
             var pageInfo = raw.timelineItems.pageInfo, pages = 1
             // shortcut: stops after 500 timeline items per PR per poll; raise maxTimelinePages if PRs get busier.
             while pageInfo.hasNextPage, let cursor = pageInfo.endCursor, pages < Self.maxTimelinePages {

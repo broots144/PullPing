@@ -39,7 +39,9 @@ public final class GitHubClient {
     public private(set) var cost = 0
     public private(set) var rateLimit: RateLimit?
     /// GitHub returned data plus errors (SAML, missing access): the data is used, this status is shown.
-    public private(set) var warning: AccountStatus?
+    public internal(set) var warning: AccountStatus?
+    /// The last answer left out the team of a review request: that needs Members: Read (`fillTeams` asks elsewhere).
+    private(set) var teamsRefused = false
     public private(set) var scopes: [String]?
     /// Repository → its default branch, asked once per poll (`fillCommitDetails`).
     var defaultBranches: [String: String?] = [:]
@@ -125,12 +127,14 @@ public final class GitHubClient {
             rateLimit = limit
         }
         if let status { warning = status }
+        teamsRefused = body?.errors?.contains { $0.message.contains("Resource not accessible") && $0.path?.contains("requestedReviewer") == true } ?? false
         return payload
     }
 
     /// Fields a refresh can do without. Commits and the default branch need Contents: Read on a private repository
-    /// (`fillCommitDetails` asks elsewhere). `workflowRun` only tells replaced checks apart: without it GitHub's own CI state is used.
-    static let spared: Set<String> = ["commits", "commit", "afterCommit", "defaultBranchRef", "workflowRun"]
+    /// (`fillCommitDetails` asks elsewhere), and the team of a review request Members: Read (`fillTeams`).
+    /// `workflowRun` only tells replaced checks apart: without it GitHub's own CI state is used.
+    static let spared: Set<String> = ["commits", "commit", "afterCommit", "defaultBranchRef", "requestedReviewer", "workflowRun"]
 
     /// Maps an HTTP response and its GraphQL errors; nil = fine (partial data with unknown errors is used as is).
     public static func status(_ http: HTTPURLResponse, errors: [GraphQLError], hasData: Bool) -> AccountStatus? {
