@@ -45,7 +45,7 @@ public enum AutomationCLI {
     public static let help = """
         Usage: pullping <command> [options]
 
-        Everything in Settings → Automations, from the command line: rules and agent hooks start Claude Code or Codex
+        Everything in Settings → Automations and Rules, from the command line: rules and agent hooks start Claude Code or Codex
         in a terminal when a pull request event arrives. Works while PullPing is not running; a running app applies
         changes at once.
 

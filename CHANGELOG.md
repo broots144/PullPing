@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.17.0] - 2026-12-27
 
 ### Changed
-- **PullPing no longer needs access to your code.** A fine-grained token or GitHub App without Contents: Read now recognises your own pushes, the commit you reviewed and the default branch of private repositories, and shows no "Missing Contents permission". The token instructions list Actions: Read instead, which tells a check that a newer run replaced from a failed one. Thanks to @broots144 (#44, #45).
+- **PullPing no longer needs access to your code.** Classic tokens and Sign in with GitHub work as before, with the `repo` scope. A fine-grained token or GitHub App without Contents: Read now recognises your own pushes, the commit you reviewed and the default branch of private repositories, and shows no "Missing Contents permission". The token instructions list Actions: Read instead, which tells a check that a newer run replaced from a failed one. Thanks to @broots144 (#44, #45).
 - **Settings has a sidebar.** Rules have their own page, the list beside the editor: changes stay marked Not saved until you Save (⌘S) or Revert.
 - Buttons, switches and menus now have macOS's current style.
 
