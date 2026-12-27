@@ -387,6 +387,20 @@ final class CommitDetailsTests: XCTestCase {
         XCTAssertEqual(told, [[], ["via team core"], [], ["via team core"]])
     }
 
+    /// The search can list a pull request one poll before its team shows, also for an account that may read everything.
+    func testATeamThatShowsAfterTheSearchIsTold() async throws {
+        refused = false
+        var told: [[String]] = []
+        for (index, (teams, listed)) in [([String](), false), ([], true), (["core"], true)].enumerated() {
+            clock.now = t0.addingTimeInterval(Double(index) * 300)
+            github.prs["PR_1"] = .init(updatedAt: clock.now, node: prNode("PR_1", number: 1, author: "bob", updatedAt: clock.now, teams: teams))
+            github.involved = ["PR_1"]
+            github.requested = listed ? ["PR_1"] : []
+            told.append(await poll().events.map(\.summary))
+        }
+        XCTAssertEqual(told, [[], [], ["via team core"]])
+    }
+
     /// One answer that is no use must not make the same request new again.
     func testATeamThatStaysHiddenIsSaid() async throws {
         refused = false

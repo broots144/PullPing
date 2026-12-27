@@ -120,10 +120,11 @@ public enum EventEngine {
         }
         let wasRequested = old?.reviewers.contains { $0.requested && mine($0.login) } ?? false
         let isRequested = s.reviewers.contains { $0.requested && mine($0.login) }
-        // My team was asked, but its name was never known (a stored one goes when its request does).
+        // My team was asked and that was told without its name. Not when nothing was told: the search can list a pull request
+        // before its team shows, and that team is still to be told.
         let wasTeam = old?.roles.contains(.teamReviewRequested) == true
         let lastTeam = old?.events.last { $0.kind == .reviewRequested && $0.summary.hasPrefix("via team") }?.summary
-        let nameless = wasTeam && old?.requestedTeams.isEmpty == true && (lastTeam ?? PREvent.unknownTeam) == PREvent.unknownTeam
+        let nameless = wasTeam && old?.requestedTeams.isEmpty == true && lastTeam == PREvent.unknownTeam
         var teams = s.requestedTeams
         if isRequested && !wasRequested {
             add("rr:\(me):\(stamp)", .reviewRequested, s.authorLogin, now, "", s.url, silent: mine(s.authorLogin))
