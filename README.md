@@ -64,7 +64,7 @@ brew install --cask roypadina/tap/pullping
 - **Repositories.** Mute a whole repository (its new pull requests and issues too), leave repositories out of the watched ones, and narrow the window or the panel to one repository without changing any count.
 - **Keyboard friendly.** Arrow keys and Return in the panel, menu commands with shortcuts, single keys on a focused list (O, U, M, D, R; Settings → Shortcuts), VoiceOver announcements for new notifications and for what a key did.
 - **`pullping://` links** for Shortcuts and Raycast.
-- Universal binary, no third-party dependencies, no crash reporting. One anonymous usage report a day, which you can turn off (see [Privacy](#privacy)); `pullping analytics` reads only the local activity log.
+- Universal binary, two dependencies (Sparkle for updates, PadinaDesignSystem for the look), no crash reporting. One anonymous usage report a day, which you can turn off (see [Privacy](#privacy)); `pullping analytics` reads only the local activity log.
 
 ## Requirements
 
@@ -592,7 +592,7 @@ pullping hook add --pr "$(gh pr view --json url -q .url)" --on reviewApproved,re
   --session "$CLAUDE_CODE_SESSION_ID" --prompt "Review what changed on {pr_url} since my last turn and act on it."
 ```
 
-Everything the Automations tab does has a command: `pullping rule|hook add|edit|show|list|enable|disable|rm`,
+Everything on the Automations and Rules pages has a command: `pullping rule|hook add|edit|show|list|enable|disable|rm`,
 `pullping live status|show|retry|test` ([live connection](#live-connection)), `pullping session set|show|list|rm|find|resume|prune` (linked and earlier sessions; `prune` drops the links of finished pull requests; `resume --no-prompt`, `--target <id>`), `pullping handler show|set|on|off` (Handle with Agent;
 `handler run --pr <ref> --dry-run` prints what a click would start), `pullping targets list|add|edit|default|rm` (Open
 With), `pullping prompts list|show|set|reset` (Prompts), `pullping setup guide|prompt|status|install|uninstall` (the agent setup and the plugin),

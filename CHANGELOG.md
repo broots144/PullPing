@@ -7,12 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-- **Settings has a sidebar**: the pages on the left, and the open page's groups under it, one click away. Same settings and defaults, in the look of the panel. Rules have a page of their own, with the list beside the editor: what you change there stays, marked Not saved, until you click Save (⌘S) or Revert, also when you open another rule or close Settings. Buttons, switches and menus in every window are now drawn in macOS's current style.
-- **PullPing no longer needs access to code.** A fine-grained token or GitHub App without Contents: Read now recognises your own pushes, the commit you reviewed and the default branch on private repositories, and shows no "Missing Contents permission". The token instructions list Actions: Read instead, which tells a check that a newer run replaced from a failed one.
+## [0.17.0] - 2026-12-27
 
-### Fixed
-- The Guide and What's New windows use the app's own colours again, and the example text in the feedback form's title field is light again.
+### Changed
+- **PullPing no longer needs access to your code.** A fine-grained token or GitHub App without Contents: Read now recognises your own pushes, the commit you reviewed and the default branch of private repositories, and shows no "Missing Contents permission". The token instructions list Actions: Read instead, which tells a check that a newer run replaced from a failed one. Thanks to @broots144 (#44, #45).
+- **Settings has a sidebar.** Rules have their own page, the list beside the editor: changes stay marked Not saved until you Save (⌘S) or Revert.
+- Buttons, switches and menus now have macOS's current style.
 
 ## [0.16.0] - 2026-12-26
 

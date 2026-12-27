@@ -132,7 +132,7 @@ public enum AgentSetup {
 
 You are an AI coding agent (Claude Code, Codex or another) setting up PullPing's agent automations together with the
 user. PullPing is a macOS menu-bar app that tracks GitHub pull requests. Its `pullping` command changes the same
-settings as Settings → Automations, and a running app applies every change at once. Follow this guide step by step,
+settings as Settings → Automations and Rules, and a running app applies every change at once. Follow this guide step by step,
 from step 0 to step 11.
 
 ## Rules
@@ -417,7 +417,7 @@ it and ask: "Does this read right?". Then ask the user to do one real test in Pu
 
 Show what changed (the commands you ran) and how to undo it: `pullping automations off` turns every automation off,
 `pullping background off` background runs;
-Settings → Automations in PullPing shows and edits all of it; `pullping targets rm <id>`, `pullping prompts reset
+Settings → Automations and Rules in PullPing show and edit all of it; `pullping targets rm <id>`, `pullping prompts reset
 <scenario>` and `pullping rule rm <id>` undo single changes.
 
 ## The whole configuration

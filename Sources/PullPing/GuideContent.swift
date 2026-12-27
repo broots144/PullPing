@@ -29,6 +29,8 @@ enum GuideApp {
 
     /// A release with Added/Changed entries that deliberately gets no What's New page: set to that version.
     static let reviewedFor = "0.14.1"
+    /// A release whose fixes nobody saw, so the `fixes` page stays: set to that version.
+    static let fixesReviewedFor = "0.17.0"
 
     static let tour: [GuidePage] = [
         GuidePage(tour: "menu-bar", introduced: "0.8.0",
@@ -84,11 +86,6 @@ enum GuideApp {
                   title: "See what waits for your reply",
                   text: "Needs Me now lists open issues and discussions in your repositories where someone else wrote last, until you reply. The menu bar number can go up once with this update. Settings › Menu Bar can turn them off.",
                   picture: "Needs Me: an issue waiting for a reply.", art: .waitingReply, guide: "needs-me"),
-        GuidePage(news: "pop-up-styles", introduced: "0.9.0",
-                  title: "New pop-up styles",
-                  text: "Notifications come in three styles: Hairline is a plain card, Capsule a one-line pill and Island a card in PullPing's sky colours. Point at a Capsule to open it, or pin it open. Two or more at once share one card, newest first.",
-                  picture: "A review request as a Hairline card, a mention as a Capsule and a new comment as an Island.", art: .popupStyles,
-                  guide: "pop-up-style"),
         GuidePage(news: "digest", introduced: "0.9.0", updated: "0.10.0", changed: "Click a row to open it; nothing moves other pop-ups any more.",
                   title: "Several pop-ups arrive as one group",
                   text: "Two or more notifications share one card, newest first, and nothing moves under your pointer. Click a row to see its buttons; fixes and Run offers start open. Settings › Pop-ups › Updates in a group can keep every row open.",
@@ -114,6 +111,10 @@ enum GuideApp {
                   title: "Open without showing",
                   text: "Automatic runs open their session without bringing its app forward. The eye button on a pop-up and Open Without Showing in the menus do the same for a click. Settings › Automations › Automatic runs can show it instead.",
                   picture: "A notification with Handle with Agent and, next to it, the eye button that opens the session without showing it.", art: .openWithoutShowing),
+        GuidePage(news: "no-code-access", introduced: "0.17.0",
+                  title: "No access to your code needed",
+                  text: "A fine-grained token now works without Contents: Read, and PullPing still knows your own pushes and the commit you reviewed. You can remove that permission from your token. Classic tokens work as before.",
+                  picture: "Settings, Accounts: a personal and a work account, both connected, and the Add Account button.", art: .accounts, guide: "accounts"),
         GuidePage(news: "fixes", introduced: "0.13.2", updated: "0.16.0", changed: "Lists the fixes in this update",
                   title: "Fixes in this update",
                   text: "Resume is offered only for a session that worked on the item, and New Session always starts a new one. A check replaced by a newer run no longer shows as CI failed. The Snooze menu works from the keyboard.",
@@ -122,7 +123,7 @@ enum GuideApp {
 }
 
 /// One picture per page; a What's New page adds its case here and its view in `GuidePicture`.
-enum GuideArt: CaseIterable { case menuBar, accounts, needsMe, notifications, window, remindMe, agents, popupStyles, popupLadder, popupDigest, openWithoutShowing, discussion, merged, ruleDelay, waitingReply, repositories }
+enum GuideArt: CaseIterable { case menuBar, accounts, needsMe, notifications, window, remindMe, agents, popupLadder, popupDigest, openWithoutShowing, discussion, merged, ruleDelay, waitingReply, repositories }
 
 /// One page's picture: PullPing's own rows and notification panels with made-up pull requests, or a drawn copy of a
 /// menu, the sidebar or a form with the app's real labels. Never the user's accounts or pull requests, inert, fits 512 × 250.
@@ -146,7 +147,6 @@ struct GuidePicture: View {
         ]))
         case .waitingReply: waitingReply
         case .repositories: repositories
-        case .popupStyles: popupStyles
         case .popupLadder: popupLadder
         case .popupDigest: popup(.review, .digest, scale: 0.35, rows: 4, open: 0)
         }
@@ -477,23 +477,6 @@ struct GuidePicture: View {
             .frame(width: Theme.panelWidth, height: height, alignment: .top)
             .scaleEffect(scale, anchor: .topLeading)
             .frame(width: Theme.panelWidth * scale, height: height * scale, alignment: .topLeading)
-    }
-
-    /// What's New hero: the three styles, each with its name and one line.
-    private var popupStyles: some View {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 16) {
-            ForEach([(AlertStyle.hairline, PopupCase.review, "A plain card, always open"), (.capsule, .direct, "A one-line pill that opens up"),
-                     (.island, .comments, "PullPing's sky colours, always open")], id: \.0) { style, c, line in
-                GridRow {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(style.name).font(.callout.weight(.semibold))
-                        Text(line).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .frame(width: 130, alignment: .leading)
-                    popup(c, style, scale: style == .capsule ? 0.54 : 0.36)
-                }
-            }
-        }
     }
 
     /// The default ladder (each style with the cases it covers) beside the real rows of Settings › Pop-ups.
